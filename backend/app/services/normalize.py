@@ -61,3 +61,25 @@ def address_signature(addr: str | None) -> str:
     a = re.sub(r"\b(bis|ter|quater)\b", "", a)
     a = re.sub(r"[^a-z0-9 ]", " ", a)
     return re.sub(r"\s+", " ", a).strip()
+
+
+NON_DIFFUSIBLE = "[NON-DIFFUSIBLE]"
+
+
+def is_masked(value) -> bool:
+    """Valeur masquée par l'INSEE/RNE (statut de diffusion partielle) : « [NON-DIFFUSIBLE] »."""
+    return isinstance(value, str) and "NON-DIFFUSIBLE" in value.upper()
+
+
+def clean(value):
+    """Renvoie None pour une valeur masquée, sinon la valeur."""
+    return None if is_masked(value) else value
+
+
+def to_float(value) -> float | None:
+    if value is None or is_masked(value):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None

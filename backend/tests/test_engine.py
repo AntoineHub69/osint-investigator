@@ -112,8 +112,11 @@ def test_stop_keeps_collected_data(real_annuaire, real_bodacc, real_ratios):
     """Arrêt pendant la cascade : la tâche est annulée, l'investigation conclue avec les données partielles."""
     from app.services import investigation as engine
 
+    from app.models import HttpCache
+
     init_db()
     with SessionLocal() as db:
+        db.query(HttpCache).delete()  # éviter que le cache des tests précédents ne court-circuite la source lente
         inv = Investigation(title="t", query="552032534", depth=2, options={"press": False, "judicial": False})
         db.add(inv)
         db.commit()
@@ -143,3 +146,60 @@ def test_stop_keeps_collected_data(real_annuaire, real_bodacc, real_ratios):
         assert "PARTIELS" in inv.summary
         assert any("arrêtée par l'utilisateur" in l["msg"] for l in inv.log)
         assert db.scalar(select(Entity).where(Entity.investigation_id == inv_id, Entity.is_root.is_(True)))
+
+
+def test_non_diffusible_company_does_not_crash():
+    """Réponse réelle de l'Annuaire pour une entreprise non diffusible (SIREN 852890011, 13/12/2026)."""
+    import json
+    from pathlib import Path
+
+    fix = Path(__file__).parent / "fixtures"
+    annuaire = json.loads((fix / "annuaire_nd.json").read_text())
+    bodacc = json.loads((fix / "bodacc_nd.json").read_text())
+    init_db()
+    with SessionLocal() as db:
+        inv = Investigation(title="t", query="852890011", depth=1, options={"press": True, "judicial": False})
+        db.add(inv)
+        db.commit()
+        inv_id = inv.id
+    with respx.mock(assert_all_called=False) as router:
+        _mock(router, annuaire, bodacc, {"total_count": 0, "results": []})
+        asyncio.run(run_investigation(inv_id))
+    with SessionLocal() as db:
+        inv = db.get(Investigation, inv_id)
+        assert inv.status == "done", inv.error
+        root = db.scalar(select(Entity).where(Entity.investigation_id == inv_id, Entity.is_root.is_(True)))
+        assert root.data["identite"]["non_diffusible"] is True
+        assert root.label == "Entreprise non diffusible (852890011)"
+        assert root.data["siege"]["latitude"] is None
+        # aucune personne fictive créée à partir des champs masqués
+        assert not db.scalars(select(Entity).where(Entity.investigation_id == inv_id, Entity.kind == "person")).all()
+        assert "non diffusible" in inv.summary
+        assert any("non diffusible" in l["msg"].lower() for l in inv.log)
+
+    from app.main import app
+
+    with TestClient(app) as client:
+        assert client.get(f"/api/investigations/{inv_id}/report.pdf").content[:4] == b"%PDF"
+
+
+def test_bodacc_identity_fallback():
+    """Repli BODACC : la dénomination légale publiée remplace l'intitulé masqué."""
+    from app.services.investigation import Investigator
+
+    init_db()
+    with SessionLocal() as db:
+        inv = Investigation(title="t", query="123456789", depth=0)
+        db.add(inv)
+        db.flush()
+        ent = Entity(investigation_id=inv.id, kind="company", key="company:123456789", label="Entreprise non diffusible (123456789)",
+                     siren="123456789", is_root=True, data={"identite": {"non_diffusible": True}}, source_ids=[])
+        db.add(ent)
+        db.commit()
+        Investigator(db, inv).bodacc_identity_fallback(ent, [
+            {"denomination": "[NON-DIFFUSIBLE]"},
+            {"denomination": "ACME CONSEIL", "forme_juridique": "SAS", "adresse": "1 rue X 75001 Paris",
+             "date": "2025-01-02", "url": "https://www.bodacc.fr/x"},
+        ], "s1")
+        assert ent.label == "ACME CONSEIL"
+        assert ent.data["identite_legale"]["source"] == "BODACC"

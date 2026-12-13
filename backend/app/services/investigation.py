@@ -25,7 +25,7 @@ from ..db import SessionLocal
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
 from .http import HttpError
 from .normalize import (
-    TRANCHES_EFFECTIFS, address_signature, company_key, parse_bodacc_person, person_key, person_label, split_prenoms,
+    TRANCHES_EFFECTIFS, address_signature, clean, is_masked, to_float, company_key, parse_bodacc_person, person_key, person_label, split_prenoms,
 )
 from .qualify import homonym_risk, normalize
 
@@ -192,6 +192,9 @@ class Investigator:
         if ent is None:
             return
         siege = d.get("siege") or {}
+        non_diffusible = d.get("statut_diffusion") == "P" or any(
+            is_masked(v) for v in (d.get("nom_complet"), siege.get("adresse"), siege.get("latitude"))
+        )
         ent.data = {
             **(ent.data or {}),
             "identite": {
@@ -214,14 +217,16 @@ class Investigator:
                 "nombre_etablissements_ouverts": d.get("nombre_etablissements_ouverts"),
                 "date_mise_a_jour_rne": d.get("date_mise_a_jour_rne"),
                 "tva": d.get("tva"),
+                "statut_diffusion": d.get("statut_diffusion"),
+                "non_diffusible": non_diffusible,
             },
             "siege": {
                 "siret": siege.get("siret"),
-                "adresse": siege.get("adresse"),
-                "code_postal": siege.get("code_postal"),
-                "commune": siege.get("libelle_commune"),
-                "latitude": siege.get("latitude"),
-                "longitude": siege.get("longitude"),
+                "adresse": clean(siege.get("adresse")),
+                "code_postal": clean(siege.get("code_postal")),
+                "commune": clean(siege.get("libelle_commune")),
+                "latitude": clean(siege.get("latitude")),
+                "longitude": clean(siege.get("longitude")),
                 "date_creation": siege.get("date_creation"),
                 "activite_principale": siege.get("activite_principale"),
                 "liste_enseignes": siege.get("liste_enseignes"),
@@ -230,7 +235,10 @@ class Investigator:
             "complements": d.get("complements"),
             "dirigeants_source": d.get("dirigeants") or [],
         }
-        ent.label = d.get("nom_complet") or ent.label
+        ent.label = (d.get("nom_complet") if not is_masked(d.get("nom_complet")) else f"Entreprise non diffusible ({siren})") or ent.label
+        if non_diffusible and depth == 0:
+            self.logline("Entreprise à diffusion partielle (non diffusible) : adresse et identité des personnes physiques "
+                         "masquées par l'INSEE/RNE ; recherches d'adresse et de presse sur les personnes désactivées", "warning")
 
         if d.get("date_creation"):
             self.add_event(ent, to_date(d["date_creation"]), "creation", f"Création de {ent.label}", sid=sid)
@@ -249,7 +257,7 @@ class Investigator:
                                       dg.get("qualite") or "", sid)
                     if created and not is_auditor and self.options["expand_pm"] and depth + 1 <= self.max_depth:
                         self.queue.append((dg["siren"], depth + 1))
-            elif dg.get("type_dirigeant") == "personne physique" and dg.get("nom"):
+            elif dg.get("type_dirigeant") == "personne physique" and dg.get("nom") and not is_masked(dg.get("nom")):
                 birth = dg.get("date_de_naissance") or dg.get("annee_de_naissance")
                 pkey = person_key(dg.get("nom"), dg.get("prenoms"), birth)
                 person, _ = self.upsert_entity("person", pkey, person_label(dg.get("nom"), dg.get("prenoms")), depth, sid)
@@ -337,8 +345,32 @@ class Investigator:
             },
             "gouvernance": sorted(gouvernance, key=lambda g: g["date"] or ""),
         }
+        if full and ((ent.data or {}).get("identite") or {}).get("non_diffusible"):
+            self.bodacc_identity_fallback(ent, res.data, sid)
         if full:
             self.process_former_officers(ent, gouvernance, sid)
+
+    def bodacc_identity_fallback(self, ent: Entity, annonces: list[dict], sid: str):
+        """Complète une fiche masquée au répertoire Sirene avec les mentions légales publiées au BODACC."""
+        latest = next((a for a in annonces if a.get("denomination") and not is_masked(a.get("denomination"))), None)
+        if not latest:
+            self.logline("Aucune annonce BODACC exploitable pour compléter l'identité non diffusible", "warning")
+            return
+        legal = {
+            "denomination": latest.get("denomination"),
+            "forme_juridique": latest.get("forme_juridique"),
+            "adresse": latest.get("adresse"),
+            "activite": latest.get("activite"),
+            "date_annonce": latest.get("date"),
+            "url": latest.get("url"),
+            "source": "BODACC",
+        }
+        ent.data = {**ent.data, "identite_legale": legal}
+        if ent.label.startswith("Entreprise non diffusible"):
+            ent.label = latest["denomination"]
+            if ent.is_root or ent.siren == self.inv.root_siren:
+                self.inv.title = f"{ent.label} ({ent.siren})"
+        self.logline(f"Identité légale reconstituée depuis le BODACC (annonce du {latest.get('date')}) : {latest['denomination']}")
 
     def process_former_officers(self, ent: Entity, gouvernance: list[dict], sid: str):
         """Dirigeants cités dans les annonces BODACC mais absents de la composition actuelle."""
@@ -361,6 +393,10 @@ class Investigator:
                 info["roles"].add(r["role"])
                 info["last"] = max(info["last"] or "", g["date"] or "")
                 info["first"] = min(info["first"] or "9999", g["date"] or "9999")
+        # Entreprise non diffusible au répertoire Sirene : la composition la plus récente publiée au
+        # BODACC (publication légale) tient lieu de composition actuelle, en l'indiquant clairement.
+        nd = ((ent.data or {}).get("identite") or {}).get("non_diffusible") and not current
+        last_date = max((g["date"] or "" for g in gouvernance if g["roles"]), default=None)
         for k, info in seen.items():
             if k in current:
                 continue
@@ -368,9 +404,11 @@ class Investigator:
             person, _ = self.upsert_entity("person", pkey, person_label(info["nom"], info["prenoms"]), ent.depth, sid)
             if not person:
                 continue
+            latest = nd and info["last"] == last_date
             person.data = {**(person.data or {}), "nom": info["nom"], "prenoms": info["prenoms"], "date_de_naissance": None,
-                           "origine": "BODACC (ancien dirigeant)"}
-            self.add_relation(person, ent, "ancien_dirigeant", ", ".join(sorted(info["roles"])), sid,
+                           "origine": f"BODACC (composition publiée le {last_date})" if latest else "BODACC (ancien dirigeant)"}
+            self.add_relation(person, ent, "dirigeant" if latest else "ancien_dirigeant",
+                              ", ".join(sorted(info["roles"])) + (" – selon BODACC" if latest else ""), sid,
                               premiere_mention=info["first"], derniere_mention=info["last"])
 
     async def fetch_person(self, person: Entity):
@@ -417,10 +455,11 @@ class Investigator:
 
     async def shared_address(self, root: Entity):
         siege = (root.data or {}).get("siege") or {}
-        lat, lon, adresse = siege.get("latitude"), siege.get("longitude"), siege.get("adresse")
-        if not (lat and lon and adresse):
+        lat, lon, adresse = to_float(siege.get("latitude")), to_float(siege.get("longitude")), clean(siege.get("adresse"))
+        if lat is None or lon is None or not adresse:
+            self.logline("Adresses partagées : coordonnées du siège indisponibles ou non diffusibles, recherche ignorée")
             return
-        res = await self.safe("Adresses partagées", registry.annuaire.near_point(float(lat), float(lon), 0.05))
+        res = await self.safe("Adresses partagées", registry.annuaire.near_point(lat, lon, 0.05))
         if not res:
             return
         sid = self.record(res)
@@ -428,7 +467,7 @@ class Investigator:
         matches = []
         for company in res.data:
             s = company.get("siege") or {}
-            if company.get("siren") == root.siren or address_signature(s.get("adresse")) != sig:
+            if company.get("siren") == root.siren or is_masked(s.get("adresse")) or address_signature(s.get("adresse")) != sig:
                 continue
             matches.append(company)
         total = len(matches)
@@ -446,7 +485,10 @@ class Investigator:
 
     async def press_and_judicial(self, root: Entity):
         ident = (root.data or {}).get("identite") or {}
-        name = ident.get("nom_raison_sociale") or root.label
+        name = clean(ident.get("nom_raison_sociale")) or clean(ident.get("nom_complet")) or root.label
+        if is_masked(name) or name.startswith("Entreprise non diffusible"):
+            self.logline("Presse et justice : dénomination non diffusible, recherches ignorées", "warning")
+            return
         ctx = [root.siren, (root.data.get("siege") or {}).get("commune"), name]
         targets = [("company", root, name)]
         persons = [e for e in self.entities.values() if e.kind == "person" and e.depth == 0][:3]
@@ -481,6 +523,33 @@ class Investigator:
             self.logline("Judilibre non configuré : recherche de décisions de justice ignorée (compte PISTE gratuit requis)", "warning")
         self.db.commit()
 
+    def rne_fallback(self, root: Entity, rne: dict, sid: str):
+        """Composition issue du RNE (INPI) quand l'Annuaire la masque : rapprochement avec date de naissance possible."""
+        added = 0
+        for dg in rne.get("dirigeants") or []:
+            if not dg.get("actif", True):
+                continue
+            if dg.get("type_dirigeant") == "personne physique" and dg.get("nom") and not is_masked(dg.get("nom")):
+                pkey = person_key(dg["nom"], dg.get("prenoms"), dg.get("date_de_naissance"))
+                person, _ = self.upsert_entity("person", pkey, person_label(dg["nom"], dg.get("prenoms")), 0, sid)
+                if person:
+                    person.data = {**(person.data or {}), "nom": dg["nom"], "prenoms": dg.get("prenoms"),
+                                   "date_de_naissance": dg.get("date_de_naissance"), "origine": "RNE (INPI)"}
+                    self.add_relation(person, root, "dirigeant", (dg.get("qualite") or "") + " – selon RNE", sid)
+                    added += 1
+            elif dg.get("siren"):
+                other, created = self.upsert_entity("company", company_key(dg["siren"]), dg.get("denomination") or dg["siren"], 1, sid,
+                                                    siren=dg["siren"])
+                if other:
+                    self.add_relation(other, root, "dirigeant_pm", (dg.get("qualite") or "") + " – selon RNE", sid)
+                    if created and self.options["expand_pm"] and self.max_depth >= 1:
+                        self.queue.append((dg["siren"], 1))
+                    added += 1
+        if rne.get("denomination") and root.label.startswith("Entreprise non diffusible"):
+            root.label = rne["denomination"]
+            self.inv.title = f"{root.label} ({root.siren})"
+        self.logline(f"Composition complétée depuis le RNE (INPI) : {added} dirigeant(s)")
+
     async def optional_registries(self, root: Entity):
         if registry.insee.is_configured():
             res = await self.safe("INSEE Sirene – historique", registry.insee.unite_legale(root.siren))
@@ -506,6 +575,9 @@ class Investigator:
             if res:
                 sid = self.record(res)
                 root.data = {**root.data, "rne": res.data}
+                ident = root.data.get("identite") or {}
+                if ident.get("non_diffusible") or not root.data.get("dirigeants_source"):
+                    self.rne_fallback(root, res.data, sid)
             res = await self.safe("INPI RNE – documents", registry.inpi.attachments(root.siren))
             if res:
                 sid = self.record(res)
@@ -516,7 +588,10 @@ class Investigator:
                         qualification="information", homonym_risk="faible", data=doc, source_id=sid,
                     ))
         else:
-            self.logline("INPI RNE non configuré : actes et comptes PDF non listés (compte gratuit requis)", "warning")
+            msg = "INPI RNE non configuré : actes et comptes PDF non listés (compte gratuit requis)"
+            if (root.data.get("identite") or {}).get("non_diffusible"):
+                msg += ". Pour une entreprise non diffusible, le RNE permettrait aussi de récupérer la composition avec dates de naissance"
+            self.logline(msg, "warning")
         self.db.commit()
 
     # ------------------------------------------------------------------ orchestration

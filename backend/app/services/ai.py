@@ -105,6 +105,12 @@ def deterministic_summary(ctx: dict) -> str:
         f"est {etat}. Activité principale (NAF) : {ident.get('activite_principale') or '?'}. "
         f"Siège : {(ctx.get('siege') or {}).get('adresse') or '?'}."
     )
+    if ident.get("non_diffusible"):
+        lines.append(
+            "Cette entreprise est « non diffusible » au répertoire Sirene (opposition à la diffusion des données "
+            "personnelles) : l'adresse et l'identité des personnes physiques sont masquées. Les éléments affichés "
+            "proviennent des publications légales (BODACC) et, si configuré, du RNE de l'INPI."
+        )
     net = ctx.get("reseau") or {}
     lines.append(
         f"L'investigation en cascade a identifié {net.get('nb_societes', 0)} société(s) et {net.get('nb_personnes', 0)} personne(s) "

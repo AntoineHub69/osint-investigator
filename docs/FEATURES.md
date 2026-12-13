@@ -8,6 +8,8 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - 🟡 Historique complet des établissements et des périodes Sirene (clé INSEE)
 - ✅ Dirigeants actuels (RNE) ; ✅ anciens dirigeants reconstitués depuis le BODACC
 - 🟡 Composition détaillée RNE (compte INPI) · bénéficiaires effectifs : accès restreint par la loi (voir SOURCES.md)
+- ✅ Entreprises « non diffusibles » (Sirene) : aucun plantage, encart explicatif, repli légal sur le BODACC
+  (dénomination, forme, adresse, composition publiée) et sur le RNE INPI si configuré (dirigeants avec mois de naissance, actes)
 - ✅ Historique des modifications (annonces BODACC : administration, siège, capital, CAC)
 
 ## B. Connecteurs

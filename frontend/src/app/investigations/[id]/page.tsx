@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2, Square } from "lucide-react";
 import { api, fetcher, API_URL, withKey, dateFr, SEVERITY, REL_LABEL } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
+import NonDiffusible from "@/components/NonDiffusible";
 import GraphView from "@/components/GraphView";
 import FinancialPanel from "@/components/FinancialPanel";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
@@ -59,12 +60,13 @@ function InvestigationPage({ id }: { id: string }) {
       <header className="flex flex-col gap-4 md:flex-row md:items-start">
         <div className="min-w-0 flex-1">
           <Link href="/investigations" className="text-xs text-slate-500 hover:underline">← Investigations</Link>
-          <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight">{ident.nom_complet || inv.title}</h1>
+          <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight">{root?.label || inv.title}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-500">
             <StatusBadge status={inv.status} progress={inv.progress} />
             {inv.root_siren && <span>SIREN {inv.root_siren}</span>}
             <span>· profondeur {inv.depth}</span>
             <span>· lancée le {dateFr(inv.created_at)}</span>
+            {ident.non_diffusible && <span className="badge bg-amber-100 text-amber-800">Non diffusible</span>}
             {ident.etat_administratif && (
               <span className={`badge ${ident.etat_administratif === "A" ? "bg-emerald-50 text-emerald-700" : "bg-slate-200 text-slate-700"}`}>
                 {ident.etat_administratif === "A" ? "Active" : "Cessée"}
@@ -132,6 +134,7 @@ function InvestigationPage({ id }: { id: string }) {
           {tab === "synthese" && (
             <div className="grid gap-6 lg:grid-cols-3">
               <div className="space-y-6 lg:col-span-2">
+                <NonDiffusible data={root?.data} />
                 <section className="card p-5">
                   <div className="mb-2 flex items-center justify-between">
                     <h2 className="font-semibold">Synthèse exécutive</h2>
@@ -142,7 +145,7 @@ function InvestigationPage({ id }: { id: string }) {
                 <section className="card p-5">
                   <h2 className="mb-3 font-semibold">Identité</h2>
                   <KV rows={[
-                    ["Dénomination", ident.nom_complet], ["SIREN", ident.siren], ["Forme juridique (code)", ident.nature_juridique],
+                    ["Dénomination", ident.non_diffusible ? `${root?.label} (non diffusible au répertoire)` : ident.nom_complet], ["SIREN", ident.siren], ["Forme juridique (code)", ident.nature_juridique],
                     ["Activité (NAF)", ident.activite_principale], ["Création", dateFr(ident.date_creation)],
                     ["Catégorie", ident.categorie_entreprise], ["Effectif", ident.tranche_effectif_libelle || ident.tranche_effectif_salarie],
                     ["Établissements ouverts", `${ident.nombre_etablissements_ouverts ?? "?"} / ${ident.nombre_etablissements ?? "?"}`],

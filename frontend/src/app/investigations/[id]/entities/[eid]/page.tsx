@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Building2, User, ExternalLink } from "lucide-react";
 import { fetcher, dateFr, REL_LABEL } from "@/lib/api";
 import FinancialPanel from "@/components/FinancialPanel";
+import NonDiffusible from "@/components/NonDiffusible";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
 export default function EntityPage({ params }: { params: Promise<{ id: string; eid: string }> }) {
@@ -36,13 +37,14 @@ export default function EntityPage({ params }: { params: Promise<{ id: string; e
         </div>
       </div>
 
+      {isCompany && <NonDiffusible data={d} />}
       <section className="card p-5">
         <h2 className="mb-3 font-semibold">{isCompany ? "Identité" : "Fiche personne"}</h2>
         {isCompany ? (
           d.introuvable ? <p className="text-sm text-slate-500">Société non retrouvée dans l'Annuaire des entreprises.</p> :
           d.collecte_incomplete ? <p className="text-sm text-amber-700">Source indisponible lors de la collecte (délai dépassé ou erreur) : relancer l'investigation pour compléter.</p> :
           <KV rows={[
-            ["Dénomination", ident.nom_complet], ["Forme juridique (code)", ident.nature_juridique],
+            ["Dénomination", ident.non_diffusible ? e.label : ident.nom_complet], ["Forme juridique (code)", ident.nature_juridique],
             ["Activité (NAF)", ident.activite_principale], ["Création", dateFr(ident.date_creation)],
             ["État", ident.etat_administratif === "A" ? "Active" : ident.etat_administratif === "C" ? `Cessée ${ident.date_fermeture ? "le " + dateFr(ident.date_fermeture) : ""}` : ident.etat_administratif],
             ["Effectif", ident.tranche_effectif_libelle || ident.tranche_effectif_salarie], ["Catégorie", ident.categorie_entreprise],

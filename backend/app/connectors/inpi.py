@@ -91,7 +91,14 @@ class InpiRneConnector(Connector):
             {"date": h.get("dateIntegration") or h.get("date"), "libelle": h.get("libelleEvenement") or h.get("codeEvenement")}
             for h in (payload.get("historique") or [])
         ]
-        data = {"dirigeants": dirigeants, "historique": historique, "updated_at": payload.get("updatedAt")}
+        ident = (pm.get("identite") or {}).get("entreprise") or {}
+        adr = ((pm.get("adresseEntreprise") or {}).get("adresse")) or {}
+        data = {
+            "dirigeants": dirigeants, "historique": historique, "updated_at": payload.get("updatedAt"),
+            "denomination": ident.get("denomination"),
+            "forme_juridique": ident.get("formeJuridique"),
+            "adresse": " ".join(str(adr.get(k)) for k in ("numVoie", "typeVoie", "voie", "codePostal", "commune") if adr.get(k)) or None,
+        }
         return ConnectorResult.from_http(
             self, res, data, payload={"siren": siren, "nb_pouvoirs": len(pouvoirs)},
             public_url=f"https://data.inpi.fr/entreprises/{siren}",

@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<title>Rapport d'investigation – {{ ident.nom_complet or inv.title }}</title>
+<title>Rapport d'investigation – {{ root.label if root else inv.title }}</title>
 <style>
   @page { size: A4; margin: 18mm 16mm 20mm 16mm;
     @bottom-left { content: "OSINT Investigator – Confidentiel"; font-size: 8pt; color: #64748b; }
@@ -40,7 +40,7 @@
 
 <section class="cover">
   <div class="kicker">Rapport d'investigation OSINT &amp; audit financier</div>
-  <h1>{{ ident.nom_complet or inv.title }}</h1>
+  <h1>{{ root.label if root else inv.title }}</h1>
   <div style="font-size:12pt">SIREN {{ inv.root_siren }} · {{ ident.nature_juridique or '' }}</div>
   <div class="meta">
     Investigation : {{ inv.query }} — profondeur {{ inv.depth }}<br>
@@ -64,8 +64,17 @@
 <p class="muted small">Moteur de synthèse : {{ inv.summary_engine or 'n.c.' }}</p>
 
 <h2>2. Identité de l'entreprise</h2>
+{% if ident.non_diffusible %}
+<div class="flag" style="border-left-color:#d97706">
+  <b>Entreprise « non diffusible » au répertoire Sirene.</b> Opposition à la diffusion des données personnelles :
+  l'INSEE masque l'adresse et l'identité des personnes physiques. Ce masquage n'est pas contourné ; les informations
+  ci-dessous proviennent des publications légales (BODACC) et, le cas échéant, du RNE (INPI).
+  {% set legal = (root.data or {}).get('identite_legale') %}
+  {% if legal %}<br>Selon le BODACC du {{ legal.date_annonce }} : {{ legal.denomination }}{% if legal.forme_juridique %}, {{ legal.forme_juridique }}{% endif %}{% if legal.adresse %}, {{ legal.adresse }}{% endif %}.{% endif %}
+</div>
+{% endif %}
 <table class="kv">
-  <tr><td>Dénomination</td><td>{{ ident.nom_complet }} {{ refs(root.source_ids) if root else '' }}</td></tr>
+  <tr><td>Dénomination</td><td>{{ root.label if ident.non_diffusible else ident.nom_complet }} {{ refs(root.source_ids) if root else '' }}</td></tr>
   <tr><td>SIREN / TVA</td><td>{{ ident.siren }}{% if ident.tva %} · {{ ident.tva|join(', ') if ident.tva is iterable and ident.tva is not string else ident.tva }}{% endif %}</td></tr>
   <tr><td>Forme juridique (code)</td><td>{{ ident.nature_juridique }}</td></tr>
   <tr><td>Activité principale (NAF)</td><td>{{ ident.activite_principale }} (section {{ ident.section_activite_principale }})</td></tr>
@@ -73,7 +82,7 @@
   <tr><td>État administratif</td><td>{{ 'Active' if ident.etat_administratif == 'A' else ('Cessée' if ident.etat_administratif == 'C' else ident.etat_administratif) }}{% if ident.date_fermeture %} (fermeture {{ ident.date_fermeture }}){% endif %}</td></tr>
   <tr><td>Catégorie</td><td>{{ ident.categorie_entreprise or 'n.c.' }}</td></tr>
   <tr><td>Effectif salarié</td><td>{{ tranche or 'n.c.' }}{% if ident.annee_tranche_effectif_salarie %} ({{ ident.annee_tranche_effectif_salarie }}){% endif %}</td></tr>
-  <tr><td>Siège</td><td>{{ siege.adresse }}</td></tr>
+  <tr><td>Siège</td><td>{{ siege.adresse or ('non diffusible' if ident.non_diffusible else 'n.c.') }}</td></tr>
   <tr><td>Établissements</td><td>{{ ident.nombre_etablissements_ouverts }} ouvert(s) / {{ ident.nombre_etablissements }} au total</td></tr>
 </table>
 
