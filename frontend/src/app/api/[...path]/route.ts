@@ -26,7 +26,9 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   const ip = xff ? xff.split(",").pop()!.trim() : req.headers.get("x-real-ip") || "";
   if (ip) headers.set("x-osint-client-ip", ip);
   headers.delete("x-forwarded-for");
-  const init: RequestInit = { method: req.method, headers, redirect: "manual" };
+  // Délai maximal : une requête bloquée ne doit jamais figer l'interface (le suivi relance toutes les 2,5 s)
+  const timeoutMs = req.method === "GET" && !path.join("/").endsWith(".pdf") ? 25_000 : 110_000;
+  const init: RequestInit = { method: req.method, headers, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
   if (!["GET", "HEAD"].includes(req.method)) init.body = await req.arrayBuffer();
   try {
     const res = await fetch(target, init);

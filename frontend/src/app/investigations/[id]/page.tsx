@@ -36,8 +36,13 @@ function InvestigationPage({ id }: { id: string }) {
   const search = useSearchParams();
   const router = useRouter();
   const tab = search.get("tab") || "synthese";
-  const { data: inv, mutate } = useSWR<any>(`/api/investigations/${id}`, fetcher, {
-    refreshInterval: (d) => (d && (d.status === "running" || d.status === "pending") ? 2500 : 0),
+  const { data: inv, mutate, error: pollError } = useSWR<any>(`/api/investigations/${id}`, fetcher, {
+    // Le suivi continue même après une erreur réseau (API en redémarrage, délai dépassé)
+    refreshInterval: (d) => (!d || d.status === "running" || d.status === "pending" ? 2500 : 0),
+    refreshWhenHidden: true,
+    errorRetryInterval: 3000,
+    errorRetryCount: 1000,
+    dedupingInterval: 1000,
   });
   const done = inv?.status === "done";
   const key = (p: string) => (done ? `/api/investigations/${id}/${p}` : null);
@@ -63,6 +68,9 @@ function InvestigationPage({ id }: { id: string }) {
           <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight">{root?.label || inv.title}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-500">
             <StatusBadge status={inv.status} progress={inv.progress} />
+            {pollError && (inv.status === "running" || inv.status === "pending") && (
+              <span className="text-xs text-amber-700">Connexion à l'API interrompue, nouvelle tentative…</span>
+            )}
             {inv.root_siren && <span>SIREN {inv.root_siren}</span>}
             <span>· profondeur {inv.depth}</span>
             <span>· lancée le {dateFr(inv.created_at)}</span>

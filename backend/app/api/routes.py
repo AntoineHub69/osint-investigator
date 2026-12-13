@@ -207,7 +207,7 @@ async def delete_investigation(inv_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/investigations/{inv_id}")
-async def get_investigation(inv_id: str, db: Session = Depends(get_db)):
+def get_investigation(inv_id: str, db: Session = Depends(get_db)):
     inv = get_inv(db, inv_id)
     engine.mark_if_stale(db, inv)
     ents = list(db.scalars(select(Entity).where(Entity.investigation_id == inv_id)))

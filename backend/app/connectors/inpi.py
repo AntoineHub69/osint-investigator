@@ -7,6 +7,7 @@ actes et comptes annuels déposés (documents PDF téléchargeables).
 Bénéficiaires effectifs : depuis l'arrêt CJUE du 22/11/2022 et la loi du 2024, le registre
 des bénéficiaires effectifs n'est plus accessible au public sans intérêt légitime ; ce
 connecteur ne les renvoie donc que si le compte utilisé dispose de cet accès."""
+import asyncio
 import time
 
 from ..config import get_settings
@@ -83,12 +84,15 @@ class InpiRneConnector(Connector):
                         out.append(item)
                 return out
 
-            pouvoirs = many("formality.content.personneMorale.composition.pouvoirs.item")
-            ident = first("formality.content.personneMorale.identite.entreprise") or {}
-            adr = first("formality.content.personneMorale.adresseEntreprise.adresse") or {}
-            ei = first("formality.content.personnePhysique.identite.entrepreneur.descriptionPersonne")
-            hist = many("historique.item", limit=300)
-            updated = first("updatedAt")
+            def parse():
+                return (many("formality.content.personneMorale.composition.pouvoirs.item"),
+                        first("formality.content.personneMorale.identite.entreprise") or {},
+                        first("formality.content.personneMorale.adresseEntreprise.adresse") or {},
+                        first("formality.content.personnePhysique.identite.entrepreneur.descriptionPersonne"),
+                        many("historique.item", limit=300), first("updatedAt"))
+
+            # Lecture hors de la boucle d'événements : l'API reste réactive pendant l'analyse
+            pouvoirs, ident, adr, ei, hist, updated = await asyncio.to_thread(parse)
         finally:
             os.unlink(path)
 
@@ -159,18 +163,22 @@ class InpiRneConnector(Connector):
         actes, bilans, saisis = [], [], []
         try:
             size = await download_to_file(url, path, headers=headers, max_bytes=80_000_000)
-            for prefix, bucket, limit in (("actes.item", actes, 300), ("bilans.item", bilans, 60)):
+
+            def parse():
+                for prefix, bucket, limit in (("actes.item", actes, 300), ("bilans.item", bilans, 60)):
+                    with open(path, "rb") as f:
+                        for i, item in enumerate(ijson.items(f, prefix, use_float=True)):
+                            if i >= limit:
+                                break
+                            bucket.append(item)
                 with open(path, "rb") as f:
-                    for i, item in enumerate(ijson.items(f, prefix, use_float=True)):
-                        if i >= limit:
+                    for i, item in enumerate(ijson.items(f, "bilansSaisis.item", use_float=True)):
+                        if i >= 30:
                             break
-                        bucket.append(item)
-            with open(path, "rb") as f:
-                for i, item in enumerate(ijson.items(f, "bilansSaisis.item", use_float=True)):
-                    if i >= 30:
-                        break
-                    if not item.get("deleted"):
-                        saisis.append(reduce_bilan_saisi(item))
+                        if not item.get("deleted"):
+                            saisis.append(reduce_bilan_saisi(item))
+
+            await asyncio.to_thread(parse)
         finally:
             os.unlink(path)
 
