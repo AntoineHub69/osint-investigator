@@ -12,8 +12,10 @@
 1. Créer un projet Neon, copier la chaîne de connexion (`postgresql://…?sslmode=require`).
 2. Sur Render : *New → Blueprint*, choisir le dépôt GitHub ; `render.yaml` crée `osint-api` et `osint-web`.
 3. Renseigner pour `osint-api` : `DATABASE_URL` (Neon), `CORS_ORIGINS` (URL de `osint-web`), clés facultatives.
-4. Renseigner pour `osint-web` : `NEXT_PUBLIC_API_URL` (URL de `osint-api`), puis relancer le build.
-5. Saisir la valeur `API_KEY` générée par Render dans l'écran *Paramètres* de l'interface.
+4. Renseigner pour `osint-web` : `API_URL` = URL publique de l'API (ex. `https://osint-api-xxxx.onrender.com`).
+   L'interface appelle `/api/*` sur sa propre origine ; le proxy Next.js relaie vers `API_URL` et y ajoute
+   `API_KEY` (recopiée automatiquement depuis `osint-api`) : aucune clé à saisir dans le navigateur.
+5. Le conteneur web écoute sur `0.0.0.0:$PORT` (Render fournit `PORT=10000`).
 
 Limites : réveil lent après inactivité ; une investigation profonde peut durer plusieurs minutes ;
 Render déconseille ses instances gratuites pour la production. Render Postgres gratuit expire après 30 jours

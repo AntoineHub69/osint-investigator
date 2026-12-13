@@ -36,5 +36,12 @@ services:
     rootDir: frontend
     plan: free
     envVars:
-      - key: NEXT_PUBLIC_API_URL
+      # URL publique de l'API, ex. https://osint-api-xxxx.onrender.com (lue à l'exécution par le proxy /api)
+      - key: API_URL
         sync: false
+      # Transmise par le proxy côté serveur : jamais exposée au navigateur
+      - key: API_KEY
+        fromService:
+          type: web
+          name: osint-api
+          envVarKey: API_KEY

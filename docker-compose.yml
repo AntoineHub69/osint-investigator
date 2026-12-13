@@ -30,11 +30,11 @@ services:
       - "8000:8000"
 
   web:
-    build:
-      context: ./frontend
-      args:
-        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
+    build: ./frontend
     restart: unless-stopped
+    environment:
+      API_URL: http://api:8000
+      API_KEY: ${API_KEY:-}
     depends_on: [api]
     ports:
       - "3000:3000"

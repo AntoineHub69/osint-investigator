@@ -1,4 +1,6 @@
-export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
+// Par défaut, même origine : les appels /api/* passent par le proxy Next.js (src/app/api/[...path]/route.ts),
+// configuré à l'exécution par API_URL. NEXT_PUBLIC_API_URL permet d'appeler l'API directement si besoin.
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 
 function apiKey(): string | null {
   if (typeof window === "undefined") return null;
