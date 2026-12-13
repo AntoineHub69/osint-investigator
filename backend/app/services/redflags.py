@@ -38,6 +38,17 @@ RULES_DOC = {
     "SOCIETE_RECENTE_CA_ELEVE": "Société de moins de 2 ans affichant un chiffre d'affaires élevé.",
     "PRESSE_NEGATIVE": "Mentions médiatiques à connotation contentieuse (simples mentions, non des décisions).",
     "DECISION_JUSTICE": "Décision de justice publiée mentionnant l'entreprise.",
+    "CAC_ABSENT_SEUILS": "Deux des trois seuils de nomination obligatoire d'un commissaire aux comptes dépassés, sans CAC identifié dans les registres.",
+    "RAPPORT_CAC_ABSENT": "Comptes déposés dont le texte ne contient pas de rapport du commissaire aux comptes alors qu'un CAC est attendu.",
+    "CERTIFICATION_REFUSEE": "Refus ou impossibilité de certifier, ou opinion défavorable, dans le rapport du CAC déposé.",
+    "CERTIFICATION_RESERVES": "Certification avec réserve(s) dans le rapport du CAC déposé.",
+    "CONTINUITE_EXPLOITATION": "Incertitude sur la continuité d'exploitation ou procédure d'alerte mentionnée dans les comptes.",
+    "SIGNATURE_NON_IDENTIFIEE": "Rapport du CAC présent mais aucun bloc de signature (lieu, date, signataire, signature électronique) détecté.",
+    "DONS_LIBERALITES": "Mentions de dons, mécénat, libéralités ou abandons de créances dans les comptes déposés.",
+    "CHARGES_EXCEPTIONNELLES_ELEVEES": "Charges exceptionnelles sur opérations de gestion élevées (peuvent inclure dons, libéralités, pénalités).",
+    "COMPTES_CONFIDENTIELS": "Comptes ou rapport du CAC déposés sous option de confidentialité.",
+    "DEPOT_TARDIF": "Comptes déposés plus de 8 mois après la clôture (délai légal : 7 mois).",
+    "EXERCICE_ATYPIQUE": "Durée d'exercice différente de 12 mois.",
 }
 
 
@@ -319,6 +330,9 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
                root, [{"titre": d.title, "url": d.url, "date": str(d.date), "qualification": d.qualification} for d in decisions[:15]],
                [d.source_id for d in decisions])
 
+    if root:
+        audit_accounts(fb, root, relations, [f for f in fins if f.entity_id == root.id])
+
     for f in fb.items:
         db.add(f)
     # Score de risque par entité (somme pondérée gravité x confiance, plafonnée à 100)
@@ -330,3 +344,127 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
         e.risk_score = round(min(scores.get(e.id, 0), 100), 1)
     db.commit()
     return fb.items
+
+
+# ---------------------------------------------------------------- audit des comptes déposés (INPI)
+def _has_cac(root: Entity, relations: list[Relation]) -> bool:
+    import json
+
+    if any(r.kind == "commissaire_aux_comptes" and r.target_id == root.id for r in relations):
+        return True
+    data = root.data or {}
+    blob = normalize(json.dumps([data.get("dirigeants_source"), (data.get("rne") or {}).get("dirigeants")], ensure_ascii=False))
+    return "commissaire aux comptes" in blob
+
+
+def _fmt(v) -> str:
+    return f"{v:,.0f} €".replace(",", " ")
+
+
+def audit_accounts(fb: FlagBuilder, root: Entity, relations: list[Relation], fins: list[Financial]):
+    from .accounts_audit import cac_thresholds_exceeded
+
+    data = root.data or {}
+    inpi = data.get("comptes_inpi") or {}
+    sid_inpi = inpi.get("source_id")
+    saisis = sorted(inpi.get("bilans_saisis") or [], key=lambda b: b.get("date_cloture") or "")
+    audits = data.get("audit_documents") or []
+    has_cac = _has_cac(root, relations)
+
+    # Seuils CAC : dernier bilan saisi, sinon ratios publics
+    last = saisis[-1] if saisis else None
+    postes = (last or {}).get("postes") or {}
+    rows, _ = comparable_rows(fins)
+    m = rows[-1].metrics if rows else {}
+    ca = postes.get("chiffre_affaires") or m.get("chiffre_d_affaires")
+    tb = postes.get("total_bilan")
+    tranche = TRANCHES_EFFECTIFS.get(((data.get("identite") or {}).get("tranche_effectif_salarie")) or "")
+    eff = tranche[0] if tranche and tranche[0] else None
+    over = cac_thresholds_exceeded(tb, ca, eff)
+    cac_attendu = has_cac or len(over) >= 2
+    if len(over) >= 2 and not has_cac:
+        fb.add("CAC_ABSENT_SEUILS", "gouvernance", "medium", 0.55,
+               "Aucun commissaire aux comptes identifié malgré le dépassement des seuils",
+               "Seuils dépassés (2 sur 3 suffisent, art. L.823-2-2 et D.221-5 C. com.) : " + " ; ".join(over)
+               + ". Aucun CAC n'apparaît dans l'Annuaire, le RNE ni les relations collectées. À vérifier : un CAC peut "
+               "être nommé sans figurer dans ces sources, et les seuils s'apprécient sur deux exercices consécutifs.",
+               root, [{"seuils_depasses": over, "exercice": (last or {}).get("date_cloture") or (str(rows[-1].fiscal_year_end) if rows else None)}],
+               [sid_inpi, *(r.source_id for r in rows[-1:])])
+
+    # Confidentialité, durée, délais de dépôt
+    conf = [b for b in saisis if b.get("code_confidentialite") in ("1", "2", "4")]
+    if conf:
+        cac_conf = [b for b in conf if b["code_confidentialite"] == "4"]
+        fb.add("COMPTES_CONFIDENTIELS", "transparence", "low" if cac_conf else "info", 0.9,
+               f"Option de confidentialité sur {len(conf)} dépôt(s) de comptes"
+               + (" dont le rapport du CAC" if cac_conf else ""),
+               "Option légale (petites et moyennes entreprises), qui limite néanmoins l'audit public des comptes.",
+               root, [{"exercice": b.get("date_cloture"), "confidentialite": b.get("confidentialite")} for b in conf], [sid_inpi])
+    atyp = [b for b in saisis if b.get("duree_mois") and b["duree_mois"] != 12]
+    if atyp:
+        fb.add("EXERCICE_ATYPIQUE", "financier", "low", 0.8, f"{len(atyp)} exercice(s) d'une durée différente de 12 mois",
+               "Un changement de date de clôture rend les comparaisons d'un exercice à l'autre trompeuses.",
+               root, [{"exercice": b.get("date_cloture"), "duree_mois": b["duree_mois"]} for b in atyp], [sid_inpi])
+    late = []
+    for dep in inpi.get("depots") or []:
+        c, d = _d(dep.get("date_cloture")), _d(dep.get("date"))
+        if c and d and _months_between(c, d) > 8:
+            late.append({"exercice": str(c), "date_depot": str(d), "mois_apres_cloture": _months_between(c, d)})
+    if late:
+        fb.add("DEPOT_TARDIF", "transparence", "medium" if len(late) >= 2 else "low", 0.8,
+               f"Comptes déposés tardivement ({len(late)} exercice(s))",
+               "Dépôt au greffe plus de 8 mois après la clôture (approbation sous 6 mois puis dépôt sous 1 mois).",
+               root, late[:10], [sid_inpi])
+
+    # Charges exceptionnelles de gestion (le compte 6713 « dons, libéralités » y figure)
+    for b in saisis[-3:]:
+        p = b.get("postes") or {}
+        he, base_ca = p.get("charges_exc_gestion"), p.get("chiffre_affaires")
+        if he and he > 50_000 and (not base_ca or he > 0.05 * base_ca):
+            fb.add("CHARGES_EXCEPTIONNELLES_ELEVEES", "financier", "medium", 0.5,
+                   f"Charges exceptionnelles de gestion élevées ({_fmt(he)}, exercice {b.get('date_cloture')})",
+                   "Poste HE de la liasse : peut contenir des dons et libéralités, des pénalités et amendes, des "
+                   "créances abandonnées. Le détail figure dans l'annexe des comptes."
+                   + (f" Soit {he / base_ca * 100:.1f} % du chiffre d'affaires." if base_ca else ""),
+                   root, [{"exercice": b.get("date_cloture"), "charges_exc_gestion": he, "chiffre_affaires": base_ca,
+                           "resultat_exceptionnel": p.get("resultat_exceptionnel")}], [sid_inpi])
+
+    # Analyse du texte des PDF déposés
+    for a in audits:
+        mk = a.get("marqueurs") or {}
+        ex = a.get("date_cloture")
+        src = [a.get("source_id")]
+
+        def ev(key, n=4):
+            return [{"exercice": ex, "page": x["page"], "extrait": x["extrait"], "url": a.get("url")} for x in mk.get(key, [])[:n]]
+
+        if not a.get("texte_exploitable"):
+            continue  # document numérisé : rien ne peut être affirmé sur son contenu
+        if mk.get("refus"):
+            fb.add("CERTIFICATION_REFUSEE", "audit", "critical", 0.75, f"Refus ou impossibilité de certifier (comptes {ex})",
+                   "Formulation relevée dans le texte des comptes déposés. Lire le rapport complet pour en connaître le motif.",
+                   root, ev("refus"), src)
+        elif mk.get("reserve") and mk.get("rapport_cac"):
+            fb.add("CERTIFICATION_RESERVES", "audit", "high", 0.65, f"Certification avec réserve(s) (comptes {ex})",
+                   "Formulation de réserve relevée à proximité du rapport du commissaire aux comptes.", root, ev("reserve"), src)
+        if mk.get("continuite"):
+            fb.add("CONTINUITE_EXPLOITATION", "audit", "high", 0.65, f"Doute sur la continuité d'exploitation (comptes {ex})",
+                   "Mention d'une incertitude sur la continuité d'exploitation ou d'une procédure d'alerte.", root, ev("continuite"), src)
+        cac_conf = any(b.get("date_cloture") == ex and b.get("code_confidentialite") == "4" for b in saisis)
+        if cac_attendu and not mk.get("rapport_cac") and not cac_conf:
+            fb.add("RAPPORT_CAC_ABSENT", "audit", "medium", 0.5 if a.get("pages_analysees") == a.get("pages_total") else 0.35,
+                   f"Rapport du commissaire aux comptes introuvable dans les comptes {ex}",
+                   ("Un CAC est identifié pour la société" if has_cac else "Les seuils de nomination d'un CAC sont dépassés")
+                   + f", mais aucun rapport n'apparaît dans le texte des {a.get('pages_analysees')} page(s) analysée(s) du dépôt."
+                   " Le rapport peut avoir été déposé séparément ou sous forme numérisée : à vérifier sur le document.",
+                   root, [{"exercice": ex, "pages": a.get("pages_total"), "url": a.get("url")}], src)
+        if mk.get("rapport_cac") and not mk.get("signature") and not a.get("signature_numerique"):
+            fb.add("SIGNATURE_NON_IDENTIFIEE", "audit", "low", 0.35, f"Signature du rapport du CAC non identifiée (comptes {ex})",
+                   "Aucun bloc « Fait à …, le … », nom de signataire ni signature électronique détecté. Une signature "
+                   "manuscrite numérisée n'est pas détectable automatiquement : vérifier visuellement le document.",
+                   root, ev("rapport_cac", 2), src)
+        if mk.get("dons"):
+            fb.add("DONS_LIBERALITES", "financier", "low", 0.5, f"Dons, mécénat ou libéralités mentionnés (comptes {ex})",
+                   "Mentions relevées dans les comptes déposés. Elles peuvent être licites (mécénat) : vérifier montants, "
+                   "bénéficiaires et lien éventuel avec les dirigeants (conventions réglementées).",
+                   root, ev("dons", 6) + ev("conventions", 2), src)

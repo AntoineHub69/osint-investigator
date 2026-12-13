@@ -142,20 +142,55 @@ class InpiRneConnector(Connector):
         )
 
     async def attachments(self, siren: str) -> ConnectorResult:
+        """Actes, comptes déposés (PDF) et comptes saisis (liasse structurée). La réponse peut être
+        lourde (liasses de nombreux exercices) : lecture en flux, chaque bilan saisi est réduit
+        aux postes utiles dès sa lecture."""
+        import os
+        import tempfile
+
+        import ijson
+
+        from ..services.accounts_audit import reduce_bilan_saisi
+
         headers = await self._auth()
-        res, payload = await get_json(f"{BASE}/companies/{siren}/attachments", headers=headers)
+        url = f"{BASE}/companies/{siren}/attachments"
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        actes, bilans, saisis = [], [], []
+        try:
+            size = await download_to_file(url, path, headers=headers, max_bytes=80_000_000)
+            for prefix, bucket, limit in (("actes.item", actes, 300), ("bilans.item", bilans, 60)):
+                with open(path, "rb") as f:
+                    for i, item in enumerate(ijson.items(f, prefix, use_float=True)):
+                        if i >= limit:
+                            break
+                        bucket.append(item)
+            with open(path, "rb") as f:
+                for i, item in enumerate(ijson.items(f, "bilansSaisis.item", use_float=True)):
+                    if i >= 30:
+                        break
+                    if not item.get("deleted"):
+                        saisis.append(reduce_bilan_saisi(item))
+        finally:
+            os.unlink(path)
+
         docs = []
-        for a in payload.get("actes", []) or []:
+        for a in actes:
+            if a.get("deleted"):
+                continue
             docs.append(
                 {
                     "kind": "acte",
                     "id": a.get("id"),
                     "date": a.get("dateDepot"),
                     "title": ", ".join(t.get("typeActe", "") for t in (a.get("typeRdd") or []) if isinstance(t, dict)) or a.get("nomDocument") or "Acte",
+                    "types": [t.get("typeActe") for t in (a.get("typeRdd") or []) if isinstance(t, dict)],
                     "url": f"{BASE}/actes/{a.get('id')}/download",
                 }
             )
-        for b in payload.get("bilans", []) or []:
+        for b in bilans:
+            if b.get("deleted"):
+                continue
             docs.append(
                 {
                     "kind": "comptes",
@@ -164,8 +199,20 @@ class InpiRneConnector(Connector):
                     "title": f"Comptes annuels clos le {b.get('dateCloture', '?')}"
                     + (" (confidentiels)" if b.get("confidentiality") == "Confidentiel" else ""),
                     "date_cloture": b.get("dateCloture"),
+                    "type_bilan": b.get("typeBilan"),
                     "confidentiel": b.get("confidentiality") == "Confidentiel",
+                    "confidentialite": b.get("confidentiality"),
                     "url": f"{BASE}/bilans/{b.get('id')}/download",
                 }
             )
-        return ConnectorResult.from_http(self, res, docs, payload={"siren": siren, "count": len(docs)})
+        return ConnectorResult(
+            connector=self.id, source_name=self.name, url=url, data={"documents": docs, "bilans_saisis": saisis},
+            status_code=200, payload={"siren": siren, "documents": len(docs), "bilans_saisis": len(saisis), "taille_octets": size},
+            public_url=f"https://data.inpi.fr/entreprises/{siren}",
+        )
+
+    async def download_pdf(self, url: str, path: str, max_bytes: int = 25_000_000) -> int:
+        """Télécharge un acte ou des comptes (PDF) vers un fichier local."""
+        headers = await self._auth()
+        headers["Accept"] = "application/pdf, application/octet-stream, */*"
+        return await download_to_file(url, path, headers=headers, max_bytes=max_bytes)

@@ -1,0 +1,175 @@
+"""Audit des comptes annuels et actes déposés au RNE (INPI).
+
+Deux niveaux d'analyse, tous deux déterministes et sourcés :
+1. Comptes « saisis » (données structurées de la liasse fiscale, API INPI /bilans-saisis) :
+   charges et produits exceptionnels, capitaux propres, confidentialité, durée d'exercice.
+2. Texte des PDF déposés (comptes, rapports) : présence du rapport du commissaire aux comptes,
+   opinion (certification, réserves, refus), mentions de dons / mécénat / libéralités, alerte.
+
+Limites assumées : un PDF numérisé (image) n'a pas de texte exploitable sans OCR ; l'absence
+d'une mention dans le texte n'est donc jamais présentée comme une certitude. Une signature
+manuscrite ne peut pas être vérifiée automatiquement : seule la présence d'un bloc de signature
+(« Fait à … », nom du signataire, signature électronique) est recherchée."""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+# Seuils de désignation obligatoire d'un CAC (art. L.823-2-2 et D.221-5 C. com., loi PACTE) :
+# 2 des 3 critères dépassés. Ils peuvent évoluer : affichés comme indicatifs.
+CAC_SEUILS = {"total_bilan": 4_000_000, "chiffre_affaires": 8_000_000, "effectif": 50}
+
+# Codes de la liasse (pages 2050-2053 normal, 2033 simplifié) retenus
+CODES_NORMAL = {
+    "FJ": "chiffre_affaires", "HA": "produits_exc_gestion", "HB": "produits_exc_capital", "HD": "produits_exceptionnels",
+    "HE": "charges_exc_gestion", "HF": "charges_exc_capital", "HH": "charges_exceptionnelles",
+    "HI": "resultat_exceptionnel", "HN": "resultat_net", "DA": "capital_social", "DL": "capitaux_propres",
+    "EE": "total_bilan", "GW": "resultat_courant",
+}
+CODES_SIMPLIFIE = {"232": "total_produits_exploitation", "290": "produits_exceptionnels",
+                   "300": "charges_exceptionnelles", "310": "resultat_net", "120": "capital_social",
+                   "142": "capitaux_propres", "180": "total_bilan"}
+# Colonne de l'exercice N selon la page (doc. INPI API comptes annuels v4)
+COLONNE_N = {"01": "m3", "02": "m1", "03": "m3", "04": "m1"}
+
+CONFIDENTIALITE = {
+    "0": None, "1": "Comptes déclarés confidentiels (seule l'identité est publiée)",
+    "2": "Compte de résultat non publié (confidentialité partielle)",
+    "3": "Publication simplifiée", "4": "Rapport du commissaire aux comptes déclaré confidentiel",
+}
+
+
+def _num(v):
+    if v in (None, ""):
+        return None
+    try:
+        return float(str(v).replace(" ", "").replace(",", "."))
+    except ValueError:
+        return None
+
+
+def reduce_bilan_saisi(item: dict) -> dict:
+    """Réduit un bilan saisi INPI (plusieurs centaines de postes) aux postes utiles."""
+    bs = item.get("bilanSaisi") or {}
+    bilan = bs.get("bilan") or {}
+    ident = bilan.get("identite") or {}
+    type_bilan = bs.get("typeBilan") or ident.get("codeTypeBilan")
+    codes = CODES_SIMPLIFIE if type_bilan in ("S", "AS") else CODES_NORMAL
+    postes = {}
+    for page in (bilan.get("detail") or {}).get("pages") or []:
+        col = COLONNE_N.get(str(page.get("numero", "")).zfill(2), "m1")
+        for l in page.get("liasses") or []:
+            name = codes.get(str(l.get("code")))
+            if name and name not in postes:
+                val = _num(l.get(col))
+                if val is None and col != "m1":
+                    val = _num(l.get("m1"))
+                if val is not None:
+                    postes[name] = val
+    conf = str(ident.get("codeConfidentialite") if ident.get("codeConfidentialite") is not None else "")
+    return {
+        "id": item.get("id"),
+        "date_cloture": bs.get("dateCloture") or ident.get("dateClotureExercice"),
+        "date_depot": item.get("dateDepot") or ident.get("dateDepot"),
+        "type_bilan": type_bilan,
+        "duree_mois": _num(ident.get("dureeExerciceN")),
+        "code_confidentialite": conf or None,
+        "confidentialite": CONFIDENTIALITE.get(conf),
+        "code_saisie": ident.get("codeSaisie"),
+        "postes": postes,
+    }
+
+
+# ------------------------------------------------------------------ analyse du texte des PDF
+def _norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
+    return re.sub(r"\s+", " ", s)
+
+
+PATTERNS = {
+    "rapport_cac": [r"rapport (general )?du commissaire aux comptes", r"rapport des commissaires aux comptes",
+                    r"rapport du commissaire aux comptes sur les comptes annuels",
+                    r"commissaire aux comptes.{0,60}certifions", r"nous certifions que les comptes annuels"],
+    "certification_sans_reserve": [r"nous certifions que les comptes annuels sont,? au regard"],
+    "reserve": [r"sous la reserve", r"certifions,? sous reserve", r"a l'exception (des incidences|du point)",
+                r"fondement de l'opinion avec reserve", r"opinion avec reserve"],
+    "refus": [r"refus de certifier", r"refusons de certifier", r"impossibilite de certifier",
+              r"nous ne sommes pas en mesure de certifier", r"impossibilite d'exprimer une opinion",
+              r"opinion defavorable", r"ne sont pas, au regard des regles"],
+    "continuite": [r"incertitude significative liee a (des evenements ou a des circonstances susceptibles de mettre en cause )?la continuite",
+                   r"procedure d'alerte", r"continuite d'exploitation.{0,80}(incertitude|doute)"],
+    "dons": [r"\bdons?\b(?! de soi)", r"mecenat", r"liberalites?", r"abandons? de creances?", r"\bdonations?\b",
+             r"subventions? accordees?"],
+    "signature": [r"\bfait a [a-z\- ]{2,40},? le", r"\bsigne(e)? (electroniquement|par)\b", r"signature electronique",
+                  r"le commissaire aux comptes\s*:?\s*[a-z]", r"\bsigne le\b"],
+    "conventions": [r"conventions? reglementees?"],
+    "comptes_courants": [r"comptes? courants? d'associes?"],
+}
+_COMPILED = {k: [re.compile(p) for p in v] for k, v in PATTERNS.items()}
+
+
+def _excerpt(text: str, m: re.Match, width: int = 160) -> str:
+    a, b = max(0, m.start() - width), min(len(text), m.end() + width)
+    return ("…" if a else "") + text[a:b].strip() + ("…" if b < len(text) else "")
+
+
+def analyze_pdf_text(pages: list[str]) -> dict:
+    """Recherche les marqueurs dans le texte extrait (page par page)."""
+    found: dict[str, list] = {k: [] for k in PATTERNS}
+    chars = 0
+    for i, raw in enumerate(pages, start=1):
+        t = _norm(raw or "")
+        chars += len(t)
+        for key, regs in _COMPILED.items():
+            if len(found[key]) >= 6:
+                continue
+            for r in regs:
+                for m in r.finditer(t):
+                    found[key].append({"page": i, "extrait": _excerpt(t, m)})
+                    if len(found[key]) >= 6:
+                        break
+                if len(found[key]) >= 6:
+                    break
+    return {
+        "pages": len(pages),
+        "caracteres": chars,
+        "texte_exploitable": chars >= 300 and chars / max(len(pages), 1) >= 80,
+        "marqueurs": {k: v for k, v in found.items() if v},
+    }
+
+
+def extract_pdf(path: str, max_pages: int = 80) -> dict:
+    """Extraction texte page par page (pypdf, sans OCR), plus détection d'une signature électronique."""
+    from pypdf import PdfReader
+
+    reader = PdfReader(path)
+    n = len(reader.pages)
+    pages = []
+    for i in range(min(n, max_pages)):
+        try:
+            pages.append(reader.pages[i].extract_text() or "")
+        except Exception:  # page illisible : on continue
+            pages.append("")
+    signature_numerique = False
+    try:
+        fields = reader.get_fields() or {}
+        signature_numerique = any((f or {}).get("/FT") == "/Sig" for f in fields.values())
+    except Exception:
+        pass
+    out = analyze_pdf_text(pages)
+    out["pages_total"] = n
+    out["pages_analysees"] = len(pages)
+    out["signature_numerique"] = signature_numerique
+    return out
+
+
+def cac_thresholds_exceeded(total_bilan, ca, effectif) -> list[str]:
+    over = []
+    if total_bilan and total_bilan > CAC_SEUILS["total_bilan"]:
+        over.append(f"total bilan {total_bilan:,.0f} € > 4 M€".replace(",", " "))
+    if ca and ca > CAC_SEUILS["chiffre_affaires"]:
+        over.append(f"chiffre d'affaires {ca:,.0f} € > 8 M€".replace(",", " "))
+    if effectif and effectif > CAC_SEUILS["effectif"]:
+        over.append(f"effectif ≈ {effectif:.0f} > 50")
+    return over

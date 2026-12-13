@@ -115,6 +115,39 @@ export default function EntityPage({ params }: { params: Promise<{ id: string; e
         </section>
       )}
 
+      {(d.audit_documents?.length > 0 || d.comptes_inpi?.bilans_saisis?.length > 0) && (
+        <section className="card overflow-x-auto">
+          <h2 className="px-5 pt-4 font-semibold">Audit des comptes déposés (INPI)</h2>
+          <p className="px-5 text-xs text-slate-500">
+            Analyse automatique du texte des PDF, sans OCR : un document numérisé ne peut pas être lu, et une absence de mention n'est jamais une preuve.
+          </p>
+          <table className="mt-2 w-full">
+            <thead><tr><th className="th">Exercice</th><th className="th">Document</th><th className="th">Rapport du CAC</th><th className="th">Éléments relevés</th></tr></thead>
+            <tbody>
+              {(d.audit_documents || []).map((a: any, i: number) => {
+                const m = a.marqueurs || {};
+                const found = [
+                  m.refus && "refus de certifier", m.reserve && "réserve", m.continuite && "continuité d'exploitation",
+                  m.dons && "dons / mécénat", m.conventions && "conventions réglementées", m.comptes_courants && "comptes courants d'associés",
+                ].filter(Boolean);
+                return (
+                  <tr key={i}>
+                    <td className="td whitespace-nowrap">{dateFr(a.date_cloture)}</td>
+                    <td className="td text-sm">{a.pages_total} p. · {a.texte_exploitable ? "texte lisible" : "numérisé (non lisible)"}
+                      {a.signature_numerique ? " · signature électronique" : ""}</td>
+                    <td className="td text-sm">{!a.texte_exploitable ? "?" : m.rapport_cac ? (m.signature || a.signature_numerique ? "présent, signé" : "présent, signature non détectée") : "non trouvé"}</td>
+                    <td className="td text-sm">{found.length ? found.join(", ") : "—"}</td>
+                  </tr>
+                );
+              })}
+              {(d.comptes_inpi?.bilans_saisis || []).filter((b: any) => b.confidentialite).map((b: any, i: number) => (
+                <tr key={`c${i}`}><td className="td">{dateFr(b.date_cloture)}</td><td className="td text-sm" colSpan={3}>{b.confidentialite}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
       {d.etablissements?.length > 0 && (
         <section className="card overflow-x-auto">
           <h2 className="px-5 pt-4 font-semibold">Établissements (INSEE Sirene)</h2>

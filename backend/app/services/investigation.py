@@ -585,18 +585,65 @@ class Investigator:
             res = await self.safe("INPI RNE – documents", registry.inpi.attachments(root.siren))
             if res:
                 sid = self.record(res)
-                for doc in res.data:
+                for doc in res.data["documents"]:
                     self.db.add(Document(
                         investigation_id=self.inv.id, entity_id=root.id, kind=doc["kind"], title=doc["title"][:500],
                         url=doc["url"], date=to_date(doc.get("date")), publisher="INPI – RNE",
                         qualification="information", homonym_risk="faible", data=doc, source_id=sid,
                     ))
+                root.data = {**root.data, "comptes_inpi": {"bilans_saisis": res.data["bilans_saisis"], "source_id": sid,
+                                                          "depots": [{k: d.get(k) for k in ("date", "date_cloture", "type_bilan", "confidentialite")}
+                                                                     for d in res.data["documents"] if d["kind"] == "comptes"]}}
+                self.db.flush()
+                await self.safe("INPI RNE – analyse des comptes déposés", self.audit_account_pdfs(root, res.data["documents"]),
+                                timeout=180)
         else:
             msg = "INPI RNE non configuré : actes et comptes PDF non listés (compte gratuit requis)"
             if (root.data.get("identite") or {}).get("non_diffusible"):
                 msg += ". Pour une entreprise non diffusible, le RNE permettrait aussi de récupérer la composition avec dates de naissance"
             self.logline(msg, "warning")
         self.db.commit()
+
+    async def audit_account_pdfs(self, root: Entity, documents: list[dict], limit: int = 2):
+        """Télécharge les derniers comptes publics déposés (PDF), en extrait le texte (sans OCR) et
+        y recherche le rapport du commissaire aux comptes, l'opinion émise, les mentions de dons…
+        Un fichier à la fois, supprimé aussitôt analysé (mémoire limitée)."""
+        import hashlib
+        import os
+        import tempfile
+
+        from .accounts_audit import extract_pdf
+
+        comptes = [d for d in documents if d["kind"] == "comptes" and not d.get("confidentiel")]
+        comptes.sort(key=lambda d: d.get("date_cloture") or d.get("date") or "", reverse=True)
+        audits = []
+        for doc in comptes[:limit]:
+            fd, path = tempfile.mkstemp(suffix=".pdf")
+            os.close(fd)
+            try:
+                size = await registry.inpi.download_pdf(doc["url"], path)
+                with open(path, "rb") as f:
+                    sha = hashlib.file_digest(f, "sha256").hexdigest()
+                result = await asyncio.to_thread(extract_pdf, path)
+            except Exception as exc:
+                self.logline(f"Comptes clos le {doc.get('date_cloture')} : analyse impossible ({type(exc).__name__})", "warning")
+                continue
+            finally:
+                if os.path.exists(path):
+                    os.unlink(path)
+            sid = self.record(ConnectorResult(
+                connector="inpi_rne", source_name="INPI – RNE (comptes déposés, PDF)", url=doc["url"],
+                public_url=f"https://data.inpi.fr/entreprises/{root.siren}", status_code=200, sha256=sha, data=None,
+                payload={"date_cloture": doc.get("date_cloture"), "taille_octets": size,
+                         "pages": result["pages_total"], "texte_exploitable": result["texte_exploitable"]},
+            ))
+            audits.append({"date_cloture": doc.get("date_cloture"), "date_depot": doc.get("date"), "url": doc["url"],
+                           "source_id": sid, **result})
+            etat = "texte analysé" if result["texte_exploitable"] else "document numérisé, texte non exploitable sans OCR"
+            self.logline(f"Comptes clos le {doc.get('date_cloture')} : {result['pages_total']} page(s), {etat}")
+            gc.collect()
+        root.data = {**root.data, "audit_documents": audits}
+        self.db.flush()
 
     # ------------------------------------------------------------------ orchestration
     async def run(self):

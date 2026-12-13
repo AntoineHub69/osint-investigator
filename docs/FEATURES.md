@@ -65,3 +65,10 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 ## Plateforme
 - ✅ Docker Compose, blueprint Render, tests automatisés (9)
 - ⏳ Authentification multi-utilisateurs · ⏳ file de tâches dédiée · ⏳ migrations Alembic · ✅ CI GitHub Actions (tests backend + build frontend)
+
+
+## Audit des comptes et actes déposés (INPI RNE)
+- ✅ Comptes saisis (liasse) : charges exceptionnelles de gestion (dons, libéralités, pénalités), confidentialité (y compris rapport du CAC confidentiel), exercices de durée atypique, dépôts tardifs
+- ✅ Texte des 2 derniers comptes publics (PDF, sans OCR) : rapport du CAC présent ou absent, réserves, refus de certifier, continuité d'exploitation, bloc de signature ou signature électronique, mentions de dons / mécénat / conventions réglementées / comptes courants d'associés
+- ✅ CAC absent alors que 2 des 3 seuils légaux sont dépassés (4 M€ de bilan, 8 M€ de CA, 50 salariés)
+- ⏳ OCR des documents numérisés (trop gourmand pour l'offre gratuite 512 Mo)

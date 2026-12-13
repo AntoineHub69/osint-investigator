@@ -10,3 +10,4 @@ weasyprint==70.0
 python-dateutil
 rapidfuzz==3.14.7
 ijson==3.6.0
+pypdf==7.3.1
