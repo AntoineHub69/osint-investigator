@@ -153,6 +153,10 @@ class Investigator:
             self.failed.add(label)
             self.logline(f"{label} : erreur source ({exc})", "error")
         except Exception as exc:  # une source défaillante ne doit pas interrompre l'enquête
+            from sqlalchemy.exc import SQLAlchemyError
+
+            if isinstance(exc, SQLAlchemyError):
+                self.db.rollback()  # remet la session en état de poursuivre
             self.failed.add(label)
             log.exception(label)
             self.logline(f"{label} : erreur inattendue ({type(exc).__name__}: {exc})", "error")
@@ -599,7 +603,7 @@ class Investigator:
                 for doc in res.data["documents"]:
                     self.db.add(Document(
                         investigation_id=self.inv.id, entity_id=root.id, kind=doc["kind"], title=doc["title"][:500],
-                        url=doc["url"], date=to_date(doc.get("date")), publisher="INPI – RNE",
+                        url=doc["url"], date=to_date(doc.get("date") or doc.get("date_cloture")), publisher="INPI – RNE",
                         qualification="information", homonym_risk="faible", data=doc, source_id=sid,
                     ))
                 root.data = {**root.data, "comptes_inpi": {"bilans_saisis": res.data["bilans_saisis"], "source_id": sid,

@@ -38,3 +38,16 @@ def init_db() -> None:
     from . import models  # noqa: F401  (enregistre les tables)
 
     Base.metadata.create_all(bind=engine)
+    _migrate()
+
+
+def _migrate() -> None:
+    """Migrations légères et idempotentes pour les bases déjà créées (ex. Neon en production)."""
+    if engine.dialect.name != "postgresql":
+        return
+    from sqlalchemy import text
+
+    with engine.begin() as conn:
+        for table in ("documents", "events"):
+            # Colonne « date » créée à tort en NOT NULL par une version précédente
+            conn.execute(text(f'ALTER TABLE {table} ALTER COLUMN "date" DROP NOT NULL'))

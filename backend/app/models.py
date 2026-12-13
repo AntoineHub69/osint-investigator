@@ -1,5 +1,6 @@
 """Modèle de données. Chaque information produite est rattachée à une SourceRecord
 (réponse brute d'un connecteur) afin de garantir la traçabilité jusqu'à la source."""
+import datetime as dt
 import uuid
 from datetime import date, datetime, timezone
 
@@ -104,7 +105,7 @@ class Event(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
     entity_id: Mapped[str | None] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
-    date: Mapped[date | None] = mapped_column(Date)
+    date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     category: Mapped[str] = mapped_column(String(50))
     title: Mapped[str] = mapped_column(String(500))
     description: Mapped[str | None] = mapped_column(Text)
@@ -152,7 +153,7 @@ class Document(Base):
     kind: Mapped[str] = mapped_column(String(40))  # bodacc | presse | decision | sanction | acte | autre
     title: Mapped[str] = mapped_column(String(500))
     url: Mapped[str | None] = mapped_column(Text)
-    date: Mapped[date | None] = mapped_column(Date)
+    date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     publisher: Mapped[str | None] = mapped_column(String(200))
     excerpt: Mapped[str | None] = mapped_column(Text)
     # Qualification judiciaire/presse : condamnation_definitive | procedure_en_cours | mention_mediatique | information

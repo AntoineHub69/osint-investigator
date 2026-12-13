@@ -190,7 +190,7 @@ class InpiRneConnector(Connector):
                 {
                     "kind": "acte",
                     "id": a.get("id"),
-                    "date": a.get("dateDepot"),
+                    "date": a.get("dateDepot") or a.get("createdAt") or a.get("updatedAt"),
                     "title": ", ".join(t.get("typeActe", "") for t in (a.get("typeRdd") or []) if isinstance(t, dict)) or a.get("nomDocument") or "Acte",
                     "types": [t.get("typeActe") for t in (a.get("typeRdd") or []) if isinstance(t, dict)],
                     "url": f"{BASE}/actes/{a.get('id')}/download",
@@ -203,7 +203,7 @@ class InpiRneConnector(Connector):
                 {
                     "kind": "comptes",
                     "id": b.get("id"),
-                    "date": b.get("dateDepot"),
+                    "date": b.get("dateDepot") or b.get("createdAt") or b.get("updatedAt"),
                     "title": f"Comptes annuels clos le {b.get('dateCloture', '?')}"
                     + (" (confidentiels)" if b.get("confidentiality") == "Confidentiel" else ""),
                     "date_cloture": b.get("dateCloture"),

@@ -62,3 +62,10 @@ def test_audit_rules():
 def test_thresholds():
     assert len(cac_thresholds_exceeded(5e6, 9e6, None)) == 2
     assert cac_thresholds_exceeded(1e6, 1e6, 10) == []
+
+
+def test_document_and_event_date_are_nullable():
+    """Régression : un acte INPI sans date de dépôt faisait échouer toute l'investigation."""
+    from app.models import Document, Event
+
+    assert Document.__table__.c.date.nullable and Event.__table__.c.date.nullable
