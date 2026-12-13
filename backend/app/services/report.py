@@ -26,7 +26,7 @@ QUALIF = {
     "mention_mediatique": "Mention médiatique", "information": "Information", "procedure_collective": "Procédure collective",
 }
 REL_LABEL = {"dirigeant": "Dirigeant", "dirigeant_pm": "Dirigeant personne morale", "ancien_dirigeant": "Ancien dirigeant",
-             "adresse_partagee": "Adresse partagée", "actionnaire": "Actionnaire", "beneficiaire_effectif": "Bénéficiaire effectif"}
+             "adresse_partagee": "Adresse partagée", "commissaire_aux_comptes": "Commissaire aux comptes", "actionnaire": "Actionnaire", "beneficiaire_effectif": "Bénéficiaire effectif"}
 
 
 def _eur(v):

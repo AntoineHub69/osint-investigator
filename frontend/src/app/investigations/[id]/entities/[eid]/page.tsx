@@ -44,7 +44,7 @@ export default function EntityPage({ params }: { params: Promise<{ id: string; e
             ["Dénomination", ident.nom_complet], ["Forme juridique (code)", ident.nature_juridique],
             ["Activité (NAF)", ident.activite_principale], ["Création", dateFr(ident.date_creation)],
             ["État", ident.etat_administratif === "A" ? "Active" : ident.etat_administratif === "C" ? `Cessée ${ident.date_fermeture ? "le " + dateFr(ident.date_fermeture) : ""}` : ident.etat_administratif],
-            ["Effectif (tranche)", ident.tranche_effectif_salarie], ["Catégorie", ident.categorie_entreprise],
+            ["Effectif", ident.tranche_effectif_libelle || ident.tranche_effectif_salarie], ["Catégorie", ident.categorie_entreprise],
             ["Siège", d.siege?.adresse],
             ["Établissements", ident.nombre_etablissements !== undefined ? `${ident.nombre_etablissements_ouverts} ouverts / ${ident.nombre_etablissements}` : undefined],
           ]} />

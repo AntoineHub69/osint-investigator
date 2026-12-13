@@ -1,0 +1,36 @@
+# Sources de données
+
+Statut au 13/12/2026. « Testé en réel » = appelé avec succès depuis l'environnement de développement.
+
+| Source | Accès | Coût | Apport | Statut |
+|---|---|---|---|---|
+| API Recherche d'entreprises (Annuaire des entreprises, DINUM) | Libre, sans compte | Gratuit | Identité, siège, dirigeants RNE, CA/résultat, recherche de personnes, recherche géographique | Intégré, testé en réel |
+| BODACC (DILA, Opendatasoft) | Libre | Gratuit | Créations, modifications (dirigeants, siège, CAC), dépôts des comptes, procédures collectives, ventes, radiations | Intégré, testé en réel |
+| Ratios financiers INPI/BCE (data.economie.gouv.fr) | Libre | Gratuit | CA, marge brute, EBE, EBIT, résultat net, endettement, autonomie financière, BFR, délais | Intégré, testé en réel |
+| GDELT DOC 2.0 (presse en ligne) | Libre | Gratuit | Articles de presse (mentions médiatiques) | Intégré, testé en réel (API lente) |
+| INSEE API Sirene | **Compte gratuit** – [portail-api.insee.fr](https://portail-api.insee.fr) | Gratuit | Historique des périodes de l'unité légale, tous les établissements | Intégré, en attente de clé |
+| INPI RNE | **Compte gratuit** – [data.inpi.fr](https://data.inpi.fr) | Gratuit | Composition détaillée, actes et comptes annuels PDF | Intégré, en attente de compte |
+| Judilibre (Cour de cassation, PISTE) | **Compte gratuit** – [piste.gouv.fr](https://piste.gouv.fr) | Gratuit | Décisions de justice publiques | Intégré, en attente de compte |
+| Pappers | Clé API | **Payant** (au-delà d'un essai) | Données consolidées | Connecteur prêt, désactivé |
+| Infogreffe | Contrat | **Payant** | Actes, Kbis | Non intégré |
+| Registre national des gels (DG Trésor) | Libre | Gratuit | Sanctions financières | Prévu |
+| Légifrance (PISTE) | Compte gratuit | Gratuit | Textes, JORF | Prévu |
+| AMF – Commission des sanctions | Libre (site) | Gratuit | Sanctions boursières | Prévu |
+| HATVP – représentants d'intérêts (« H2A » interprété comme HATVP) | Libre (open data) | Gratuit | Lobbying déclaré | Prévu |
+
+## Limites connues des offres gratuites
+
+- **Annuaire des entreprises** : 7 requêtes/s ; 25 résultats/page ; la recherche de personnes repose sur
+  le mois et l'année de naissance publiés (pas le jour) : un risque d'homonymie résiduel subsiste.
+- **Bénéficiaires effectifs** : depuis l'arrêt de la CJUE du 22/11/2022, le registre n'est plus public.
+  L'accès exige un intérêt légitime ; la plateforme ne les affiche que si un connecteur autorisé les fournit.
+- **Actionnariat** : aucune source ouverte ne publie la répartition du capital des sociétés non cotées.
+  Les liens capitalistiques sont reconstitués à partir des dirigeants personnes morales (holdings),
+  des annonces BODACC et, avec un compte INPI, des actes déposés.
+- **Comptes annuels** : les comptes déposés sous option de confidentialité n'apparaissent pas dans le jeu
+  ouvert INPI/BCE. Capitaux propres, trésorerie et dette en montant absolu ne sont pas publiés en open data
+  (approchés par les ratios) : ils sont lisibles dans les PDF INPI.
+- **GDELT** : 1 requête / 5 s, couverture glissante, titres seulement : ce sont des mentions, pas des preuves.
+- **Google Actualités RSS** : écarté, ses conditions interdisent l'usage autre que personnel.
+- **INSEE Sirene** : 30 requêtes/min.
+- **Judilibre** : décisions pseudonymisées pour les personnes physiques (recherche pertinente pour les sociétés).

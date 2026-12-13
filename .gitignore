@@ -7,3 +7,4 @@ node_modules/
 frontend/out/
 *.pdf
 .pytest_cache/
+backend/tests/test.db

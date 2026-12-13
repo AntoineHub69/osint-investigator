@@ -1,0 +1,59 @@
+# Suivi des fonctionnalités
+
+Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte gratuit à créer · ⏳ prévu
+
+## A. Recherche d'entreprises
+- ✅ Recherche par SIREN / SIRET / dénomination avec autocomplétion
+- ✅ Identification juridique (forme, NAF, création, état, catégorie, effectif, TVA, siège)
+- 🟡 Historique complet des établissements et des périodes Sirene (clé INSEE)
+- ✅ Dirigeants actuels (RNE) ; ✅ anciens dirigeants reconstitués depuis le BODACC
+- 🟡 Composition détaillée RNE (compte INPI) · bénéficiaires effectifs : accès restreint par la loi (voir SOURCES.md)
+- ✅ Historique des modifications (annonces BODACC : administration, siège, capital, CAC)
+
+## B. Connecteurs
+- ✅ Annuaire des entreprises · ✅ BODACC · ✅ Ratios INPI/BCE · ✅ GDELT presse
+- 🟡 INSEE Sirene · 🟡 INPI RNE · 🟡 Judilibre · ✅ architecture d'extension (Pappers prêt, désactivé)
+- ⏳ Gels des avoirs · ⏳ Légifrance · ⏳ AMF · ⏳ HATVP · ⏳ DECP (marchés publics)
+
+## C. Investigation en cascade
+- ✅ Mandats des dirigeants (nom + prénom + mois de naissance, contrôle d'homonymie)
+- ✅ Holdings et sociétés liées via dirigeants personnes morales
+- ✅ Adresses partagées (géographique + adresse normalisée)
+- ✅ Gouvernance dans le temps, procédures collectives (y compris sociétés liées)
+- ✅ Profondeur configurable (0-3), plafond d'entités, déduplication, journal, traçabilité SHA-256
+
+## D. Audit financier
+- ✅ 5 derniers exercices : CA, marge brute, EBE, EBIT, résultat net, marges, endettement, autonomie financière,
+  liquidité, BFR, délais clients/fournisseurs, CAF, effectifs, CA par salarié, TCAM
+- ✅ Comparaison pluriannuelle, graphiques, bilans sociaux / consolidés non mélangés, détection de doublons de source
+- 🟡 Montants absolus de capitaux propres / trésorerie / dette (PDF INPI)
+
+## E. Cartographie
+- ✅ Graphe Cytoscape interactif, filtres par type de lien, recherche, survol, nœuds cliquables vers les fiches
+
+## F. Judiciaire et presse
+- ✅ Presse avec qualification et risque d'homonymie · 🟡 décisions Judilibre
+- ✅ Distinction condamnation définitive / procédure en cours / mention médiatique
+
+## G. Red flags (20 règles, justificatifs + sources + confiance)
+- ✅ Procédures collectives (cible et liées), radiation, turnover des dirigeants, changements de CAC,
+  transferts de siège, absence de dépôt des comptes, multi-mandats, dirigeants de sociétés défaillantes,
+  domiciliation de masse, structure complexe / circulaire, chute du CA, pertes récurrentes, autonomie faible,
+  endettement élevé, incohérence CA/effectif, société récente à CA élevé, anomalies chronologiques,
+  presse négative, décisions de justice
+
+## H. IA
+- ✅ Synthèse, questions-réponses sur l'investigation, analyse de document (compatible Ollama / Groq / OpenRouter)
+- ✅ Repli déterministe sans IA (synthèse + hypothèses d'investigation)
+
+## I. Rapport PDF
+- ✅ 10 sections + annexe de traçabilité (URL, date, SHA-256), cartographie vectorielle
+
+## Interface
+- ✅ Tableau de bord, recherche centrale, gestion des investigations, fiches entreprise et personne,
+  cartographie, graphiques financiers, chronologie, bibliothèque documentaire, sources, rapports, paramètres
+- ✅ Responsive
+
+## Plateforme
+- ✅ Docker Compose, blueprint Render, tests automatisés (9)
+- ⏳ Authentification multi-utilisateurs · ⏳ file de tâches dédiée · ⏳ migrations Alembic · ✅ CI GitHub Actions (tests backend + build frontend)

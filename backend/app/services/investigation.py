@@ -24,7 +24,7 @@ from ..db import SessionLocal
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
 from .http import HttpError
 from .normalize import (
-    address_signature, company_key, parse_bodacc_person, person_key, person_label, split_prenoms,
+    TRANCHES_EFFECTIFS, address_signature, company_key, parse_bodacc_person, person_key, person_label, split_prenoms,
 )
 from .qualify import homonym_risk, normalize
 
@@ -176,6 +176,7 @@ class Investigator:
                 "date_fermeture": d.get("date_fermeture"),
                 "etat_administratif": d.get("etat_administratif"),
                 "tranche_effectif_salarie": d.get("tranche_effectif_salarie"),
+                "tranche_effectif_libelle": (TRANCHES_EFFECTIFS.get(d.get("tranche_effectif_salarie") or "") or (None, None, None))[2],
                 "annee_tranche_effectif_salarie": d.get("annee_tranche_effectif_salarie"),
                 "caractere_employeur": d.get("caractere_employeur"),
                 "nombre_etablissements": d.get("nombre_etablissements"),
@@ -211,9 +212,11 @@ class Investigator:
                 other, created = self.upsert_entity(
                     "company", company_key(dg["siren"]), dg.get("denomination") or dg["siren"], depth + 1, sid, siren=dg["siren"],
                 )
+                is_auditor = "commissaire" in normalize(dg.get("qualite"))
                 if other:
-                    self.add_relation(other, ent, "dirigeant_pm", dg.get("qualite") or "", sid)
-                    if created and self.options["expand_pm"] and depth + 1 <= self.max_depth:
+                    self.add_relation(other, ent, "commissaire_aux_comptes" if is_auditor else "dirigeant_pm",
+                                      dg.get("qualite") or "", sid)
+                    if created and not is_auditor and self.options["expand_pm"] and depth + 1 <= self.max_depth:
                         self.queue.append((dg["siren"], depth + 1))
             elif dg.get("type_dirigeant") == "personne physique" and dg.get("nom"):
                 birth = dg.get("date_de_naissance") or dg.get("annee_de_naissance")

@@ -11,8 +11,19 @@ RATIO_METRICS = [
 ]
 
 
+def comparable_rows(rows: list[Financial]) -> tuple[list[Financial], str]:
+    """Ne compare que des bilans de même nature : comptes sociaux (C/S) si disponibles,
+    sinon comptes consolidés (K). Mélanger les deux fausserait les évolutions."""
+    rows = sorted(rows, key=lambda r: r.fiscal_year_end)
+    social = [r for r in rows if (r.metrics or {}).get("_type_bilan") in ("C", "S", None)]
+    if social:
+        return social, "social"
+    return rows, "consolide"
+
+
 def analyze(rows: list[Financial], identite: dict | None = None, years: int = 5) -> dict:
-    rows = sorted(rows, key=lambda r: r.fiscal_year_end)[-years:]
+    rows, perimetre = comparable_rows(rows)
+    rows = rows[-years:]
     series = []
     for r in rows:
         m = r.metrics or {}
@@ -24,6 +35,14 @@ def analyze(rows: list[Financial], identite: dict | None = None, years: int = 5)
         item["marge_nette"] = round(rn / ca * 100, 2) if ca and rn is not None else None
         item["consolide"] = m.get("_consolide")
         series.append(item)
+    alertes_donnees = []
+    for prev, cur in zip(series, series[1:]):
+        keys = [k for k in KEY_METRICS if cur.get(k) is not None]
+        if keys and all(prev.get(k) == cur.get(k) for k in keys):
+            alertes_donnees.append(
+                f"Exercices {prev['annee']} et {cur['annee']} strictement identiques dans la source : "
+                "doublon probable du jeu ouvert, à vérifier sur les comptes déposés."
+            )
     growth = []
     for prev, cur in zip(series, series[1:]):
         g = {"exercice": cur["exercice"]}
@@ -49,6 +68,8 @@ def analyze(rows: list[Financial], identite: dict | None = None, years: int = 5)
         ca_par_salarie = round(series[-1]["chiffre_d_affaires"] / mid)
     return {
         "series": series,
+        "perimetre": perimetre,
+        "alertes_donnees": alertes_donnees,
         "croissance": growth,
         "tcam_ca": cagr,
         "effectifs": effectifs,

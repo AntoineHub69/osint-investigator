@@ -12,6 +12,7 @@ const EDGE_COLORS: Record<string, string> = {
   dirigeant_pm: "#6a4ce2",
   ancien_dirigeant: "#a8b3c2",
   adresse_partagee: "#f47230",
+  commissaire_aux_comptes: "#f2a600",
   actionnaire: "#00b894",
   beneficiaire_effectif: "#00b894",
 };
@@ -20,7 +21,7 @@ export default function GraphView({ graph, onSelect }: { graph: { nodes: any[]; 
   const ref = useRef<HTMLDivElement>(null);
   const cyRef = useRef<cytoscape.Core | null>(null);
   const [filters, setFilters] = useState<Record<string, boolean>>({
-    dirigeant: true, dirigeant_pm: true, ancien_dirigeant: true, adresse_partagee: true,
+    dirigeant: true, dirigeant_pm: true, ancien_dirigeant: true, adresse_partagee: true, commissaire_aux_comptes: true,
   });
   const [query, setQuery] = useState("");
 

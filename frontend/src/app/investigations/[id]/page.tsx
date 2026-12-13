@@ -10,6 +10,12 @@ import GraphView from "@/components/GraphView";
 import FinancialPanel from "@/components/FinancialPanel";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
+const BODACC_LIB: Record<string, string> = {
+  creation: "Créations", immatriculation: "Immatriculations", modification: "Modifications", dpc: "Dépôts des comptes",
+  collective: "Procédures collectives", conciliation: "Conciliations", vente: "Ventes et cessions", radiation: "Radiations",
+  divers: "Divers", retablissement_professionnel: "Rétablissement professionnel",
+};
+
 const TABS = [
   ["synthese", "Synthèse"], ["redflags", "Red flags"], ["carto", "Cartographie"], ["finances", "Finances"],
   ["personnes", "Dirigeants"], ["societes", "Sociétés liées"], ["timeline", "Chronologie"],
@@ -133,7 +139,7 @@ function InvestigationPage({ id }: { id: string }) {
                   <KV rows={[
                     ["Dénomination", ident.nom_complet], ["SIREN", ident.siren], ["Forme juridique (code)", ident.nature_juridique],
                     ["Activité (NAF)", ident.activite_principale], ["Création", dateFr(ident.date_creation)],
-                    ["Catégorie", ident.categorie_entreprise], ["Effectif (tranche)", ident.tranche_effectif_salarie],
+                    ["Catégorie", ident.categorie_entreprise], ["Effectif", ident.tranche_effectif_libelle || ident.tranche_effectif_salarie],
                     ["Établissements ouverts", `${ident.nombre_etablissements_ouverts ?? "?"} / ${ident.nombre_etablissements ?? "?"}`],
                     ["Siège", root?.data?.siege?.adresse], ["TVA", Array.isArray(ident.tva) ? ident.tva.join(", ") : ident.tva],
                   ]} />
@@ -153,7 +159,11 @@ function InvestigationPage({ id }: { id: string }) {
                 </section>
                 <section className="card p-5">
                   <h2 className="mb-2 font-semibold">BODACC</h2>
-                  <KV rows={Object.entries(root?.data?.bodacc?.familles || {}).map(([k, v]) => [k, v as any])} />
+                  <ul className="divide-y divide-slate-100 text-sm">
+                    {Object.entries(root?.data?.bodacc?.familles || {}).map(([k, v]) => (
+                      <li key={k} className="flex justify-between py-1.5"><span className="text-slate-600">{BODACC_LIB[k] || k}</span><span className="tabular-nums">{v as any}</span></li>
+                    ))}
+                  </ul>
                   <div className="mt-2 text-xs text-slate-500">Dépôts des comptes (clôtures) : {(root?.data?.bodacc?.depots_comptes || []).slice(-6).join(", ") || "aucun"}</div>
                 </section>
               </div>

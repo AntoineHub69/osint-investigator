@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation
+from .financial import comparable_rows
 from .normalize import TRANCHES_EFFECTIFS
 from .qualify import normalize
 
@@ -190,7 +191,7 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
         ent = by_id.get(ent_id)
         if not ent:
             continue
-        rows = sorted(rows, key=lambda r: r.fiscal_year_end)
+        rows, _ = comparable_rows(rows)
         weight = 1.0 if ent.is_root else 0.6
         for prev, cur in zip(rows, rows[1:]):
             a, b = prev.metrics.get("chiffre_d_affaires"), cur.metrics.get("chiffre_d_affaires")

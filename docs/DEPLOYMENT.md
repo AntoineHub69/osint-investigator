@@ -1,0 +1,44 @@
+# Déploiement sur Internet à 0 €
+
+## Option A (recommandée pour démarrer) : Render + Neon
+
+| Composant | Service | Offre gratuite (vérifiée en décembre 2026) |
+|---|---|---|
+| Base PostgreSQL | [Neon](https://neon.com) Free | 1 Go par projet, 100 CU-heures/mois, mise en veille après 5 min |
+| API FastAPI | [Render](https://render.com) Free web service (Docker) | 512 Mo RAM, 750 h/mois, **mise en veille après 15 min d'inactivité, réveil ≈ 1 min** |
+| Interface Next.js | Render Free web service (Docker) | idem |
+
+Étapes :
+1. Créer un projet Neon, copier la chaîne de connexion (`postgresql://…?sslmode=require`).
+2. Sur Render : *New → Blueprint*, choisir le dépôt GitHub ; `render.yaml` crée `osint-api` et `osint-web`.
+3. Renseigner pour `osint-api` : `DATABASE_URL` (Neon), `CORS_ORIGINS` (URL de `osint-web`), clés facultatives.
+4. Renseigner pour `osint-web` : `NEXT_PUBLIC_API_URL` (URL de `osint-api`), puis relancer le build.
+5. Saisir la valeur `API_KEY` générée par Render dans l'écran *Paramètres* de l'interface.
+
+Limites : réveil lent après inactivité ; une investigation profonde peut durer plusieurs minutes ;
+Render déconseille ses instances gratuites pour la production. Render Postgres gratuit expire après 30 jours
+(d'où Neon). Vercel Hobby est réservé à un usage non commercial.
+
+## Option B (plus robuste) : VM Oracle Cloud « Always Free » + Docker Compose
+
+VM ARM Ampere gratuite (selon disponibilité régionale ; carte bancaire demandée pour la vérification
+d'identité, non débitée en restant dans le périmètre gratuit). Elle permet aussi l'IA locale avec Ollama.
+
+```bash
+git clone https://github.com/<compte>/osint-investigator && cd osint-investigator
+cp .env.example .env   # PUBLIC_API_URL=https://api.mondomaine.fr, CORS_ORIGINS=https://mondomaine.fr, API_KEY=…
+docker compose up -d --build
+docker compose --profile ia up -d && docker compose exec ollama ollama pull llama3.1:8b   # IA locale
+```
+
+Placer un reverse proxy HTTPS (Caddy) devant les ports 3000 et 8000.
+
+## IA gratuite
+
+| Fournisseur | `LLM_BASE_URL` | Remarque |
+|---|---|---|
+| Ollama (local) | `http://ollama:11434/v1` | open source, aucune donnée ne sort du serveur ; 8 Go de RAM conseillés |
+| Groq | `https://api.groq.com/openai/v1` | offre gratuite limitée en requêtes, modèles Llama open source |
+| OpenRouter | `https://openrouter.ai/api/v1` | modèles suffixés `:free`, quotas journaliers |
+
+Sans IA configurée, la plateforme reste entièrement fonctionnelle (synthèse et hypothèses par règles).

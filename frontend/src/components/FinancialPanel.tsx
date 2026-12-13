@@ -38,14 +38,18 @@ export default function FinancialPanel({ analysis }: { analysis: any }) {
             <div className="text-xs text-slate-500">{k}</div>
             <div className="mt-1 text-xl font-semibold tabular-nums">{v as string}</div>
             {g !== null && g !== undefined && (
-              <div className={`text-xs ${Number(g) < 0 ? "text-red-600" : "text-emerald-700"}`}>
-                {Number(g) > 0 ? "▲" : "▼"} {pct(Math.abs(Number(g)))} sur un an
+              <div className={`text-xs ${Number(g) < 0 ? "text-red-600" : Number(g) > 0 ? "text-emerald-700" : "text-slate-500"}`}>
+                {Number(g) > 0 ? "▲" : Number(g) < 0 ? "▼" : "="} {pct(Math.abs(Number(g)))} sur un an
               </div>
             )}
           </div>
         ))}
       </div>
+      {analysis.alertes_donnees?.map((a: string) => (
+        <div key={a} className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{a}</div>
+      ))}
       <div className="text-xs text-slate-500">
+        Périmètre : comptes {analysis.perimetre === "social" ? "sociaux" : "consolidés"} ·
         Dernier exercice : {last.exercice} (bilan {last.type_bilan === "K" ? "consolidé" : last.type_bilan === "S" ? "simplifié" : "complet"}) ·
         TCAM du CA : {pct(analysis.tcam_ca)}
         {analysis.ca_par_salarie_estime ? ` · CA par salarié estimé : ${eur(analysis.ca_par_salarie_estime)}` : ""}

@@ -71,6 +71,7 @@ export const REL_LABEL: Record<string, string> = {
   dirigeant_pm: "Dirigeant personne morale",
   ancien_dirigeant: "Ancien dirigeant",
   adresse_partagee: "Adresse partagée",
+  commissaire_aux_comptes: "Commissaire aux comptes",
   actionnaire: "Actionnaire",
   beneficiaire_effectif: "Bénéficiaire effectif",
 };
