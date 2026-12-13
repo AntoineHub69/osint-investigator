@@ -19,6 +19,7 @@ def test_parse_bodacc_person():
     assert parse_bodacc_person("RODRIGUES DA FONSECA Romain, Jonathan") == ("RODRIGUES DA FONSECA", "Romain Jonathan")
     assert parse_bodacc_person("ERNST & YOUNG AUDIT") is None
     assert parse_bodacc_person("Saucier Guylaine") is None
+    assert parse_bodacc_person("représenté par Laurent Adresse : 27 bis Edouard Devaux 62500 Saint-Omer MIQUEL") is None
 
 
 def test_person_key_normalizes_accents_and_case():

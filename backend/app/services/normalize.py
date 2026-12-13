@@ -38,8 +38,10 @@ def person_label(nom: str | None, prenoms: str | None) -> str:
 def parse_bodacc_person(text: str) -> tuple[str, str] | None:
     """« DUPONT Jean, Paul » -> ("DUPONT", "Jean Paul"). Renvoie None pour une personne morale probable."""
     t = text.strip()
+    if re.search(r"\d|:|\badresse\b|repr[ée]sent", t, re.IGNORECASE):
+        return None  # mention d'adresse ou de représentation, pas une identité
     tokens = t.replace(",", " ").split()
-    if not tokens:
+    if not tokens or len(tokens) > 7:
         return None
     upper = [tok for tok in tokens if tok.isupper() and len(tok) > 1]
     lower = [tok for tok in tokens if not tok.isupper()]

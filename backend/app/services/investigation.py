@@ -321,7 +321,8 @@ class Investigator:
         seen: dict[tuple, dict] = {}
         for g in gouvernance:
             for r in g["roles"]:
-                if "commissaire" in normalize(r["role"]):
+                role_n = normalize(r["role"])
+                if any(w in role_n for w in ("commissaire", "judiciaire", "mandataire", "liquidateur", "representant", "greffe")):
                     continue
                 parsed = parse_bodacc_person(r["nom"])
                 if not parsed:
