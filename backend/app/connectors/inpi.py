@@ -10,7 +10,7 @@ connecteur ne les renvoie donc que si le compte utilisé dispose de cet accès."
 import time
 
 from ..config import get_settings
-from ..services.http import get_json, request
+from ..services.http import download_to_file, get_json, request
 from .base import Connector, ConnectorResult
 
 BASE = "https://registre-national-entreprises.inpi.fr/api"
@@ -56,11 +56,42 @@ class InpiRneConnector(Connector):
         return {"Authorization": f"Bearer {_token['value']}"}
 
     async def company(self, siren: str) -> ConnectorResult:
+        """La fiche RNE d'un grand groupe peut peser plusieurs dizaines de Mo : elle est téléchargée en flux
+        dans un fichier temporaire puis lue sélectivement (ijson), sans être chargée en mémoire."""
+        import os
+        import tempfile
+
+        import ijson
+
         headers = await self._auth()
-        res, payload = await get_json(f"{BASE}/companies/{siren}", headers=headers)
-        content = (payload.get("formality") or {}).get("content") or {}
-        pm = content.get("personneMorale") or {}
-        pouvoirs = (pm.get("composition") or {}).get("pouvoirs") or []
+        url = f"{BASE}/companies/{siren}"
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            size = await download_to_file(url, path, headers=headers)
+
+            def first(prefix):
+                with open(path, "rb") as f:
+                    return next(ijson.items(f, prefix, use_float=True), None)
+
+            def many(prefix, limit=500):
+                out = []
+                with open(path, "rb") as f:
+                    for i, item in enumerate(ijson.items(f, prefix, use_float=True)):
+                        if i >= limit:
+                            break
+                        out.append(item)
+                return out
+
+            pouvoirs = many("formality.content.personneMorale.composition.pouvoirs.item")
+            ident = first("formality.content.personneMorale.identite.entreprise") or {}
+            adr = first("formality.content.personneMorale.adresseEntreprise.adresse") or {}
+            ei = first("formality.content.personnePhysique.identite.entrepreneur.descriptionPersonne")
+            hist = many("historique.item", limit=300)
+            updated = first("updatedAt")
+        finally:
+            os.unlink(path)
+
         dirigeants = []
         for p in pouvoirs:
             if p.get("individu"):
@@ -87,20 +118,26 @@ class InpiRneConnector(Connector):
                         "actif": p.get("actif", True),
                     }
                 )
+        if ei:  # entreprise individuelle : l'exploitant est la personne elle-même
+            prenoms = ei.get("prenoms") or []
+            dirigeants.append({
+                "type_dirigeant": "personne physique", "nom": ei.get("nom"),
+                "prenoms": " ".join(prenoms) if isinstance(prenoms, list) else prenoms,
+                "date_de_naissance": ei.get("dateDeNaissance"), "qualite": "Entrepreneur individuel", "actif": True,
+            })
         historique = [
             {"date": h.get("dateIntegration") or h.get("date"), "libelle": h.get("libelleEvenement") or h.get("codeEvenement")}
-            for h in (payload.get("historique") or [])
+            for h in hist if isinstance(h, dict)
         ]
-        ident = (pm.get("identite") or {}).get("entreprise") or {}
-        adr = ((pm.get("adresseEntreprise") or {}).get("adresse")) or {}
         data = {
-            "dirigeants": dirigeants, "historique": historique, "updated_at": payload.get("updatedAt"),
+            "dirigeants": dirigeants, "historique": historique, "updated_at": updated,
             "denomination": ident.get("denomination"),
             "forme_juridique": ident.get("formeJuridique"),
             "adresse": " ".join(str(adr.get(k)) for k in ("numVoie", "typeVoie", "voie", "codePostal", "commune") if adr.get(k)) or None,
         }
-        return ConnectorResult.from_http(
-            self, res, data, payload={"siren": siren, "nb_pouvoirs": len(pouvoirs)},
+        return ConnectorResult(
+            connector=self.id, source_name=self.name, url=url, data=data, status_code=200,
+            payload={"siren": siren, "nb_pouvoirs": len(pouvoirs), "taille_octets": size},
             public_url=f"https://data.inpi.fr/entreprises/{siren}",
         )
 

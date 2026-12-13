@@ -81,31 +81,21 @@ def test_full_investigation(real_annuaire, real_bodacc, real_ratios):
         open("/tmp/rapport-test.pdf", "wb").write(pdf.content)
 
 
-def test_interrupted_investigation_is_resumed(real_annuaire, real_bodacc, real_ratios):
-    """Simule un redémarrage du serveur pendant une investigation : elle doit reprendre et se terminer."""
+def test_interrupted_investigation_is_marked_failed_not_relaunched():
+    """Après un redémarrage (ex. manque de mémoire), aucune relance automatique : passage en erreur."""
     from app.services import investigation as engine
 
     init_db()
     with SessionLocal() as db:
-        inv = Investigation(title="t", query="552032534", depth=0, status="running", progress=30,
-                            options={"press": False, "judicial": False})
+        inv = Investigation(title="t", query="552032534", depth=0, status="running", progress=15)
         db.add(inv)
         db.commit()
         inv_id = inv.id
-
-    async def scenario():
-        engine.resume_interrupted()
-        while engine._TASKS:
-            await asyncio.sleep(0.05)
-
-    with respx.mock(assert_all_called=False) as router:
-        _mock(router, real_annuaire, real_bodacc, real_ratios)
-        asyncio.run(scenario())
+    engine.resume_interrupted()
+    assert not engine._TASKS
     with SessionLocal() as db:
         inv = db.get(Investigation, inv_id)
-        assert inv.status == "done", inv.error
-        assert inv.options["_resumes"] == 1
-        assert any("reprise automatique" in l["msg"] for l in inv.log)
+        assert inv.status == "error" and "redémarrage" in inv.error
 
 
 def test_stop_keeps_collected_data(real_annuaire, real_bodacc, real_ratios):

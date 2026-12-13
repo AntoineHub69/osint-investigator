@@ -37,12 +37,30 @@ class Settings(BaseSettings):
     # Groq (offre gratuite), OpenRouter (modèles :free), etc.
     llm_base_url: str | None = None
     llm_api_key: str | None = None
-    llm_model: str = "llama3.1:8b"
+    llm_model: str | None = None
+    # Raccourci Groq : GROQ_API_KEY seule suffit (point d'accès et modèle par défaut renseignés automatiquement)
+    groq_api_key: str | None = None
 
     # Garde-fous du moteur d'investigation
     max_depth: int = 3
+    # Ressources (valeurs adaptées à une instance gratuite de 512 Mo)
+    concurrency: int = 2                  # collectes simultanées au sein d'une investigation
+    max_concurrent_investigations: int = 1  # investigations exécutées en parallèle (les autres attendent)
+    # Limitation d'usage par adresse IP (accès public) : 0 = désactivé
+    rate_investigations_per_hour: int = 6
+    rate_search_per_minute: int = 30
+    rate_ai_per_hour: int = 20
     max_entities: int = 150
     enable_press: bool = True
+
+    @property
+    def llm_endpoint(self) -> tuple[str | None, str | None, str]:
+        """(base_url, clé, modèle) du fournisseur d'IA effectif."""
+        if self.llm_base_url:
+            return self.llm_base_url, self.llm_api_key, self.llm_model or "llama3.1:8b"
+        if self.groq_api_key:
+            return "https://api.groq.com/openai/v1", self.groq_api_key, self.llm_model or "llama-3.3-70b-versatile"
+        return None, None, self.llm_model or ""
 
     @property
     def cors_origin_list(self) -> list[str]:

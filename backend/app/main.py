@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from .api.routes import router
 from .config import get_settings
 from .db import init_db
+from . import ratelimit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 settings = get_settings()
@@ -27,12 +28,19 @@ app.add_middleware(
 
 @app.middleware("http")
 async def api_key_guard(request: Request, call_next):
-    """Protection simple par clé partagée quand API_KEY est définie (exposition Internet)."""
-    if settings.api_key and request.url.path.startswith("/api") and request.url.path != "/api/health" \
-            and request.method != "OPTIONS":
-        key = request.headers.get("x-api-key") or request.query_params.get("api_key")
-        if key != settings.api_key:
-            return JSONResponse({"detail": "Clé d'API invalide ou absente"}, status_code=401)
+    """Protection simple par clé partagée quand API_KEY est définie (exposition Internet),
+    puis limitation de débit par adresse IP."""
+    if request.method == "OPTIONS" or not request.url.path.startswith("/api"):
+        return await call_next(request)
+    key = request.headers.get("x-api-key") or request.query_params.get("api_key")
+    if settings.api_key and request.url.path != "/api/health" and key != settings.api_key:
+        return JSONResponse({"detail": "Clé d'API invalide ou absente"}, status_code=401)
+    trusted = bool(settings.api_key) and key == settings.api_key
+    blocked = ratelimit.check(request, trusted)
+    if blocked:
+        msg, retry = blocked
+        return JSONResponse({"detail": msg + f" Réessayez dans {retry // 60 or 1} min."}, status_code=429,
+                            headers={"Retry-After": str(retry)})
     return await call_next(request)
 
 

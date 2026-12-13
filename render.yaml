@@ -28,8 +28,21 @@ services:
         sync: false
       - key: LLM_API_KEY
         sync: false
+      - key: GROQ_API_KEY
+        sync: false
       - key: LLM_MODEL
-        value: llama-3.1-8b-instant
+        value: llama-3.3-70b-versatile
+      # Garde-fous mémoire (512 Mo) et accès public
+      - key: CONCURRENCY
+        value: "2"
+      - key: MAX_CONCURRENT_INVESTIGATIONS
+        value: "1"
+      - key: RATE_INVESTIGATIONS_PER_HOUR
+        value: "6"
+      - key: RATE_SEARCH_PER_MINUTE
+        value: "30"
+      - key: RATE_AI_PER_HOUR
+        value: "20"
   - type: web
     name: osint-web
     runtime: docker

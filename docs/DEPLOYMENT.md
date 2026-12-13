@@ -44,3 +44,11 @@ Placer un reverse proxy HTTPS (Caddy) devant les ports 3000 et 8000.
 | OpenRouter | `https://openrouter.ai/api/v1` | modèles suffixés `:free`, quotas journaliers |
 
 Sans IA configurée, la plateforme reste entièrement fonctionnelle (synthèse et hypothèses par règles).
+
+
+## Accès public et garde-fous
+
+- **Limitation par IP** (variables de `osint-api`) : `RATE_INVESTIGATIONS_PER_HOUR` (6), `RATE_SEARCH_PER_MINUTE` (30), `RATE_AI_PER_HOUR` (20). `0` désactive une limite. L'IP réelle est transmise par le proxy du frontend (en-tête `x-osint-client-ip`), cru uniquement avec la clé `API_KEY` partagée.
+- **Mémoire** : `MAX_CONCURRENT_INVESTIGATIONS=1` (les suivantes attendent en file), `CONCURRENCY=2` requêtes parallèles par investigation, `MALLOC_ARENA_MAX=2` dans l'image.
+- **IA** : `GROQ_API_KEY` suffit (modèle `LLM_MODEL`, par défaut `llama-3.3-70b-versatile`) ; `LLM_BASE_URL`/`LLM_API_KEY` restent prioritaires si renseignés.
+- **Redémarrage** : une investigation interrompue est marquée « Erreur » et peut être relancée à la main.

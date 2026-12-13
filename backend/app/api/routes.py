@@ -106,7 +106,7 @@ def health(db: Session = Depends(get_db)):
 @router.get("/connectors")
 def connectors():
     return {"connectors": [c.describe() for c in registry.ALL], "planned": registry.PLANNED,
-            "ai": {"configured": ai.llm_configured(), "model": get_settings().llm_model if ai.llm_configured() else None,
+            "ai": {"configured": ai.llm_configured(), "model": ai.llm_model() if ai.llm_configured() else None,
                    "fallback": "Synthèse déterministe par règles"}}
 
 

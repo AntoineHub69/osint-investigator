@@ -33,20 +33,23 @@ SEVERITY_FR = {"critical": "critique", "high": "élevé", "medium": "modéré", 
 
 
 def llm_configured() -> bool:
-    s = get_settings()
-    return bool(s.llm_base_url)
+    return bool(get_settings().llm_endpoint[0])
+
+
+def llm_model() -> str:
+    return get_settings().llm_endpoint[2]
 
 
 async def chat(messages: list[dict], max_tokens: int = 1200, temperature: float = 0.2) -> str:
-    s = get_settings()
+    base, key, model = get_settings().llm_endpoint
     headers = {"Content-Type": "application/json"}
-    if s.llm_api_key:
-        headers["Authorization"] = f"Bearer {s.llm_api_key}"
-    async with httpx.AsyncClient(timeout=180) as client:
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    async with httpx.AsyncClient(timeout=120) as client:
         resp = await client.post(
-            f"{s.llm_base_url.rstrip('/')}/chat/completions",
+            f"{base.rstrip('/')}/chat/completions",
             headers=headers,
-            json={"model": s.llm_model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature},
+            json={"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature},
         )
         resp.raise_for_status()
         return resp.json()["choices"][0]["message"]["content"].strip()
@@ -181,7 +184,7 @@ async def summarize_investigation(db: Session, inv: Investigation) -> tuple[str,
              "pistes d'investigation prioritaires sous forme de liste. Contexte JSON :\n"
              + json.dumps(ctx, ensure_ascii=False, default=str)[:24000]},
         ])
-        return text + "\n\n— Synthèse générée par IA (" + get_settings().llm_model + ") à partir des données collectées ; à valider.", f"ia:{get_settings().llm_model}"
+        return text + "\n\n— Synthèse générée par IA (" + llm_model() + ") à partir des données collectées ; à valider.", f"ia:{llm_model()}"
     except Exception as exc:
         log.warning("LLM indisponible, repli sur la synthèse déterministe : %s", exc)
         return base, "règles (IA indisponible)"
@@ -196,7 +199,7 @@ async def ask(db: Session, inv: Investigation, question: str) -> dict:
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": f"Contexte JSON :\n{json.dumps(ctx, ensure_ascii=False, default=str)[:24000]}\n\nQuestion : {question}"},
     ])
-    return {"answer": answer, "engine": f"ia:{get_settings().llm_model}"}
+    return {"answer": answer, "engine": f"ia:{llm_model()}"}
 
 
 async def analyze_text(text: str) -> dict:
@@ -210,6 +213,6 @@ async def analyze_text(text: str) -> dict:
     ], max_tokens=1500)
     try:
         start, end = answer.index("{"), answer.rindex("}") + 1
-        return {"engine": f"ia:{get_settings().llm_model}", "result": json.loads(answer[start:end])}
+        return {"engine": f"ia:{llm_model()}", "result": json.loads(answer[start:end])}
     except ValueError:
-        return {"engine": f"ia:{get_settings().llm_model}", "result": {"resume": answer}}
+        return {"engine": f"ia:{llm_model()}", "result": {"resume": answer}}

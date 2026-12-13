@@ -9,6 +9,13 @@ from ..services.http import get_json
 from .base import Connector, ConnectorResult
 
 BASE = "https://api.insee.fr/api-sirene/3.11"
+MAX_ETABLISSEMENTS = 100
+CHAMPS_ETAB = ",".join([
+    "siret", "dateCreationEtablissement", "etablissementSiege", "trancheEffectifsEtablissement",
+    "etatAdministratifEtablissement", "activitePrincipaleEtablissement", "enseigne1Etablissement",
+    "numeroVoieEtablissement", "typeVoieEtablissement", "libelleVoieEtablissement",
+    "codePostalEtablissement", "libelleCommuneEtablissement",
+])
 
 
 class InseeSireneConnector(Connector):
@@ -57,14 +64,17 @@ class InseeSireneConnector(Connector):
             "nombre_periodes": ul.get("nombrePeriodesUniteLegale"),
             "periodes": periodes,
         }
-        return ConnectorResult.from_http(self, res, data, payload=payload)
+        return ConnectorResult.from_http(self, res, data, payload={"siren": siren, "nombre_periodes": len(periodes)})
 
     async def etablissements(self, siren: str) -> ConnectorResult:
         self.require_configured()
         res, payload = await get_json(
-            f"{BASE}/siret", params={"q": f"siren:{siren}", "nombre": 1000, "tri": "dateCreationEtablissement"},
+            f"{BASE}/siret",
+            params={"q": f"siren:{siren}", "nombre": MAX_ETABLISSEMENTS, "champs": CHAMPS_ETAB,
+                    },
             headers=self._headers(),
         )
+        total = (payload.get("header") or {}).get("total")
         out = []
         for e in payload.get("etablissements", []):
             a = e.get("adresseEtablissement", {}) or {}
@@ -94,4 +104,5 @@ class InseeSireneConnector(Connector):
                     ],
                 }
             )
-        return ConnectorResult.from_http(self, res, out, payload={"siren": siren, "count": len(out)})
+        del payload
+        return ConnectorResult.from_http(self, res, out, payload={"siren": siren, "count": len(out), "total": total})

@@ -8,6 +8,7 @@ Parcours en largeur à partir d'une entreprise racine :
 avec profondeur configurable, plafond d'entités, déduplication par clé et
 traçabilité de chaque fait vers la SourceRecord qui l'a produit."""
 import asyncio
+import gc
 import logging
 import time
 import traceback
@@ -34,7 +35,7 @@ log = logging.getLogger(__name__)
 LINKED_BODACC_FAMILIES = ("collective", "radiation", "conciliation", "retablissement_professionnel")
 STEP_TIMEOUT = 90          # délai maximal d'un appel de connecteur (nouvelles tentatives comprises)
 CASCADE_BUDGET = 15 * 60   # budget de la cascade : au-delà, on conclut avec les données déjà collectées
-CONCURRENCY = 4            # collectes simultanées (les quotas par hôte restent appliqués)
+# La concurrence est réglée par CONCURRENCY (2 par défaut, adapté à 512 Mo de RAM).
 
 DEFAULT_OPTIONS = {
     "expand_persons": True,
@@ -57,6 +58,7 @@ class Investigator:
         self.queue: deque[tuple[str, int]] = deque()
         self.seen_persons: set[str] = set()
         self.failed: set[str] = set()  # libellés des étapes en échec (source indisponible, délai dépassé)
+        self.batch = max(2, self.settings.concurrency * 2)
 
     # ------------------------------------------------------------------ utilitaires
     def logline(self, message: str, level: str = "info"):
@@ -66,6 +68,7 @@ class Investigator:
         log.info("[%s] %s", self.inv.id[:8], message)
 
     def set_progress(self, value: int):
+        gc.collect()
         self.inv.progress = max(self.inv.progress or 0, min(value, 100))
         self.inv.updated_at = datetime.now(timezone.utc)
         self.db.commit()
@@ -84,6 +87,7 @@ class Investigator:
         )
         self.db.add(sr)
         self.db.flush()
+        self.db.expunge(sr)  # la trace est en base : inutile de la garder en mémoire
         return sr.id
 
     def upsert_entity(self, kind: str, key: str, label: str, depth: int, source_id: str | None, **fields) -> tuple[Entity, bool]:
@@ -601,7 +605,7 @@ class Investigator:
 
         inv = self.inv
         inv.status, inv.progress, inv.error = "running", 1, None
-        inv.log = [l for l in (inv.log or []) if "reprise automatique" in l.get("msg", "")][-2:]
+        inv.log = []
         for model in (RedFlag, Document, Event, Financial, Relation, Entity, SourceRecord):
             self.db.execute(delete(model).where(model.investigation_id == inv.id))
         self.db.commit()
@@ -634,7 +638,7 @@ class Investigator:
         level = 0
         started = time.monotonic()
         span = 40 / (self.max_depth + 1)  # part de la barre de progression par niveau
-        sem = asyncio.Semaphore(CONCURRENCY)
+        sem = asyncio.Semaphore(self.settings.concurrency)
 
         async def limited(coro):
             async with sem:
@@ -648,8 +652,8 @@ class Investigator:
                 for p in persons:
                     self.seen_persons.add(p.key)
                 self.logline(f"Niveau {level} : recherche des mandats de {len(persons)} personne(s)")
-                for i in range(0, len(persons), CONCURRENCY * 2):
-                    chunk = persons[i:i + CONCURRENCY * 2]
+                for i in range(0, len(persons), self.batch):
+                    chunk = persons[i:i + self.batch]
                     results = await asyncio.gather(*(limited(self.fetch_person(p)) for p in chunk))
                     for p, res in zip(chunk, results):
                         self.apply_person(p, level, res)
@@ -662,13 +666,13 @@ class Investigator:
             self.queue = deque((s, d) for (s, d) in self.queue if d != level + 1)
             if next_items:
                 self.logline(f"Niveau {level + 1} : analyse de {len(next_items)} société(s) liée(s)")
-            for i in range(0, len(next_items), CONCURRENCY * 2):
+            for i in range(0, len(next_items), self.batch):
                 if time.monotonic() - started > CASCADE_BUDGET:
                     self.logline(f"Budget de temps de la cascade atteint ({CASCADE_BUDGET // 60} min) : "
                                  f"{len(next_items) - i} société(s) non développée(s), conclusion avec les données collectées", "warning")
                     next_items = []
                     break
-                chunk = next_items[i:i + CONCURRENCY * 2]
+                chunk = next_items[i:i + self.batch]
                 fetched = await asyncio.gather(*(limited(self.fetch_company(s, d)) for s, d in chunk))
                 for (s, d), pre in zip(chunk, fetched):
                     await self.process_company(s, d, prefetched=pre)
@@ -714,12 +718,33 @@ def _count(items) -> dict:
 RUNNING: set[str] = set()
 
 
+_SLOTS: dict[int, asyncio.Semaphore] = {}
+
+
+def _slots() -> asyncio.Semaphore:
+    """Limite le nombre d'investigations simultanées (une seule par défaut, pour tenir dans 512 Mo)."""
+    loop_id = id(asyncio.get_running_loop())
+    if loop_id not in _SLOTS:
+        _SLOTS[loop_id] = asyncio.Semaphore(max(1, get_settings().max_concurrent_investigations))
+    return _SLOTS[loop_id]
+
+
 async def run_investigation(investigation_id: str):
     RUNNING.add(investigation_id)
     try:
-        await _run(investigation_id)
+        slots = _slots()
+        if slots.locked():
+            with SessionLocal() as db:
+                inv = db.get(Investigation, investigation_id)
+                if inv:
+                    inv.log = [*(inv.log or []), {"t": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                                  "level": "info", "msg": "En file d'attente : une autre investigation est en cours"}]
+                    db.commit()
+        async with slots:
+            await _run(investigation_id)
     finally:
         RUNNING.discard(investigation_id)
+        gc.collect()
 
 
 def finalize_partial(db: Session, inv: Investigation, reason: str) -> None:
@@ -797,49 +822,37 @@ _BY_ID: dict[str, asyncio.Task] = {}
 
 
 _TASKS: set = set()
-MAX_AUTO_RESUMES = 2
 STALE_AFTER = 300  # secondes sans battement de cœur => tâche considérée comme perdue
 
 
 def resume_interrupted():
-    """Au démarrage du serveur : reprend les investigations interrompues (redémarrage, mise en veille
-    de l'instance gratuite, déploiement). Le cache HTTP persistant rend la reprise rapide."""
+    """Au démarrage du serveur : toute investigation restée « en cours » a été interrompue (redémarrage,
+    manque de mémoire, déploiement, mise en veille). Elle est passée en erreur, SANS relance automatique,
+    pour éviter une boucle de plantages ; l'utilisateur peut la relancer (le cache HTTP accélère la reprise)."""
     with SessionLocal() as db:
         stuck = db.scalars(select(Investigation).where(Investigation.status.in_(("running", "pending")))).all()
+        now = datetime.now(timezone.utc)
         for inv in stuck:
-            resumes = int((inv.options or {}).get("_resumes", 0))
-            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            if resumes >= MAX_AUTO_RESUMES:
-                inv.status = "error"
-                inv.error = "Investigation interrompue à plusieurs reprises par le serveur. Relancez-la ou réduisez la profondeur."
-                inv.log = [*(inv.log or []), {"t": now, "level": "error", "msg": inv.error}]
-                continue
-            inv.options = {**(inv.options or {}), "_resumes": resumes + 1}
-            inv.status, inv.progress = "pending", 0
-            inv.log = [*(inv.log or []), {"t": now, "level": "warning",
-                                          "msg": "Serveur redémarré pendant l'investigation : reprise automatique"}]
-            db.commit()
-            launch(inv.id)
+            inv.status = "error"
+            inv.error = ("Investigation interrompue par un redémarrage du serveur (mémoire insuffisante, déploiement "
+                         "ou mise en veille). Relancez-la, éventuellement avec une profondeur plus faible.")
+            inv.finished_at = now
+            inv.log = [*(inv.log or []), {"t": now.isoformat(timespec="seconds"), "level": "error", "msg": inv.error}]
         db.commit()
+        if stuck:
+            log.warning("%d investigation(s) interrompue(s) passée(s) en erreur au démarrage", len(stuck))
 
 
 def mark_if_stale(db: Session, inv: Investigation) -> None:
-    """Filet de sécurité : une investigation « en cours » sans tâche active ni progression récente est relancée."""
+    """Filet de sécurité : une investigation « en cours » sans tâche active ni progression récente passe en erreur."""
     if inv.status not in ("running", "pending") or inv.id in RUNNING:
         return
     updated = inv.updated_at if inv.updated_at.tzinfo else inv.updated_at.replace(tzinfo=timezone.utc)
     if (datetime.now(timezone.utc) - updated).total_seconds() < STALE_AFTER:
         return
-    resumes = int((inv.options or {}).get("_resumes", 0))
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    if resumes >= MAX_AUTO_RESUMES:
-        inv.status = "error"
-        inv.error = "Investigation interrompue (tâche perdue). Relancez-la ou réduisez la profondeur."
-        inv.log = [*(inv.log or []), {"t": now, "level": "error", "msg": inv.error}]
-    else:
-        inv.options = {**(inv.options or {}), "_resumes": resumes + 1}
-        inv.status, inv.progress = "pending", 0
-        inv.log = [*(inv.log or []), {"t": now, "level": "warning", "msg": "Tâche interrompue détectée : reprise automatique"}]
-        db.commit()
-        launch(inv.id)
+    now = datetime.now(timezone.utc)
+    inv.status = "error"
+    inv.error = "Investigation interrompue (tâche perdue). Relancez-la, éventuellement avec une profondeur plus faible."
+    inv.finished_at = now
+    inv.log = [*(inv.log or []), {"t": now.isoformat(timespec="seconds"), "level": "error", "msg": inv.error}]
     db.commit()
