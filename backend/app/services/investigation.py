@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 LINKED_BODACC_FAMILIES = ("collective", "radiation", "conciliation", "retablissement_professionnel")
 STEP_TIMEOUT = 90          # délai maximal d'un appel de connecteur (nouvelles tentatives comprises)
+MEMORY_SOFT_LIMIT_MB = int(__import__("os").environ.get("MEMORY_SOFT_LIMIT_MB", "380"))  # instance de 512 Mo
 CASCADE_BUDGET = 15 * 60   # budget de la cascade : au-delà, on conclut avec les données déjà collectées
 # La concurrence est réglée par CONCURRENCY (2 par défaut, adapté à 512 Mo de RAM).
 
@@ -63,9 +64,19 @@ class Investigator:
     # ------------------------------------------------------------------ utilitaires
     def logline(self, message: str, level: str = "info"):
         entry = {"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "level": level, "msg": message}
+        mem = rss_mb()
+        if mem:
+            entry["mem"] = mem
         self.inv.log = [*(self.inv.log or []), entry]
         self.db.commit()
         log.info("[%s] %s", self.inv.id[:8], message)
+
+    def memory_tight(self) -> bool:
+        mem = rss_mb()
+        if mem and mem > MEMORY_SOFT_LIMIT_MB:
+            gc.collect()
+            mem = rss_mb()
+        return bool(mem and mem > MEMORY_SOFT_LIMIT_MB)
 
     def set_progress(self, value: int):
         gc.collect()
@@ -612,7 +623,7 @@ class Investigator:
         import os
         import tempfile
 
-        from .accounts_audit import extract_pdf
+        from .accounts_audit import extract_pdf_isolated
 
         comptes = [d for d in documents if d["kind"] == "comptes" and not d.get("confidentiel")]
         comptes.sort(key=lambda d: d.get("date_cloture") or d.get("date") or "", reverse=True)
@@ -624,7 +635,7 @@ class Investigator:
                 size = await registry.inpi.download_pdf(doc["url"], path)
                 with open(path, "rb") as f:
                     sha = hashlib.file_digest(f, "sha256").hexdigest()
-                result = await asyncio.to_thread(extract_pdf, path)
+                result = await asyncio.to_thread(extract_pdf_isolated, path)
             except Exception as exc:
                 self.logline(f"Comptes clos le {doc.get('date_cloture')} : analyse impossible ({type(exc).__name__})", "warning")
                 continue
@@ -652,6 +663,7 @@ class Investigator:
 
         inv = self.inv
         inv.status, inv.progress, inv.error = "running", 1, None
+        inv.options = {**(inv.options or {}), "_version": current_version()}
         inv.log = []
         for model in (RedFlag, Document, Event, Financial, Relation, Entity, SourceRecord):
             self.db.execute(delete(model).where(model.investigation_id == inv.id))
@@ -700,6 +712,10 @@ class Investigator:
                     self.seen_persons.add(p.key)
                 self.logline(f"Niveau {level} : recherche des mandats de {len(persons)} personne(s)")
                 for i in range(0, len(persons), self.batch):
+                    if self.memory_tight():
+                        self.logline(f"Mémoire du serveur proche de sa limite ({rss_mb()} Mo) : mandats de "
+                                     f"{len(persons) - i} personne(s) non recherchés", "warning")
+                        break
                     chunk = persons[i:i + self.batch]
                     results = await asyncio.gather(*(limited(self.fetch_person(p)) for p in chunk))
                     for p, res in zip(chunk, results):
@@ -714,6 +730,11 @@ class Investigator:
             if next_items:
                 self.logline(f"Niveau {level + 1} : analyse de {len(next_items)} société(s) liée(s)")
             for i in range(0, len(next_items), self.batch):
+                if self.memory_tight():
+                    self.logline(f"Mémoire du serveur proche de sa limite ({rss_mb()} Mo) : {len(next_items) - i} société(s) "
+                                 "non développée(s), conclusion avec les données collectées", "warning")
+                    next_items = []
+                    break
                 if time.monotonic() - started > CASCADE_BUDGET:
                     self.logline(f"Budget de temps de la cascade atteint ({CASCADE_BUDGET // 60} min) : "
                                  f"{len(next_items) - i} société(s) non développée(s), conclusion avec les données collectées", "warning")
@@ -872,6 +893,25 @@ _TASKS: set = set()
 STALE_AFTER = 300  # secondes sans battement de cœur => tâche considérée comme perdue
 
 
+def current_version() -> str | None:
+    """Commit déployé (variable fournie par Render), pour distinguer déploiement et plantage."""
+    import os
+
+    return os.environ.get("RENDER_GIT_COMMIT") or os.environ.get("APP_VERSION")
+
+
+def rss_mb() -> int | None:
+    """Mémoire résidente du processus (Linux), en Mo."""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        return None
+    return None
+
+
 def resume_interrupted():
     """Au démarrage du serveur : toute investigation restée « en cours » a été interrompue (redémarrage,
     manque de mémoire, déploiement, mise en veille). Elle est passée en erreur, SANS relance automatique,
@@ -879,10 +919,18 @@ def resume_interrupted():
     with SessionLocal() as db:
         stuck = db.scalars(select(Investigation).where(Investigation.status.in_(("running", "pending")))).all()
         now = datetime.now(timezone.utc)
+        version = current_version()
         for inv in stuck:
             inv.status = "error"
-            inv.error = ("Investigation interrompue par un redémarrage du serveur (mémoire insuffisante, déploiement "
-                         "ou mise en veille). Relancez-la, éventuellement avec une profondeur plus faible.")
+            started = (inv.options or {}).get("_version")
+            if version and started and started != version:
+                inv.error = ("Investigation interrompue par le déploiement d'une nouvelle version de l'application "
+                             f"({started[:7]} → {version[:7]}). Relancez-la.")
+            else:
+                last_mem = next((l.get("mem") for l in reversed(inv.log or []) if l.get("mem")), None)
+                inv.error = ("Investigation interrompue par un redémarrage du serveur, probablement par manque de mémoire"
+                             + (f" (dernière mesure : {last_mem} Mo)" if last_mem else "")
+                             + ". Relancez-la, éventuellement avec une profondeur plus faible.")
             inv.finished_at = now
             inv.log = [*(inv.log or []), {"t": now.isoformat(timespec="seconds"), "level": "error", "msg": inv.error}]
         db.commit()

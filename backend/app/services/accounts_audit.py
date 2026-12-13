@@ -173,3 +173,32 @@ def cac_thresholds_exceeded(total_bilan, ca, effectif) -> list[str]:
     if effectif and effectif > CAC_SEUILS["effectif"]:
         over.append(f"effectif ≈ {effectif:.0f} > 50")
     return over
+
+
+def extract_pdf_isolated(path: str, max_pages: int = 80, mem_limit_mb: int = 220, timeout: int = 90) -> dict:
+    """Extraction dans un processus séparé, plafonné en mémoire et en temps : un PDF pathologique
+    fait échouer cette étape seulement, jamais le serveur."""
+    import json
+    import subprocess
+    import sys
+
+    def limit():
+        import resource
+
+        b = mem_limit_mb * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (b, b))
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "app.services.accounts_audit", path, str(max_pages)],
+        capture_output=True, timeout=timeout, preexec_fn=limit, cwd=__file__.rsplit("/app/", 1)[0],
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"extraction PDF impossible (code {proc.returncode}) : {proc.stderr.decode(errors='replace')[-200:]}")
+    return json.loads(proc.stdout)
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+
+    print(json.dumps(extract_pdf(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 80), ensure_ascii=False))

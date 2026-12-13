@@ -220,7 +220,7 @@ function LogList({ log, max }: { log: any[]; max?: number }) {
     <ul className="mt-3 space-y-1 font-mono text-xs">
       {items.map((l: any, i: number) => (
         <li key={i} className={l.level === "error" ? "text-red-600" : l.level === "warning" ? "text-amber-700" : "text-slate-600"}>
-          <span className="text-slate-400">{l.t?.slice(11, 19)}</span> {l.msg}
+          <span className="text-slate-400">{l.t?.slice(11, 19)}</span> {l.msg}{l.mem ? <span className="ml-1 text-slate-300">· {l.mem} Mo</span> : null}
         </li>
       ))}
     </ul>
