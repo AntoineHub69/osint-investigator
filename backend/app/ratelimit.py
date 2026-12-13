@@ -33,7 +33,7 @@ def limits() -> dict[str, tuple[int, int]]:
 
 
 MESSAGES = {
-    "investigation": "Limite atteinte : {n} investigations par heure et par adresse IP sur cette instance publique.",
+    "investigation": "Limite atteinte : {n} lancements ou relances d'investigation par heure et par adresse IP (réglable via RATE_INVESTIGATIONS_PER_HOUR).",
     "search": "Limite atteinte : {n} recherches par minute et par adresse IP.",
     "ai": "Limite atteinte : {n} requêtes d'IA par heure et par adresse IP.",
 }

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2, Square } from "lucide-react";
 import { api, fetcher, API_URL, withKey, dateFr, SEVERITY, REL_LABEL } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
+import { useAction } from "@/lib/useAction";
 import NonDiffusible from "@/components/NonDiffusible";
 import GraphView from "@/components/GraphView";
 import FinancialPanel from "@/components/FinancialPanel";
@@ -44,6 +45,7 @@ function InvestigationPage({ id }: { id: string }) {
     errorRetryCount: 1000,
     dedupingInterval: 1000,
   });
+  const { run, error: actionError, busy, clear } = useAction();
   const done = inv?.status === "done";
   const key = (p: string) => (done ? `/api/investigations/${id}/${p}` : null);
   const { data: flags } = useSWR<any[]>(key("redflags"), fetcher);
@@ -84,17 +86,22 @@ function InvestigationPage({ id }: { id: string }) {
         </div>
         <div className="flex gap-2">
           {(inv.status === "running" || inv.status === "pending") && (
-            <StopButton onStop={async () => { await api(`/api/investigations/${id}/stop`, { method: "POST" }); mutate(); }} />
+            <StopButton onStop={run(async () => { await api(`/api/investigations/${id}/stop`, { method: "POST" }); mutate(); })} />
           )}
-          <button className="btn-ghost" disabled={inv.status === "running" || inv.status === "pending"}
-            onClick={async () => { await api(`/api/investigations/${id}/rerun`, { method: "POST" }); mutate(); }}>
-            <RotateCw className="h-4 w-4" /> Relancer
+          <button className="btn-ghost" disabled={busy || inv.status === "running" || inv.status === "pending"}
+            onClick={run(async () => { await api(`/api/investigations/${id}/rerun`, { method: "POST" }); await mutate(); })}>
+            <RotateCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} /> {busy ? "Relance…" : "Relancer"}
           </button>
           <a className={`btn-primary ${done ? "" : "pointer-events-none opacity-50"}`} href={withKey(`${API_URL}/api/investigations/${id}/report.pdf`)}>
             <FileDown className="h-4 w-4" /> Rapport PDF
           </a>
         </div>
       </header>
+      {actionError && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {actionError} <button className="ml-2 underline" onClick={clear}>Fermer</button>
+        </div>
+      )}
 
       {inv.status !== "done" && (
         <div className="card p-5">

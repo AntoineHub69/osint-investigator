@@ -28,7 +28,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Bouton « Arrêter » (et « Tout arrêter ») : résultats partiels conservés, red flags et synthèse calculés
 - ✅ Après un redémarrage du serveur, les investigations interrompues passent en « Erreur » (pas de relance automatique, pour éviter les boucles) ; bouton « Relancer » disponible
 - ✅ Sobriété mémoire (Render Free 512 Mo) : client HTTP partagé, réponses lues en flux et plafonnées, JSON INPI analysé en flux (ijson), 100 établissements INSEE max, 1 investigation à la fois (file d'attente), gc entre les niveaux
-- ✅ Limitation par adresse IP pour l'accès public : 6 investigations/h, 30 recherches/min, 20 requêtes IA/h (réglables)
+- ✅ Limitation par adresse IP pour l'accès public : 15 investigations/h, 30 recherches/min, 20 requêtes IA/h (réglables)
 
 ## D. Audit financier
 - ✅ 5 derniers exercices : CA, marge brute, EBE, EBIT, résultat net, marges, endettement, autonomie financière,

@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     concurrency: int = 2                  # collectes simultanées au sein d'une investigation
     max_concurrent_investigations: int = 1  # investigations exécutées en parallèle (les autres attendent)
     # Limitation d'usage par adresse IP (accès public) : 0 = désactivé
-    rate_investigations_per_hour: int = 6
+    rate_investigations_per_hour: int = 15
     rate_search_per_minute: int = 30
     rate_ai_per_hour: int = 20
     max_entities: int = 150

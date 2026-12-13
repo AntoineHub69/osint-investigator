@@ -5,19 +5,26 @@ import { Trash2, RotateCw, Square } from "lucide-react";
 import { api, fetcher, dateFr } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
 import SearchLauncher from "@/components/SearchLauncher";
+import { useAction } from "@/lib/useAction";
 
 export default function Investigations() {
   const { data, mutate } = useSWR<any[]>("/api/investigations", fetcher, { refreshInterval: 4000 });
+  const { run, error, busy, clear } = useAction();
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {error} <button className="ml-2 underline" onClick={clear}>Fermer</button>
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Investigations</h1>
         {(data || []).some((i) => i.status === "running" || i.status === "pending") && (
           <button className="btn border border-red-200 bg-white text-red-700 hover:bg-red-50"
-            onClick={async () => {
+            onClick={run(async () => {
               if (!confirm("Arrêter toutes les investigations en cours ? Les données collectées sont conservées.")) return;
               await api("/api/investigations/stop-all", { method: "POST" }); mutate();
-            }}>
+            })}>
             <Square className="h-4 w-4 fill-current" /> Tout arrêter
           </button>
         )}
@@ -51,16 +58,16 @@ export default function Investigations() {
                 <td className="td whitespace-nowrap text-right">
                   {(inv.status === "running" || inv.status === "pending") && (
                     <button title="Arrêter" className="p-1 text-red-500 hover:text-red-700"
-                      onClick={async () => { await api(`/api/investigations/${inv.id}/stop`, { method: "POST" }); mutate(); }}>
+                      onClick={run(async () => { await api(`/api/investigations/${inv.id}/stop`, { method: "POST" }); mutate(); })}>
                       <Square className="h-4 w-4 fill-current" />
                     </button>
                   )}
-                  <button title="Relancer" className="p-1 text-slate-400 hover:text-slate-700" disabled={inv.status === "running" || inv.status === "pending"}
-                    onClick={async () => { await api(`/api/investigations/${inv.id}/rerun`, { method: "POST" }); mutate(); }}>
+                  <button title="Relancer" className="p-1 text-slate-400 hover:text-slate-700" disabled={busy || inv.status === "running" || inv.status === "pending"}
+                    onClick={run(async () => { await api(`/api/investigations/${inv.id}/rerun`, { method: "POST" }); mutate(); })}>
                     <RotateCw className="h-4 w-4" />
                   </button>
                   <button title="Supprimer" className="p-1 text-slate-400 hover:text-red-600"
-                    onClick={async () => { if (confirm("Supprimer cette investigation ?")) { await api(`/api/investigations/${inv.id}`, { method: "DELETE" }); mutate(); } }}>
+                    onClick={run(async () => { if (confirm("Supprimer cette investigation ?")) { await api(`/api/investigations/${inv.id}`, { method: "DELETE" }); mutate(); } })}>
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </td>
