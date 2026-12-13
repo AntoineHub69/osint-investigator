@@ -1,7 +1,7 @@
 "use client";
 import useSWR from "swr";
 import Link from "next/link";
-import { Trash2, RotateCw } from "lucide-react";
+import { Trash2, RotateCw, Square } from "lucide-react";
 import { api, fetcher, dateFr } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
 import SearchLauncher from "@/components/SearchLauncher";
@@ -10,7 +10,18 @@ export default function Investigations() {
   const { data, mutate } = useSWR<any[]>("/api/investigations", fetcher, { refreshInterval: 4000 });
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <h1 className="text-2xl font-semibold">Investigations</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-semibold">Investigations</h1>
+        {(data || []).some((i) => i.status === "running" || i.status === "pending") && (
+          <button className="btn border border-red-200 bg-white text-red-700 hover:bg-red-50"
+            onClick={async () => {
+              if (!confirm("Arrêter toutes les investigations en cours ? Les données collectées sont conservées.")) return;
+              await api("/api/investigations/stop-all", { method: "POST" }); mutate();
+            }}>
+            <Square className="h-4 w-4 fill-current" /> Tout arrêter
+          </button>
+        )}
+      </div>
       <SearchLauncher />
       <div className="card overflow-x-auto">
         <table className="w-full">
@@ -38,7 +49,13 @@ export default function Investigations() {
                 <td className="td tabular-nums">{inv.counts?.red_flags}</td>
                 <td className="td">{dateFr(inv.created_at)}</td>
                 <td className="td whitespace-nowrap text-right">
-                  <button title="Relancer" className="p-1 text-slate-400 hover:text-slate-700" disabled={inv.status === "running"}
+                  {(inv.status === "running" || inv.status === "pending") && (
+                    <button title="Arrêter" className="p-1 text-red-500 hover:text-red-700"
+                      onClick={async () => { await api(`/api/investigations/${inv.id}/stop`, { method: "POST" }); mutate(); }}>
+                      <Square className="h-4 w-4 fill-current" />
+                    </button>
+                  )}
+                  <button title="Relancer" className="p-1 text-slate-400 hover:text-slate-700" disabled={inv.status === "running" || inv.status === "pending"}
                     onClick={async () => { await api(`/api/investigations/${inv.id}/rerun`, { method: "POST" }); mutate(); }}>
                     <RotateCw className="h-4 w-4" />
                   </button>

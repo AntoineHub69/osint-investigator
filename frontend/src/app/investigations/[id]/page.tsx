@@ -3,7 +3,7 @@ import { Fragment, Suspense, use, useCallback, useMemo, useState, useEffect } fr
 import useSWR from "swr";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2 } from "lucide-react";
+import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2, Square } from "lucide-react";
 import { api, fetcher, API_URL, withKey, dateFr, SEVERITY, REL_LABEL } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
 import GraphView from "@/components/GraphView";
@@ -73,7 +73,10 @@ function InvestigationPage({ id }: { id: string }) {
           </div>
         </div>
         <div className="flex gap-2">
-          <button className="btn-ghost" disabled={inv.status === "running"}
+          {(inv.status === "running" || inv.status === "pending") && (
+            <StopButton onStop={async () => { await api(`/api/investigations/${id}/stop`, { method: "POST" }); mutate(); }} />
+          )}
+          <button className="btn-ghost" disabled={inv.status === "running" || inv.status === "pending"}
             onClick={async () => { await api(`/api/investigations/${id}/rerun`, { method: "POST" }); mutate(); }}>
             <RotateCw className="h-4 w-4" /> Relancer
           </button>
@@ -85,7 +88,9 @@ function InvestigationPage({ id }: { id: string }) {
 
       {inv.status !== "done" && (
         <div className="card p-5">
-          {inv.status === "error" ? (
+          {inv.status === "stopped" ? (
+            <div className="flex items-center gap-2 text-slate-700"><Square className="h-4 w-4" /> Investigation arrêtée avant la collecte de l'entreprise cible. Vous pouvez la relancer.</div>
+          ) : inv.status === "error" ? (
             <div className="flex items-center gap-2 text-red-700"><AlertTriangle className="h-5 w-5" /> {inv.error}</div>
           ) : (
             <>
@@ -188,6 +193,21 @@ function InvestigationPage({ id }: { id: string }) {
         </>
       )}
     </div>
+  );
+}
+
+function StopButton({ onStop }: { onStop: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button className="btn border border-red-200 bg-white text-red-700 hover:bg-red-50" disabled={busy}
+      title="Arrête la collecte et conclut avec les données déjà obtenues"
+      onClick={async () => {
+        if (!confirm("Arrêter l'investigation ? Les données déjà collectées seront conservées et analysées.")) return;
+        setBusy(true);
+        try { await onStop(); } catch (e: any) { alert(e.message); } finally { setBusy(false); }
+      }}>
+      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-4 w-4 fill-current" />} Arrêter
+    </button>
   );
 }
 

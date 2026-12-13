@@ -37,8 +37,11 @@ async def api_key_guard(request: Request, call_next):
 
 
 @app.on_event("startup")
-def startup():
+async def startup():
+    from .services.investigation import resume_interrupted
+
     init_db()
+    resume_interrupted()
 
 
 app.include_router(router)

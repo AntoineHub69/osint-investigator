@@ -9,6 +9,7 @@ avec profondeur configurable, plafond d'entités, déduplication par clé et
 traçabilité de chaque fait vers la SourceRecord qui l'a produit."""
 import asyncio
 import logging
+import time
 import traceback
 from collections import deque
 from datetime import date, datetime, timezone
@@ -30,6 +31,11 @@ from .qualify import homonym_risk, normalize
 
 log = logging.getLogger(__name__)
 
+LINKED_BODACC_FAMILIES = ("collective", "radiation", "conciliation", "retablissement_professionnel")
+STEP_TIMEOUT = 90          # délai maximal d'un appel de connecteur (nouvelles tentatives comprises)
+CASCADE_BUDGET = 15 * 60   # budget de la cascade : au-delà, on conclut avec les données déjà collectées
+CONCURRENCY = 4            # collectes simultanées (les quotas par hôte restent appliqués)
+
 DEFAULT_OPTIONS = {
     "expand_persons": True,
     "expand_pm": True,
@@ -50,6 +56,7 @@ class Investigator:
         self.entities: dict[str, Entity] = {}
         self.queue: deque[tuple[str, int]] = deque()
         self.seen_persons: set[str] = set()
+        self.failed: set[str] = set()  # libellés des étapes en échec (source indisponible, délai dépassé)
 
     # ------------------------------------------------------------------ utilitaires
     def logline(self, message: str, level: str = "info"):
@@ -60,6 +67,7 @@ class Investigator:
 
     def set_progress(self, value: int):
         self.inv.progress = max(self.inv.progress or 0, min(value, 100))
+        self.inv.updated_at = datetime.now(timezone.utc)
         self.db.commit()
 
     def record(self, result: ConnectorResult) -> str:
@@ -118,14 +126,19 @@ class Investigator:
         self.db.flush()
         return rel
 
-    async def safe(self, label: str, coro):
+    async def safe(self, label: str, coro, timeout: float = STEP_TIMEOUT):
         try:
-            return await coro
+            return await asyncio.wait_for(coro, timeout)
+        except asyncio.TimeoutError:
+            self.failed.add(label)
+            self.logline(f"{label} : délai de {int(timeout)} s dépassé, étape ignorée", "warning")
         except ConnectorNotConfigured as exc:
             self.logline(f"{label} : connecteur non configuré ({exc})", "warning")
         except HttpError as exc:
+            self.failed.add(label)
             self.logline(f"{label} : erreur source ({exc})", "error")
         except Exception as exc:  # une source défaillante ne doit pas interrompre l'enquête
+            self.failed.add(label)
             log.exception(label)
             self.logline(f"{label} : erreur inattendue ({type(exc).__name__}: {exc})", "error")
         return None
@@ -144,12 +157,30 @@ class Investigator:
         return top.get("siren")
 
     # ------------------------------------------------------------------ étapes
-    async def process_company(self, siren: str, depth: int):
-        res = await self.safe(f"Annuaire {siren}", registry.annuaire.get_company(siren))
+    async def fetch_company(self, siren: str, depth: int) -> dict:
+        """Collecte concurrente (Annuaire, ratios, BODACC) ; l'écriture en base reste séquentielle."""
+        full = depth == 0
+        tasks = {
+            "annuaire": self.safe(f"Annuaire {siren}", registry.annuaire.get_company(siren)),
+            "ratios": self.safe(f"Ratios financiers {siren}", registry.ratios.financials(siren)),
+        }
+        if full or self.options["bodacc_linked"]:
+            tasks["bodacc"] = self.safe(
+                f"BODACC {siren}",
+                registry.bodacc.announcements(siren, max_records=500) if full
+                else registry.bodacc.announcements(siren, max_records=100, familles=LINKED_BODACC_FAMILIES),
+            )
+        results = await asyncio.gather(*tasks.values())
+        return dict(zip(tasks.keys(), results))
+
+    async def process_company(self, siren: str, depth: int, prefetched: dict | None = None):
+        pre = prefetched if prefetched is not None else await self.fetch_company(siren, depth)
+        res = pre.get("annuaire")
         if not res:
+            failed = f"Annuaire {siren}" in self.failed
             ent, _ = self.upsert_entity("company", company_key(siren), f"SIREN {siren}", depth, None, siren=siren)
             if ent:
-                ent.data = {**(ent.data or {}), "introuvable": True}
+                ent.data = {**(ent.data or {}), ("collecte_incomplete" if failed else "introuvable"): True}
                 ent.expanded = True
             return
         sid = self.record(res)
@@ -232,14 +263,13 @@ class Investigator:
                     }
                     self.add_relation(person, ent, "dirigeant", dg.get("qualite") or "", sid)
 
-        # Données financières publiques
-        await self.process_financials(ent, siren)
-
-        # Annonces BODACC (racine et sociétés liées)
-        if depth == 0 or self.options["bodacc_linked"]:
-            await self.process_bodacc(ent, siren, full=(depth == 0))
+        # Données financières publiques et annonces BODACC
+        self.apply_financials(ent, pre.get("ratios"))
+        if pre.get("bodacc"):
+            self.apply_bodacc(ent, pre["bodacc"], full=(depth == 0))
 
         ent.expanded = True
+        self.inv.updated_at = datetime.now(timezone.utc)  # battement de cœur
         self.db.commit()
 
     def add_event(self, ent: Entity | None, when: date | None, category: str, title: str, description: str | None = None,
@@ -249,8 +279,7 @@ class Investigator:
             title=title[:500], description=description, url=url, data=data, source_id=sid,
         ))
 
-    async def process_financials(self, ent: Entity, siren: str):
-        res = await self.safe(f"Ratios financiers {siren}", registry.ratios.financials(siren))
+    def apply_financials(self, ent: Entity, res: ConnectorResult | None):
         if not res:
             return
         sid = self.record(res)
@@ -268,8 +297,7 @@ class Investigator:
                 self.db.add(Financial(investigation_id=self.inv.id, entity_id=ent.id, fiscal_year_end=fy, metrics=metrics, source_id=sid))
         self.db.flush()
 
-    async def process_bodacc(self, ent: Entity, siren: str, full: bool):
-        res = await self.safe(f"BODACC {siren}", registry.bodacc.announcements(siren, max_records=500 if full else 200))
+    def apply_bodacc(self, ent: Entity, res: ConnectorResult, full: bool):
         if not res:
             return
         sid = self.record(res)
@@ -345,15 +373,22 @@ class Investigator:
             self.add_relation(person, ent, "ancien_dirigeant", ", ".join(sorted(info["roles"])), sid,
                               premiere_mention=info["first"], derniere_mention=info["last"])
 
-    async def expand_person(self, person: Entity, depth: int):
+    async def fetch_person(self, person: Entity):
         data = person.data or {}
         birth = data.get("date_de_naissance")
         if not birth or len(birth) < 7:
-            self.logline(f"{person.label} : mois de naissance inconnu, recherche des autres mandats non réalisée (risque d'homonymie)", "warning")
-            return
-        res = await self.safe(
+            return None
+        return await self.safe(
             f"Mandats de {person.label}", registry.annuaire.search_person(data.get("nom"), data.get("prenoms"), birth)
         )
+
+    def apply_person(self, person: Entity, depth: int, res: ConnectorResult | None):
+        data = person.data or {}
+        birth = data.get("date_de_naissance")
+        if not birth or len(birth) < 7:
+            person.expanded = True
+            self.logline(f"{person.label} : mois de naissance inconnu, recherche des autres mandats non réalisée (risque d'homonymie)", "warning")
+            return
         if not res:
             return
         sid = self.record(res)
@@ -418,7 +453,7 @@ class Investigator:
         targets += [("person", p, p.label) for p in persons]
         if self.options["press"] and self.settings.enable_press:
             for kind, ent, terms in targets:
-                res = await self.safe(f"Presse « {terms} »", registry.gdelt.search(terms, max_records=30))
+                res = await self.safe(f"Presse « {terms} »", registry.gdelt.search(terms, max_records=30), timeout=60)
                 if not res:
                     continue
                 sid = self.record(res)
@@ -491,7 +526,7 @@ class Investigator:
 
         inv = self.inv
         inv.status, inv.progress, inv.error = "running", 1, None
-        inv.log = []
+        inv.log = [l for l in (inv.log or []) if "reprise automatique" in l.get("msg", "")][-2:]
         for model in (RedFlag, Document, Event, Financial, Relation, Entity, SourceRecord):
             self.db.execute(delete(model).where(model.investigation_id == inv.id))
         self.db.commit()
@@ -505,7 +540,9 @@ class Investigator:
 
         await self.process_company(siren, 0)
         root = self.entities.get(company_key(siren))
-        if root is None or (root.data or {}).get("introuvable"):
+        if root is None or (root.data or {}).get("collecte_incomplete"):
+            raise RuntimeError(f"Annuaire des entreprises indisponible pour le SIREN {siren} : réessayez dans quelques minutes")
+        if (root.data or {}).get("introuvable"):
             raise RuntimeError(f"SIREN {siren} introuvable dans l'Annuaire des entreprises")
         root.is_root = True
         inv.title = f"{root.label} ({siren})"
@@ -520,22 +557,54 @@ class Investigator:
 
         # Cascade : personnes puis sociétés liées, niveau par niveau
         level = 0
+        started = time.monotonic()
+        span = 40 / (self.max_depth + 1)  # part de la barre de progression par niveau
+        sem = asyncio.Semaphore(CONCURRENCY)
+
+        async def limited(coro):
+            async with sem:
+                return await coro
+
         while level <= self.max_depth:
+            base = 30 + span * level
             if self.options["expand_persons"] and level < self.max_depth:
                 persons = [e for e in self.entities.values()
                            if e.kind == "person" and e.depth == level and not e.expanded and e.key not in self.seen_persons]
                 for p in persons:
                     self.seen_persons.add(p.key)
-                    await self.expand_person(p, level)
-            next_items = [(s, d) for (s, d) in self.queue if d == level + 1]
-            self.queue = deque((s, d) for (s, d) in self.queue if d != level + 1)
-            for s, d in next_items:
+                self.logline(f"Niveau {level} : recherche des mandats de {len(persons)} personne(s)")
+                for i in range(0, len(persons), CONCURRENCY * 2):
+                    chunk = persons[i:i + CONCURRENCY * 2]
+                    results = await asyncio.gather(*(limited(self.fetch_person(p)) for p in chunk))
+                    for p, res in zip(chunk, results):
+                        self.apply_person(p, level, res)
+                    self.set_progress(int(base + span * 0.4 * min(1, (i + len(chunk)) / max(len(persons), 1))))
+            next_items = []
+            for s, d in self.queue:
                 ent = self.entities.get(company_key(s))
-                if ent and ent.expanded:
-                    continue
-                await self.process_company(s, d)
+                if d == level + 1 and not (ent and ent.expanded) and (s, d) not in next_items:
+                    next_items.append((s, d))
+            self.queue = deque((s, d) for (s, d) in self.queue if d != level + 1)
+            if next_items:
+                self.logline(f"Niveau {level + 1} : analyse de {len(next_items)} société(s) liée(s)")
+            for i in range(0, len(next_items), CONCURRENCY * 2):
+                if time.monotonic() - started > CASCADE_BUDGET:
+                    self.logline(f"Budget de temps de la cascade atteint ({CASCADE_BUDGET // 60} min) : "
+                                 f"{len(next_items) - i} société(s) non développée(s), conclusion avec les données collectées", "warning")
+                    next_items = []
+                    break
+                chunk = next_items[i:i + CONCURRENCY * 2]
+                fetched = await asyncio.gather(*(limited(self.fetch_company(s, d)) for s, d in chunk))
+                for (s, d), pre in zip(chunk, fetched):
+                    await self.process_company(s, d, prefetched=pre)
+                done_n = i + len(chunk)
+                self.set_progress(int(base + span * (0.4 + 0.6 * done_n / len(next_items))))
+                if done_n % 16 == 0 or done_n == len(next_items):
+                    self.logline(f"Niveau {level + 1} : {done_n}/{len(next_items)} sociétés analysées ({len(self.entities)} entités)")
             self.logline(f"Niveau {level + 1} traité : {len(self.entities)} entités au total")
-            self.set_progress(30 + int(40 * (level + 1) / (self.max_depth + 1)))
+            self.set_progress(int(30 + span * (level + 1)))
+            if time.monotonic() - started > CASCADE_BUDGET:
+                break
             if not next_items and not any(e.kind == "person" and not e.expanded and e.depth == level + 1 for e in self.entities.values()):
                 break
             level += 1
@@ -567,7 +636,42 @@ def _count(items) -> dict:
     return out
 
 
+RUNNING: set[str] = set()
+
+
 async def run_investigation(investigation_id: str):
+    RUNNING.add(investigation_id)
+    try:
+        await _run(investigation_id)
+    finally:
+        RUNNING.discard(investigation_id)
+
+
+def finalize_partial(db: Session, inv: Investigation, reason: str) -> None:
+    """Conclut une investigation arrêtée : red flags et synthèse (sans réseau) sur les données déjà collectées."""
+    from .ai import build_context, deterministic_summary
+    from .redflags import detect_red_flags
+
+    now = datetime.now(timezone.utc)
+    try:
+        root = db.scalar(select(Entity).where(Entity.investigation_id == inv.id, Entity.is_root.is_(True)))
+        if root:
+            detect_red_flags(db, inv)
+            inv.summary = deterministic_summary(build_context(db, inv)) + f"\n\nRésultats PARTIELS : {reason}."
+            inv.summary_engine = "règles (résultats partiels)"
+            inv.status = "done"
+        else:
+            inv.status, inv.error = "stopped", reason
+    except Exception as exc:  # ne jamais laisser l'investigation bloquée « en cours »
+        db.rollback()
+        inv = db.get(Investigation, inv.id)
+        inv.status, inv.error = "stopped", f"{reason} ({exc})"
+    inv.finished_at = now
+    inv.log = [*(inv.log or []), {"t": now.isoformat(timespec="seconds"), "level": "warning", "msg": reason}]
+    db.commit()
+
+
+async def _run(investigation_id: str):
     with SessionLocal() as db:
         inv = db.get(Investigation, investigation_id)
         if not inv:
@@ -575,6 +679,10 @@ async def run_investigation(investigation_id: str):
         investigator = Investigator(db, inv)
         try:
             await investigator.run()
+        except asyncio.CancelledError:
+            db.rollback()
+            inv = db.get(Investigation, investigation_id)
+            finalize_partial(db, inv, "Investigation arrêtée par l'utilisateur")
         except Exception as exc:
             db.rollback()
             inv = db.get(Investigation, investigation_id)
@@ -590,7 +698,73 @@ def launch(investigation_id: str):
     """Lance l'investigation en tâche de fond dans la boucle d'événements courante."""
     task = asyncio.create_task(run_investigation(investigation_id))
     _TASKS.add(task)
+    _BY_ID[investigation_id] = task
     task.add_done_callback(_TASKS.discard)
+    task.add_done_callback(lambda _t: _BY_ID.pop(investigation_id, None))
+
+
+async def stop(db: Session, inv: Investigation) -> None:
+    """Arrête une investigation : annule sa tâche (les données collectées sont conservées)."""
+    task = _BY_ID.get(inv.id)
+    if task and not task.done():
+        task.cancel()
+        try:
+            await asyncio.wait_for(asyncio.shield(task), 15)
+        except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+            pass
+        db.expire_all()
+        return
+    if inv.status in ("running", "pending"):  # tâche perdue : on clôt directement
+        finalize_partial(db, inv, "Investigation arrêtée par l'utilisateur")
+
+
+_BY_ID: dict[str, asyncio.Task] = {}
 
 
 _TASKS: set = set()
+MAX_AUTO_RESUMES = 2
+STALE_AFTER = 300  # secondes sans battement de cœur => tâche considérée comme perdue
+
+
+def resume_interrupted():
+    """Au démarrage du serveur : reprend les investigations interrompues (redémarrage, mise en veille
+    de l'instance gratuite, déploiement). Le cache HTTP persistant rend la reprise rapide."""
+    with SessionLocal() as db:
+        stuck = db.scalars(select(Investigation).where(Investigation.status.in_(("running", "pending")))).all()
+        for inv in stuck:
+            resumes = int((inv.options or {}).get("_resumes", 0))
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            if resumes >= MAX_AUTO_RESUMES:
+                inv.status = "error"
+                inv.error = "Investigation interrompue à plusieurs reprises par le serveur. Relancez-la ou réduisez la profondeur."
+                inv.log = [*(inv.log or []), {"t": now, "level": "error", "msg": inv.error}]
+                continue
+            inv.options = {**(inv.options or {}), "_resumes": resumes + 1}
+            inv.status, inv.progress = "pending", 0
+            inv.log = [*(inv.log or []), {"t": now, "level": "warning",
+                                          "msg": "Serveur redémarré pendant l'investigation : reprise automatique"}]
+            db.commit()
+            launch(inv.id)
+        db.commit()
+
+
+def mark_if_stale(db: Session, inv: Investigation) -> None:
+    """Filet de sécurité : une investigation « en cours » sans tâche active ni progression récente est relancée."""
+    if inv.status not in ("running", "pending") or inv.id in RUNNING:
+        return
+    updated = inv.updated_at if inv.updated_at.tzinfo else inv.updated_at.replace(tzinfo=timezone.utc)
+    if (datetime.now(timezone.utc) - updated).total_seconds() < STALE_AFTER:
+        return
+    resumes = int((inv.options or {}).get("_resumes", 0))
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if resumes >= MAX_AUTO_RESUMES:
+        inv.status = "error"
+        inv.error = "Investigation interrompue (tâche perdue). Relancez-la ou réduisez la profondeur."
+        inv.log = [*(inv.log or []), {"t": now, "level": "error", "msg": inv.error}]
+    else:
+        inv.options = {**(inv.options or {}), "_resumes": resumes + 1}
+        inv.status, inv.progress = "pending", 0
+        inv.log = [*(inv.log or []), {"t": now, "level": "warning", "msg": "Tâche interrompue détectée : reprise automatique"}]
+        db.commit()
+        launch(inv.id)
+    db.commit()

@@ -79,3 +79,67 @@ def test_full_investigation(real_annuaire, real_bodacc, real_ratios):
         pdf = client.get(f"/api/investigations/{inv_id}/report.pdf")
         assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
         open("/tmp/rapport-test.pdf", "wb").write(pdf.content)
+
+
+def test_interrupted_investigation_is_resumed(real_annuaire, real_bodacc, real_ratios):
+    """Simule un redémarrage du serveur pendant une investigation : elle doit reprendre et se terminer."""
+    from app.services import investigation as engine
+
+    init_db()
+    with SessionLocal() as db:
+        inv = Investigation(title="t", query="552032534", depth=0, status="running", progress=30,
+                            options={"press": False, "judicial": False})
+        db.add(inv)
+        db.commit()
+        inv_id = inv.id
+
+    async def scenario():
+        engine.resume_interrupted()
+        while engine._TASKS:
+            await asyncio.sleep(0.05)
+
+    with respx.mock(assert_all_called=False) as router:
+        _mock(router, real_annuaire, real_bodacc, real_ratios)
+        asyncio.run(scenario())
+    with SessionLocal() as db:
+        inv = db.get(Investigation, inv_id)
+        assert inv.status == "done", inv.error
+        assert inv.options["_resumes"] == 1
+        assert any("reprise automatique" in l["msg"] for l in inv.log)
+
+
+def test_stop_keeps_collected_data(real_annuaire, real_bodacc, real_ratios):
+    """Arrêt pendant la cascade : la tâche est annulée, l'investigation conclue avec les données partielles."""
+    from app.services import investigation as engine
+
+    init_db()
+    with SessionLocal() as db:
+        inv = Investigation(title="t", query="552032534", depth=2, options={"press": False, "judicial": False})
+        db.add(inv)
+        db.commit()
+        inv_id = inv.id
+
+    async def slow_person(request):
+        await asyncio.sleep(30)  # simule une source très lente
+        return httpx.Response(200, json={"results": []})
+
+    async def scenario():
+        engine.launch(inv_id)
+        for _ in range(200):
+            await asyncio.sleep(0.05)
+            with SessionLocal() as db:
+                if (db.get(Investigation, inv_id).progress or 0) >= 30:
+                    break
+        with SessionLocal() as db:
+            await engine.stop(db, db.get(Investigation, inv_id))
+
+    with respx.mock(assert_all_called=False) as router:
+        router.get(url__regex=r".*nom_personne.*").mock(side_effect=slow_person)
+        _mock(router, real_annuaire, real_bodacc, real_ratios)
+        asyncio.run(asyncio.wait_for(scenario(), 25))
+    with SessionLocal() as db:
+        inv = db.get(Investigation, inv_id)
+        assert inv.status == "done"
+        assert "PARTIELS" in inv.summary
+        assert any("arrêtée par l'utilisateur" in l["msg"] for l in inv.log)
+        assert db.scalar(select(Entity).where(Entity.investigation_id == inv_id, Entity.is_root.is_(True)))

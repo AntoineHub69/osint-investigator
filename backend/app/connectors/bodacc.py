@@ -38,14 +38,16 @@ class BodaccConnector(Connector):
     limits = "API Opendatasoft : 100 enregistrements par page, 10 000 par requête. Quotas anonymes par IP."
     categories = ("juridique", "procedures", "gouvernance")
 
-    async def announcements(self, siren: str, max_records: int = 500) -> ConnectorResult:
+    async def announcements(self, siren: str, max_records: int = 500, familles: tuple[str, ...] | None = None) -> ConnectorResult:
         records: list[dict] = []
         offset, first_res = 0, None
         while offset < max_records:
             res, payload = await get_json(
                 BASE,
                 params={
-                    "where": f'registre like "{siren}"',
+                    "where": f'registre like "{siren}"' + (
+                        " and familleavis in (" + ", ".join(f'"{f}"' for f in familles) + ")" if familles else ""
+                    ),
                     "order_by": "dateparution desc",
                     "limit": 100,
                     "offset": offset,

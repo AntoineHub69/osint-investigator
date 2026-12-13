@@ -167,17 +167,38 @@ async def create_investigation(body: InvestigationCreate, db: Session = Depends(
 @router.post("/investigations/{inv_id}/rerun")
 async def rerun(inv_id: str, db: Session = Depends(get_db)):
     inv = get_inv(db, inv_id)
-    if inv.status == "running":
-        raise HTTPException(409, "Investigation déjà en cours")
+    if inv.status in ("running", "pending"):
+        raise HTTPException(409, "Investigation déjà en cours : arrêtez-la d'abord")
     inv.status, inv.progress = "pending", 0
+    inv.options = {k: v for k, v in (inv.options or {}).items() if k != "_resumes"}
     db.commit()
     engine.launch(inv.id)
     return inv_out(inv)
 
 
-@router.delete("/investigations/{inv_id}", status_code=204)
-def delete_investigation(inv_id: str, db: Session = Depends(get_db)):
+@router.post("/investigations/{inv_id}/stop")
+async def stop_investigation(inv_id: str, db: Session = Depends(get_db)):
     inv = get_inv(db, inv_id)
+    if inv.status not in ("running", "pending"):
+        raise HTTPException(409, "Cette investigation n'est pas en cours")
+    await engine.stop(db, inv)
+    return inv_out(get_inv(db, inv_id))
+
+
+@router.post("/investigations/stop-all")
+async def stop_all(db: Session = Depends(get_db)):
+    running = list(db.scalars(select(Investigation).where(Investigation.status.in_(("running", "pending")))))
+    for inv in running:
+        await engine.stop(db, inv)
+    return {"stopped": len(running)}
+
+
+@router.delete("/investigations/{inv_id}", status_code=204)
+async def delete_investigation(inv_id: str, db: Session = Depends(get_db)):
+    inv = get_inv(db, inv_id)
+    if inv.status in ("running", "pending"):
+        await engine.stop(db, inv)
+        inv = get_inv(db, inv_id)
     for model in (RedFlag, Document, Event, Financial, Relation, Entity, SourceRecord):
         db.query(model).filter(model.investigation_id == inv_id).delete()
     db.delete(inv)
@@ -186,8 +207,9 @@ def delete_investigation(inv_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/investigations/{inv_id}")
-def get_investigation(inv_id: str, db: Session = Depends(get_db)):
+async def get_investigation(inv_id: str, db: Session = Depends(get_db)):
     inv = get_inv(db, inv_id)
+    engine.mark_if_stale(db, inv)
     ents = list(db.scalars(select(Entity).where(Entity.investigation_id == inv_id)))
     root = next((e for e in ents if e.is_root), None)
     flags = list(db.scalars(select(RedFlag).where(RedFlag.investigation_id == inv_id)))

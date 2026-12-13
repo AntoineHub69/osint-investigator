@@ -40,6 +40,7 @@ export default function EntityPage({ params }: { params: Promise<{ id: string; e
         <h2 className="mb-3 font-semibold">{isCompany ? "Identité" : "Fiche personne"}</h2>
         {isCompany ? (
           d.introuvable ? <p className="text-sm text-slate-500">Société non retrouvée dans l'Annuaire des entreprises.</p> :
+          d.collecte_incomplete ? <p className="text-sm text-amber-700">Source indisponible lors de la collecte (délai dépassé ou erreur) : relancer l'investigation pour compléter.</p> :
           <KV rows={[
             ["Dénomination", ident.nom_complet], ["Forme juridique (code)", ident.nature_juridique],
             ["Activité (NAF)", ident.activite_principale], ["Création", dateFr(ident.date_creation)],

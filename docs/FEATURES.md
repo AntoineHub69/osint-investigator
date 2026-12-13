@@ -21,6 +21,10 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Adresses partagées (géographique + adresse normalisée)
 - ✅ Gouvernance dans le temps, procédures collectives (y compris sociétés liées)
 - ✅ Profondeur configurable (0-3), plafond d'entités, déduplication, journal, traçabilité SHA-256
+- ✅ Collecte parallèle (4 simultanées, quotas par hôte respectés), progression et journal par société
+- ✅ Délai maximal par appel (90 s) et budget de cascade (15 min) : conclusion avec les données obtenues
+- ✅ Bouton « Arrêter » (et « Tout arrêter ») : résultats partiels conservés, red flags et synthèse calculés
+- ✅ Reprise automatique après redémarrage ou mise en veille du serveur (2 reprises max, cache HTTP persistant)
 
 ## D. Audit financier
 - ✅ 5 derniers exercices : CA, marge brute, EBE, EBIT, résultat net, marges, endettement, autonomie financière,

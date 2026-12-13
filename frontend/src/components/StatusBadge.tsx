@@ -5,6 +5,7 @@ const MAP: Record<string, [string, string]> = {
   running: ["En cours", "bg-blue-50 text-blue-700"],
   done: ["Terminée", "bg-emerald-50 text-emerald-700"],
   error: ["Erreur", "bg-red-50 text-red-700"],
+  stopped: ["Arrêtée", "bg-slate-200 text-slate-700"],
 };
 
 export default function StatusBadge({ status, progress }: { status: string; progress?: number }) {
