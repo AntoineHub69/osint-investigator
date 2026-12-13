@@ -1,0 +1,592 @@
+"""Moteur d'investigation en cascade.
+
+Parcours en largeur à partir d'une entreprise racine :
+  entreprise -> dirigeants (personnes physiques et morales)
+  personne   -> autres mandats (recherche par nom + prénom + mois de naissance)
+  dirigeant personne morale -> société liée (holding / associée)
+  siège      -> sociétés domiciliées à la même adresse
+avec profondeur configurable, plafond d'entités, déduplication par clé et
+traçabilité de chaque fait vers la SourceRecord qui l'a produit."""
+import asyncio
+import logging
+import traceback
+from collections import deque
+from datetime import date, datetime, timezone
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from ..config import get_settings
+from ..connectors import registry
+from ..connectors.base import ConnectorNotConfigured, ConnectorResult
+from ..connectors.bodacc import to_date
+from ..db import SessionLocal
+from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
+from .http import HttpError
+from .normalize import (
+    address_signature, company_key, parse_bodacc_person, person_key, person_label, split_prenoms,
+)
+from .qualify import homonym_risk, normalize
+
+log = logging.getLogger(__name__)
+
+DEFAULT_OPTIONS = {
+    "expand_persons": True,
+    "expand_pm": True,
+    "shared_address": True,
+    "press": True,
+    "judicial": True,
+    "bodacc_linked": True,  # BODACC aussi pour les sociétés liées (procédures collectives)
+}
+
+
+class Investigator:
+    def __init__(self, db: Session, inv: Investigation):
+        self.db = db
+        self.inv = inv
+        self.settings = get_settings()
+        self.options = {**DEFAULT_OPTIONS, **(inv.options or {})}
+        self.max_depth = min(inv.depth, self.settings.max_depth)
+        self.entities: dict[str, Entity] = {}
+        self.queue: deque[tuple[str, int]] = deque()
+        self.seen_persons: set[str] = set()
+
+    # ------------------------------------------------------------------ utilitaires
+    def logline(self, message: str, level: str = "info"):
+        entry = {"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "level": level, "msg": message}
+        self.inv.log = [*(self.inv.log or []), entry]
+        self.db.commit()
+        log.info("[%s] %s", self.inv.id[:8], message)
+
+    def set_progress(self, value: int):
+        self.inv.progress = max(self.inv.progress or 0, min(value, 100))
+        self.db.commit()
+
+    def record(self, result: ConnectorResult) -> str:
+        sr = SourceRecord(
+            investigation_id=self.inv.id,
+            connector=result.connector,
+            source_name=result.source_name,
+            url=result.url,
+            public_url=result.public_url,
+            fetched_at=result.fetched_at,
+            status_code=result.status_code,
+            sha256=result.sha256,
+            payload=result.payload,
+        )
+        self.db.add(sr)
+        self.db.flush()
+        return sr.id
+
+    def upsert_entity(self, kind: str, key: str, label: str, depth: int, source_id: str | None, **fields) -> tuple[Entity, bool]:
+        ent = self.entities.get(key)
+        created = False
+        if ent is None:
+            if len(self.entities) >= self.settings.max_entities:
+                return None, False
+            ent = Entity(investigation_id=self.inv.id, kind=kind, key=key, label=label, depth=depth, data={}, source_ids=[])
+            self.db.add(ent)
+            self.entities[key] = ent
+            created = True
+        else:
+            ent.depth = min(ent.depth, depth)
+        if source_id and source_id not in (ent.source_ids or []):
+            ent.source_ids = [*(ent.source_ids or []), source_id]
+        for k, v in fields.items():
+            setattr(ent, k, v)
+        self.db.flush()
+        return ent, created
+
+    def add_relation(self, source: Entity, target: Entity, kind: str, role: str = "", source_id: str | None = None, **data):
+        if source is None or target is None or source.id == target.id:
+            return None
+        existing = self.db.scalar(
+            select(Relation).where(
+                Relation.investigation_id == self.inv.id, Relation.source_id == source.id,
+                Relation.target_id == target.id, Relation.kind == kind, Relation.role == (role or ""),
+            )
+        )
+        if existing:
+            if source_id and source_id not in existing.source_ids:
+                existing.source_ids = [*existing.source_ids, source_id]
+            return existing
+        rel = Relation(
+            investigation_id=self.inv.id, source_id=source.id, target_id=target.id, kind=kind,
+            role=role or "", data=data, source_ids=[source_id] if source_id else [],
+        )
+        self.db.add(rel)
+        self.db.flush()
+        return rel
+
+    async def safe(self, label: str, coro):
+        try:
+            return await coro
+        except ConnectorNotConfigured as exc:
+            self.logline(f"{label} : connecteur non configuré ({exc})", "warning")
+        except HttpError as exc:
+            self.logline(f"{label} : erreur source ({exc})", "error")
+        except Exception as exc:  # une source défaillante ne doit pas interrompre l'enquête
+            log.exception(label)
+            self.logline(f"{label} : erreur inattendue ({type(exc).__name__}: {exc})", "error")
+        return None
+
+    # ------------------------------------------------------------------ résolution
+    async def resolve_root(self) -> str | None:
+        q = self.inv.query.strip().replace(" ", "")
+        if q.isdigit() and len(q) in (9, 14):
+            return q[:9]
+        res = await self.safe("Recherche par dénomination", registry.annuaire.search(self.inv.query, per_page=5))
+        if not res or not res.data:
+            return None
+        self.record(res)
+        top = res.data[0]
+        self.logline(f"Dénomination « {self.inv.query} » résolue vers {top.get('nom_complet')} (SIREN {top.get('siren')})")
+        return top.get("siren")
+
+    # ------------------------------------------------------------------ étapes
+    async def process_company(self, siren: str, depth: int):
+        res = await self.safe(f"Annuaire {siren}", registry.annuaire.get_company(siren))
+        if not res:
+            ent, _ = self.upsert_entity("company", company_key(siren), f"SIREN {siren}", depth, None, siren=siren)
+            if ent:
+                ent.data = {**(ent.data or {}), "introuvable": True}
+                ent.expanded = True
+            return
+        sid = self.record(res)
+        d = res.data
+        ent, _ = self.upsert_entity(
+            "company", company_key(siren), d.get("nom_complet") or siren, depth, sid, siren=siren,
+            is_root=(depth == 0 and siren == self.inv.root_siren),
+        )
+        if ent is None:
+            return
+        siege = d.get("siege") or {}
+        ent.data = {
+            **(ent.data or {}),
+            "identite": {
+                "siren": siren,
+                "nom_complet": d.get("nom_complet"),
+                "nom_raison_sociale": d.get("nom_raison_sociale"),
+                "sigle": d.get("sigle"),
+                "nature_juridique": d.get("nature_juridique"),
+                "activite_principale": d.get("activite_principale"),
+                "section_activite_principale": d.get("section_activite_principale"),
+                "categorie_entreprise": d.get("categorie_entreprise"),
+                "date_creation": d.get("date_creation"),
+                "date_fermeture": d.get("date_fermeture"),
+                "etat_administratif": d.get("etat_administratif"),
+                "tranche_effectif_salarie": d.get("tranche_effectif_salarie"),
+                "annee_tranche_effectif_salarie": d.get("annee_tranche_effectif_salarie"),
+                "caractere_employeur": d.get("caractere_employeur"),
+                "nombre_etablissements": d.get("nombre_etablissements"),
+                "nombre_etablissements_ouverts": d.get("nombre_etablissements_ouverts"),
+                "date_mise_a_jour_rne": d.get("date_mise_a_jour_rne"),
+                "tva": d.get("tva"),
+            },
+            "siege": {
+                "siret": siege.get("siret"),
+                "adresse": siege.get("adresse"),
+                "code_postal": siege.get("code_postal"),
+                "commune": siege.get("libelle_commune"),
+                "latitude": siege.get("latitude"),
+                "longitude": siege.get("longitude"),
+                "date_creation": siege.get("date_creation"),
+                "activite_principale": siege.get("activite_principale"),
+                "liste_enseignes": siege.get("liste_enseignes"),
+            },
+            "finances_resume": d.get("finances"),
+            "complements": d.get("complements"),
+            "dirigeants_source": d.get("dirigeants") or [],
+        }
+        ent.label = d.get("nom_complet") or ent.label
+
+        if d.get("date_creation"):
+            self.add_event(ent, to_date(d["date_creation"]), "creation", f"Création de {ent.label}", sid=sid)
+        if d.get("date_fermeture"):
+            self.add_event(ent, to_date(d["date_fermeture"]), "fermeture", f"Fermeture de {ent.label}", sid=sid)
+
+        # Dirigeants
+        for dg in d.get("dirigeants") or []:
+            if dg.get("type_dirigeant") == "personne morale" and dg.get("siren"):
+                other, created = self.upsert_entity(
+                    "company", company_key(dg["siren"]), dg.get("denomination") or dg["siren"], depth + 1, sid, siren=dg["siren"],
+                )
+                if other:
+                    self.add_relation(other, ent, "dirigeant_pm", dg.get("qualite") or "", sid)
+                    if created and self.options["expand_pm"] and depth + 1 <= self.max_depth:
+                        self.queue.append((dg["siren"], depth + 1))
+            elif dg.get("type_dirigeant") == "personne physique" and dg.get("nom"):
+                birth = dg.get("date_de_naissance") or dg.get("annee_de_naissance")
+                pkey = person_key(dg.get("nom"), dg.get("prenoms"), birth)
+                person, _ = self.upsert_entity("person", pkey, person_label(dg.get("nom"), dg.get("prenoms")), depth, sid)
+                if person:
+                    person.data = {
+                        **(person.data or {}),
+                        "nom": dg.get("nom"), "prenoms": dg.get("prenoms"),
+                        "date_de_naissance": dg.get("date_de_naissance"),
+                        "annee_de_naissance": dg.get("annee_de_naissance"),
+                        "nationalite": dg.get("nationalite"),
+                    }
+                    self.add_relation(person, ent, "dirigeant", dg.get("qualite") or "", sid)
+
+        # Données financières publiques
+        await self.process_financials(ent, siren)
+
+        # Annonces BODACC (racine et sociétés liées)
+        if depth == 0 or self.options["bodacc_linked"]:
+            await self.process_bodacc(ent, siren, full=(depth == 0))
+
+        ent.expanded = True
+        self.db.commit()
+
+    def add_event(self, ent: Entity | None, when: date | None, category: str, title: str, description: str | None = None,
+                  url: str | None = None, sid: str | None = None, **data):
+        self.db.add(Event(
+            investigation_id=self.inv.id, entity_id=ent.id if ent else None, date=when, category=category,
+            title=title[:500], description=description, url=url, data=data, source_id=sid,
+        ))
+
+    async def process_financials(self, ent: Entity, siren: str):
+        res = await self.safe(f"Ratios financiers {siren}", registry.ratios.financials(siren))
+        if not res:
+            return
+        sid = self.record(res)
+        for row in res.data:
+            fy = to_date(row["date_cloture_exercice"])
+            if not fy:
+                continue
+            existing = self.db.scalar(select(Financial).where(Financial.entity_id == ent.id, Financial.fiscal_year_end == fy))
+            metrics = {**(row["metrics"] or {}), "_type_bilan": row.get("type_bilan")}
+            if row.get("consolidated"):
+                metrics["_consolide"] = row["consolidated"]
+            if existing:
+                existing.metrics, existing.source_id = metrics, sid
+            else:
+                self.db.add(Financial(investigation_id=self.inv.id, entity_id=ent.id, fiscal_year_end=fy, metrics=metrics, source_id=sid))
+        self.db.flush()
+
+    async def process_bodacc(self, ent: Entity, siren: str, full: bool):
+        res = await self.safe(f"BODACC {siren}", registry.bodacc.announcements(siren, max_records=500 if full else 200))
+        if not res:
+            return
+        sid = self.record(res)
+        gouvernance = []
+        for a in res.data:
+            when = to_date(a.get("date"))
+            if full or a["famille"] in ("collective", "radiation", "conciliation", "retablissement_professionnel"):
+                self.add_event(
+                    ent, when, f"bodacc_{a['famille']}", f"{a['famille_lib']} – {ent.label}", a.get("descriptif"),
+                    a.get("url"), sid, bodacc_id=a.get("id"), tribunal=a.get("tribunal"),
+                    administration=a.get("administration"), date_cloture=a.get("date_cloture_comptes"),
+                    jugement=a.get("jugement"),
+                )
+                self.db.add(Document(
+                    investigation_id=self.inv.id, entity_id=ent.id, kind="bodacc",
+                    title=f"BODACC – {a['famille_lib']} – {a.get('denomination') or ent.label}"[:500],
+                    url=a.get("url"), date=when, publisher="DILA – BODACC", excerpt=a.get("descriptif"),
+                    qualification="procedure_collective" if a["famille"] == "collective" else "information",
+                    homonym_risk="faible", data={"famille": a["famille"], "id": a.get("id")}, source_id=sid,
+                ))
+            if a.get("roles"):
+                gouvernance.append({"date": a.get("date"), "roles": a["roles"], "annonce": a.get("id"), "url": a.get("url")})
+        ent.data = {
+            **(ent.data or {}),
+            "bodacc": {
+                "count": len(res.data),
+                "familles": _count(a["famille"] for a in res.data),
+                "depots_comptes": sorted({a["date_cloture_comptes"] for a in res.data if a.get("date_cloture_comptes")}),
+                "procedures": [
+                    {"date": a.get("date"), "nature": (a.get("jugement") or {}).get("nature"), "url": a.get("url")}
+                    for a in res.data if a["famille"] == "collective"
+                ],
+                "radiations": [a.get("date") for a in res.data if a["famille"] == "radiation"],
+                "transferts_siege": [
+                    a.get("date") for a in res.data if "transfert" in normalize(a.get("descriptif")) and "siege" in normalize(a.get("descriptif"))
+                ],
+            },
+            "gouvernance": sorted(gouvernance, key=lambda g: g["date"] or ""),
+        }
+        if full:
+            self.process_former_officers(ent, gouvernance, sid)
+
+    def process_former_officers(self, ent: Entity, gouvernance: list[dict], sid: str):
+        """Dirigeants cités dans les annonces BODACC mais absents de la composition actuelle."""
+        current = {
+            (normalize(dg.get("nom")), normalize(split_prenoms(dg.get("prenoms"))))
+            for dg in (ent.data or {}).get("dirigeants_source", []) if dg.get("nom")
+        }
+        seen: dict[tuple, dict] = {}
+        for g in gouvernance:
+            for r in g["roles"]:
+                if "commissaire" in normalize(r["role"]):
+                    continue
+                parsed = parse_bodacc_person(r["nom"])
+                if not parsed:
+                    continue
+                nom, prenoms = parsed
+                k = (normalize(nom), normalize(split_prenoms(prenoms)))
+                info = seen.setdefault(k, {"nom": nom, "prenoms": prenoms, "roles": set(), "first": g["date"], "last": g["date"]})
+                info["roles"].add(r["role"])
+                info["last"] = max(info["last"] or "", g["date"] or "")
+                info["first"] = min(info["first"] or "9999", g["date"] or "9999")
+        for k, info in seen.items():
+            if k in current:
+                continue
+            pkey = person_key(info["nom"], info["prenoms"], None)
+            person, _ = self.upsert_entity("person", pkey, person_label(info["nom"], info["prenoms"]), ent.depth, sid)
+            if not person:
+                continue
+            person.data = {**(person.data or {}), "nom": info["nom"], "prenoms": info["prenoms"], "date_de_naissance": None,
+                           "origine": "BODACC (ancien dirigeant)"}
+            self.add_relation(person, ent, "ancien_dirigeant", ", ".join(sorted(info["roles"])), sid,
+                              premiere_mention=info["first"], derniere_mention=info["last"])
+
+    async def expand_person(self, person: Entity, depth: int):
+        data = person.data or {}
+        birth = data.get("date_de_naissance")
+        if not birth or len(birth) < 7:
+            self.logline(f"{person.label} : mois de naissance inconnu, recherche des autres mandats non réalisée (risque d'homonymie)", "warning")
+            return
+        res = await self.safe(
+            f"Mandats de {person.label}", registry.annuaire.search_person(data.get("nom"), data.get("prenoms"), birth)
+        )
+        if not res:
+            return
+        sid = self.record(res)
+        found = 0
+        for company in res.data:
+            siren = company.get("siren")
+            role = None
+            for dg in company.get("dirigeants") or []:
+                if dg.get("type_dirigeant") != "personne physique":
+                    continue
+                if person_key(dg.get("nom"), dg.get("prenoms"), dg.get("date_de_naissance")) == person.key:
+                    role = dg.get("qualite") or "Dirigeant"
+                    break
+            if not role or not siren:
+                continue  # homonyme probable : mêmes nom/prénom mais naissance ou prénom différents
+            other, created = self.upsert_entity("company", company_key(siren), company.get("nom_complet") or siren, depth + 1, sid, siren=siren)
+            if not other:
+                break
+            self.add_relation(person, other, "dirigeant", role, sid)
+            found += 1
+            if created and depth + 1 <= self.max_depth:
+                self.queue.append((siren, depth + 1))
+        person.expanded = True
+        person.data = {**data, "nb_mandats_trouves": found}
+        self.logline(f"{person.label} : {found} mandat(s) identifié(s)")
+
+    async def shared_address(self, root: Entity):
+        siege = (root.data or {}).get("siege") or {}
+        lat, lon, adresse = siege.get("latitude"), siege.get("longitude"), siege.get("adresse")
+        if not (lat and lon and adresse):
+            return
+        res = await self.safe("Adresses partagées", registry.annuaire.near_point(float(lat), float(lon), 0.05))
+        if not res:
+            return
+        sid = self.record(res)
+        sig = address_signature(adresse)
+        matches = []
+        for company in res.data:
+            s = company.get("siege") or {}
+            if company.get("siren") == root.siren or address_signature(s.get("adresse")) != sig:
+                continue
+            matches.append(company)
+        total = len(matches)
+        for company in matches[:40]:
+            other, _ = self.upsert_entity("company", company_key(company["siren"]), company.get("nom_complet") or company["siren"],
+                                          root.depth + 1, sid, siren=company["siren"])
+            if other:
+                other.data = {**(other.data or {}), "identite": other.data.get("identite") if other.data else None,
+                              "etat_administratif": company.get("etat_administratif"),
+                              "date_creation": company.get("date_creation")}
+                self.add_relation(root, other, "adresse_partagee", adresse, sid)
+        root.data = {**root.data, "adresse_partagee": {"adresse": adresse, "nombre_societes": total,
+                                                         "page_complete": res.payload.get("total_results")}}
+        self.logline(f"Adresse du siège partagée avec {total} autre(s) société(s) (rayon 50 m, adresse identique)")
+
+    async def press_and_judicial(self, root: Entity):
+        ident = (root.data or {}).get("identite") or {}
+        name = ident.get("nom_raison_sociale") or root.label
+        ctx = [root.siren, (root.data.get("siege") or {}).get("commune"), name]
+        targets = [("company", root, name)]
+        persons = [e for e in self.entities.values() if e.kind == "person" and e.depth == 0][:3]
+        targets += [("person", p, p.label) for p in persons]
+        if self.options["press"] and self.settings.enable_press:
+            for kind, ent, terms in targets:
+                res = await self.safe(f"Presse « {terms} »", registry.gdelt.search(terms, max_records=30))
+                if not res:
+                    continue
+                sid = self.record(res)
+                for art in res.data:
+                    self.db.add(Document(
+                        investigation_id=self.inv.id, entity_id=ent.id, kind="presse", title=(art["title"] or "")[:500],
+                        url=art["url"], date=to_date(art["date"]), publisher=art["publisher"], excerpt=None,
+                        qualification=art["qualification"],
+                        homonym_risk=homonym_risk(terms, art["title"] or "", ctx if kind == "company" else [name]),
+                        data={"keywords": art["keywords"], "langue": art["language"], "requete": terms}, source_id=sid,
+                    ))
+        if self.options["judicial"] and registry.judilibre.is_configured():
+            res = await self.safe(f"Judilibre « {name} »", registry.judilibre.search(name))
+            if res:
+                sid = self.record(res)
+                for dec in res.data:
+                    self.db.add(Document(
+                        investigation_id=self.inv.id, entity_id=root.id, kind="decision", title=dec["title"][:500],
+                        url=dec["url"], date=to_date(dec["date"]), publisher="Cour de cassation – Judilibre",
+                        excerpt=dec["excerpt"], qualification=dec["qualification"],
+                        homonym_risk=homonym_risk(name, dec["excerpt"] or "", ctx),
+                        data={"solution": dec["solution"], "keywords": dec["keywords"]}, source_id=sid,
+                    ))
+        elif self.options["judicial"]:
+            self.logline("Judilibre non configuré : recherche de décisions de justice ignorée (compte PISTE gratuit requis)", "warning")
+        self.db.commit()
+
+    async def optional_registries(self, root: Entity):
+        if registry.insee.is_configured():
+            res = await self.safe("INSEE Sirene – historique", registry.insee.unite_legale(root.siren))
+            if res:
+                sid = self.record(res)
+                root.data = {**root.data, "sirene_historique": res.data}
+                for p in res.data["periodes"]:
+                    if p["changements"] and p["date_debut"]:
+                        self.add_event(root, to_date(p["date_debut"]), "sirene_modification",
+                                       f"Sirene : changement de {', '.join(p['changements'])}",
+                                       f"Dénomination : {p['denomination']} · NAF : {p['activite']} · État : {p['etat']}", sid=sid)
+            res = await self.safe("INSEE Sirene – établissements", registry.insee.etablissements(root.siren))
+            if res:
+                sid = self.record(res)
+                root.data = {**root.data, "etablissements": res.data}
+                for e in res.data:
+                    self.add_event(root, to_date(e["date_creation"]), "etablissement",
+                                   f"Ouverture de l'établissement {e['siret']}", e["adresse"], sid=sid)
+        else:
+            self.logline("INSEE Sirene non configuré : historique des établissements limité (clé gratuite requise)", "warning")
+        if registry.inpi.is_configured():
+            res = await self.safe("INPI RNE – composition", registry.inpi.company(root.siren))
+            if res:
+                sid = self.record(res)
+                root.data = {**root.data, "rne": res.data}
+            res = await self.safe("INPI RNE – documents", registry.inpi.attachments(root.siren))
+            if res:
+                sid = self.record(res)
+                for doc in res.data:
+                    self.db.add(Document(
+                        investigation_id=self.inv.id, entity_id=root.id, kind=doc["kind"], title=doc["title"][:500],
+                        url=doc["url"], date=to_date(doc.get("date")), publisher="INPI – RNE",
+                        qualification="information", homonym_risk="faible", data=doc, source_id=sid,
+                    ))
+        else:
+            self.logline("INPI RNE non configuré : actes et comptes PDF non listés (compte gratuit requis)", "warning")
+        self.db.commit()
+
+    # ------------------------------------------------------------------ orchestration
+    async def run(self):
+        from .ai import summarize_investigation
+        from .redflags import detect_red_flags
+
+        inv = self.inv
+        inv.status, inv.progress, inv.error = "running", 1, None
+        inv.log = []
+        for model in (RedFlag, Document, Event, Financial, Relation, Entity, SourceRecord):
+            self.db.execute(delete(model).where(model.investigation_id == inv.id))
+        self.db.commit()
+        self.logline(f"Démarrage de l'investigation « {inv.query} » (profondeur {self.max_depth})")
+
+        siren = await self.resolve_root()
+        if not siren:
+            raise RuntimeError(f"Aucune entreprise trouvée pour « {inv.query} »")
+        inv.root_siren = siren
+        self.db.commit()
+
+        await self.process_company(siren, 0)
+        root = self.entities.get(company_key(siren))
+        if root is None or (root.data or {}).get("introuvable"):
+            raise RuntimeError(f"SIREN {siren} introuvable dans l'Annuaire des entreprises")
+        root.is_root = True
+        inv.title = f"{root.label} ({siren})"
+        self.set_progress(15)
+
+        await self.optional_registries(root)
+        self.set_progress(25)
+
+        if self.options["shared_address"]:
+            await self.shared_address(root)
+        self.set_progress(30)
+
+        # Cascade : personnes puis sociétés liées, niveau par niveau
+        level = 0
+        while level <= self.max_depth:
+            if self.options["expand_persons"] and level < self.max_depth:
+                persons = [e for e in self.entities.values()
+                           if e.kind == "person" and e.depth == level and not e.expanded and e.key not in self.seen_persons]
+                for p in persons:
+                    self.seen_persons.add(p.key)
+                    await self.expand_person(p, level)
+            next_items = [(s, d) for (s, d) in self.queue if d == level + 1]
+            self.queue = deque((s, d) for (s, d) in self.queue if d != level + 1)
+            for s, d in next_items:
+                ent = self.entities.get(company_key(s))
+                if ent and ent.expanded:
+                    continue
+                await self.process_company(s, d)
+            self.logline(f"Niveau {level + 1} traité : {len(self.entities)} entités au total")
+            self.set_progress(30 + int(40 * (level + 1) / (self.max_depth + 1)))
+            if not next_items and not any(e.kind == "person" and not e.expanded and e.depth == level + 1 for e in self.entities.values()):
+                break
+            level += 1
+            if len(self.entities) >= self.settings.max_entities:
+                self.logline(f"Plafond de {self.settings.max_entities} entités atteint : cascade arrêtée", "warning")
+                break
+        self.db.commit()
+        self.set_progress(72)
+
+        await self.press_and_judicial(root)
+        self.set_progress(85)
+
+        flags = detect_red_flags(self.db, inv)
+        self.logline(f"{len(flags)} signal(aux) d'alerte détecté(s)")
+        self.set_progress(92)
+
+        summary, engine = await summarize_investigation(self.db, inv)
+        inv.summary, inv.summary_engine = summary, engine
+        inv.status, inv.progress = "done", 100
+        inv.finished_at = datetime.now(timezone.utc)
+        self.logline("Investigation terminée")
+        self.db.commit()
+
+
+def _count(items) -> dict:
+    out: dict = {}
+    for i in items:
+        out[i] = out.get(i, 0) + 1
+    return out
+
+
+async def run_investigation(investigation_id: str):
+    with SessionLocal() as db:
+        inv = db.get(Investigation, investigation_id)
+        if not inv:
+            return
+        investigator = Investigator(db, inv)
+        try:
+            await investigator.run()
+        except Exception as exc:
+            db.rollback()
+            inv = db.get(Investigation, investigation_id)
+            inv.status = "error"
+            inv.error = str(exc)
+            inv.log = [*(inv.log or []), {"t": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                          "level": "error", "msg": f"Échec : {exc}"}]
+            log.error("Investigation %s en erreur : %s", investigation_id, traceback.format_exc())
+            db.commit()
+
+
+def launch(investigation_id: str):
+    """Lance l'investigation en tâche de fond dans la boucle d'événements courante."""
+    task = asyncio.create_task(run_investigation(investigation_id))
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+
+
+_TASKS: set = set()

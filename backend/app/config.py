@@ -1,0 +1,54 @@
+"""Configuration centralisée (variables d'environnement, fichier .env)."""
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_name: str = "OSINT Investigator"
+    environment: str = "development"
+    database_url: str = "postgresql+psycopg://osint:osint@localhost:5432/osint"
+    cors_origins: str = "http://localhost:3000"
+    # Clé d'accès simple à l'API (optionnelle). Si définie, toutes les routes /api exigent
+    # l'en-tête "X-API-Key". Recommandé dès que l'application est exposée sur Internet.
+    api_key: str | None = None
+
+    # Cache HTTP des connecteurs (secondes)
+    http_cache_ttl: int = 86400
+    http_timeout: float = 30.0
+    user_agent: str = "OSINT-Investigator/0.1 (+https://github.com/)"
+
+    # --- Connecteurs nécessitant un compte gratuit ---
+    # INSEE API Sirene : https://portail-api.insee.fr (compte gratuit, clé d'API "plan public")
+    insee_api_key: str | None = None
+    # INPI RNE : https://data.inpi.fr (compte gratuit)
+    inpi_username: str | None = None
+    inpi_password: str | None = None
+    # PISTE (Judilibre / Légifrance) : https://piste.gouv.fr (compte gratuit, OAuth client credentials)
+    piste_client_id: str | None = None
+    piste_client_secret: str | None = None
+    # --- Fournisseurs payants (désactivés par défaut) ---
+    pappers_api_key: str | None = None
+
+    # --- Intelligence artificielle (optionnelle) ---
+    # N'importe quel point d'accès compatible OpenAI : Ollama local (http://ollama:11434/v1),
+    # Groq (offre gratuite), OpenRouter (modèles :free), etc.
+    llm_base_url: str | None = None
+    llm_api_key: str | None = None
+    llm_model: str = "llama3.1:8b"
+
+    # Garde-fous du moteur d'investigation
+    max_depth: int = 3
+    max_entities: int = 150
+    enable_press: bool = True
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

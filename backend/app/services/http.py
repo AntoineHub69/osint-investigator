@@ -1,0 +1,189 @@
+"""Client HTTP partagé : cache persistant, limitation de débit par hôte, nouvelles tentatives.
+
+Toutes les requêtes vers les sources publiques passent par ici : cela permet de
+respecter les quotas des offres gratuites et de journaliser chaque appel."""
+import asyncio
+import hashlib
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode, urlparse
+
+import httpx
+
+from ..config import get_settings
+
+log = logging.getLogger(__name__)
+
+# Intervalle minimal entre deux requêtes vers un même hôte (secondes).
+# Valeurs prudentes alignées sur les limites publiées par chaque fournisseur.
+HOST_MIN_INTERVAL = {
+    "recherche-entreprises.api.gouv.fr": 0.15,  # 7 req/s documentées
+    "bodacc-datadila.opendatasoft.com": 0.1,
+    "data.economie.gouv.fr": 0.1,
+    "api.insee.fr": 2.1,  # 30 req/min sur le plan public
+    "api.gdeltproject.org": 5.5,  # 1 requête / 5 s
+    "registre-national-entreprises.inpi.fr": 0.5,
+    "api.piste.gouv.fr": 0.3,
+}
+
+
+@dataclass
+class HttpResult:
+    url: str
+    status_code: int
+    text: str
+    from_cache: bool = False
+    fetched_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+    def json(self):
+        return json.loads(self.text)
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.text.encode("utf-8")).hexdigest()
+
+
+class HttpError(Exception):
+    def __init__(self, message: str, status_code: int | None = None, url: str | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.url = url
+
+
+class RateLimiter:
+    def __init__(self):
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._last: dict[str, float] = {}
+
+    async def wait(self, host: str):
+        lock = self._locks.setdefault(host, asyncio.Lock())
+        async with lock:
+            interval = HOST_MIN_INTERVAL.get(host, 0.05)
+            elapsed = time.monotonic() - self._last.get(host, 0)
+            if elapsed < interval:
+                await asyncio.sleep(interval - elapsed)
+            self._last[host] = time.monotonic()
+
+
+_limiter = RateLimiter()
+_clients: dict[int, httpx.AsyncClient] = {}
+
+
+def _client() -> httpx.AsyncClient:
+    """Client partagé par boucle d'événements : réutilise les connexions TLS (keep-alive)."""
+    loop_id = id(asyncio.get_running_loop())
+    client = _clients.get(loop_id)
+    if client is None or client.is_closed:
+        settings = get_settings()
+        client = httpx.AsyncClient(
+            timeout=settings.http_timeout, follow_redirects=True,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10, keepalive_expiry=60),
+        )
+        _clients[loop_id] = client
+    return client
+
+
+def _cache_key(method: str, url: str, body: str | None) -> str:
+    return hashlib.sha256(f"{method}|{url}|{body or ''}".encode()).hexdigest()
+
+
+def build_url(base: str, params: dict | None) -> str:
+    if not params:
+        return base
+    clean = {k: v for k, v in params.items() if v is not None}
+    return f"{base}?{urlencode(clean, doseq=True)}"
+
+
+def _cache_get(key: str, ttl: int) -> HttpResult | None:
+    from ..db import SessionLocal
+    from ..models import HttpCache
+
+    try:
+        with SessionLocal() as db:
+            row = db.get(HttpCache, key)
+            if not row:
+                return None
+            fetched = row.fetched_at if row.fetched_at.tzinfo else row.fetched_at.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) - fetched > timedelta(seconds=ttl):
+                return None
+            return HttpResult(url=row.url, status_code=row.status_code, text=row.body, from_cache=True, fetched_at=fetched)
+    except Exception:  # le cache ne doit jamais bloquer une investigation
+        log.exception("Lecture du cache HTTP impossible")
+        return None
+
+
+def _cache_put(key: str, res: HttpResult) -> None:
+    from ..db import SessionLocal
+    from ..models import HttpCache
+
+    try:
+        with SessionLocal() as db:
+            row = db.get(HttpCache, key) or HttpCache(key=key)
+            row.url, row.status_code, row.body, row.fetched_at = res.url, res.status_code, res.text, res.fetched_at
+            db.merge(row)
+            db.commit()
+    except Exception:
+        log.exception("Écriture du cache HTTP impossible")
+
+
+async def request(
+    method: str,
+    url: str,
+    *,
+    params: dict | None = None,
+    headers: dict | None = None,
+    data: dict | None = None,
+    json_body: dict | None = None,
+    use_cache: bool = True,
+    ttl: int | None = None,
+    retries: int = 6,
+    ok_statuses: tuple[int, ...] = (200,),
+    validate=None,
+) -> HttpResult:
+    settings = get_settings()
+    full_url = build_url(url, params)
+    body_repr = json.dumps(json_body or data, sort_keys=True) if (json_body or data) else None
+    key = _cache_key(method, full_url, body_repr)
+    if use_cache:
+        cached = _cache_get(key, ttl or settings.http_cache_ttl)
+        if cached:
+            return cached
+
+    host = urlparse(full_url).hostname or ""
+    hdrs = {"User-Agent": settings.user_agent, "Accept": "application/json, text/xml;q=0.9, */*;q=0.8"}
+    hdrs.update(headers or {})
+    last_exc: Exception | None = None
+    client = _client()
+    for attempt in range(retries):
+        await _limiter.wait(host)
+        try:
+            resp = await client.request(method, full_url, headers=hdrs, data=data, json=json_body)
+        except httpx.HTTPError as exc:
+            last_exc = exc
+            await asyncio.sleep(min(1.0 * (attempt + 1), 5))
+            continue
+        if resp.status_code == 429 or resp.status_code >= 500:
+            retry_after = resp.headers.get("Retry-After")
+            delay = float(retry_after) if retry_after and retry_after.isdigit() else 2.0 * (attempt + 1)
+            last_exc = HttpError(f"HTTP {resp.status_code}", resp.status_code, full_url)
+            await asyncio.sleep(min(delay, 20))
+            continue
+        result = HttpResult(url=full_url, status_code=resp.status_code, text=resp.text)
+        if resp.status_code not in ok_statuses:
+            raise HttpError(f"HTTP {resp.status_code} sur {host}: {resp.text[:200]}", resp.status_code, full_url)
+        if validate is not None and not validate(result):
+            last_exc = HttpError(f"Réponse invalide de {host}: {result.text[:150]}", resp.status_code, full_url)
+            await asyncio.sleep(HOST_MIN_INTERVAL.get(host, 1.0) + 1)
+            continue
+        if use_cache:
+            _cache_put(key, result)
+        return result
+    raise HttpError(f"Échec de la requête vers {host} : {last_exc!r}", getattr(last_exc, "status_code", None), full_url)
+
+
+async def get_json(url: str, **kwargs):
+    res = await request("GET", url, **kwargs)
+    return res, res.json()

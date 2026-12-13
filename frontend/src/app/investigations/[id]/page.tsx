@@ -1,0 +1,294 @@
+"use client";
+import { Fragment, Suspense, use, useCallback, useMemo, useState, useEffect } from "react";
+import useSWR from "swr";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2 } from "lucide-react";
+import { api, fetcher, API_URL, withKey, dateFr, SEVERITY, REL_LABEL } from "@/lib/api";
+import StatusBadge from "@/components/StatusBadge";
+import GraphView from "@/components/GraphView";
+import FinancialPanel from "@/components/FinancialPanel";
+import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
+
+const TABS = [
+  ["synthese", "Synthèse"], ["redflags", "Red flags"], ["carto", "Cartographie"], ["finances", "Finances"],
+  ["personnes", "Dirigeants"], ["societes", "Sociétés liées"], ["timeline", "Chronologie"],
+  ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
+] as const;
+
+export default function Page({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  return (
+    <Suspense fallback={<div className="p-8 text-slate-500">Chargement…</div>}>
+      <InvestigationPage id={id} />
+    </Suspense>
+  );
+}
+
+function InvestigationPage({ id }: { id: string }) {
+  const search = useSearchParams();
+  const router = useRouter();
+  const tab = search.get("tab") || "synthese";
+  const { data: inv, mutate } = useSWR<any>(`/api/investigations/${id}`, fetcher, {
+    refreshInterval: (d) => (d && (d.status === "running" || d.status === "pending") ? 2500 : 0),
+  });
+  const done = inv?.status === "done";
+  const key = (p: string) => (done ? `/api/investigations/${id}/${p}` : null);
+  const { data: flags } = useSWR<any[]>(key("redflags"), fetcher);
+  const { data: graph } = useSWR<any>(tab === "carto" || tab === "personnes" || tab === "societes" ? key("graph") : null, fetcher);
+  const { data: fin } = useSWR<any>(tab === "finances" || tab === "synthese" ? key("financials") : null, fetcher);
+  const { data: timeline } = useSWR<any[]>(tab === "timeline" ? key("timeline") : null, fetcher);
+  const { data: docs } = useSWR<any[]>(tab === "documents" ? key("documents") : null, fetcher);
+  const { data: sources } = useSWR<any[]>(tab === "sources" ? key("sources") : null, fetcher);
+  const { data: hyp } = useSWR<any>(tab === "synthese" ? key("hypotheses") : null, fetcher);
+  const onSelect = useCallback((eid: string) => router.push(`/investigations/${id}/entities/${eid}`), [id, router]);
+  const setTab = (t: string) => router.replace(`/investigations/${id}?tab=${t}`, { scroll: false });
+
+  if (!inv) return <div className="p-8 text-slate-500">Chargement…</div>;
+  const root = inv.root;
+  const ident = root?.data?.identite || {};
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      <header className="flex flex-col gap-4 md:flex-row md:items-start">
+        <div className="min-w-0 flex-1">
+          <Link href="/investigations" className="text-xs text-slate-500 hover:underline">← Investigations</Link>
+          <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight">{ident.nom_complet || inv.title}</h1>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-500">
+            <StatusBadge status={inv.status} progress={inv.progress} />
+            {inv.root_siren && <span>SIREN {inv.root_siren}</span>}
+            <span>· profondeur {inv.depth}</span>
+            <span>· lancée le {dateFr(inv.created_at)}</span>
+            {ident.etat_administratif && (
+              <span className={`badge ${ident.etat_administratif === "A" ? "bg-emerald-50 text-emerald-700" : "bg-slate-200 text-slate-700"}`}>
+                {ident.etat_administratif === "A" ? "Active" : "Cessée"}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <button className="btn-ghost" disabled={inv.status === "running"}
+            onClick={async () => { await api(`/api/investigations/${id}/rerun`, { method: "POST" }); mutate(); }}>
+            <RotateCw className="h-4 w-4" /> Relancer
+          </button>
+          <a className={`btn-primary ${done ? "" : "pointer-events-none opacity-50"}`} href={withKey(`${API_URL}/api/investigations/${id}/report.pdf`)}>
+            <FileDown className="h-4 w-4" /> Rapport PDF
+          </a>
+        </div>
+      </header>
+
+      {inv.status !== "done" && (
+        <div className="card p-5">
+          {inv.status === "error" ? (
+            <div className="flex items-center gap-2 text-red-700"><AlertTriangle className="h-5 w-5" /> {inv.error}</div>
+          ) : (
+            <>
+              <div className="mb-2 flex justify-between text-sm"><span>Investigation en cours…</span><span className="tabular-nums">{inv.progress} %</span></div>
+              <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full bg-teal-500 transition-all" style={{ width: `${inv.progress}%` }} /></div>
+            </>
+          )}
+          <LogList log={inv.log} max={8} />
+        </div>
+      )}
+
+      {done && (
+        <>
+          <section className="grid grid-cols-2 gap-3 md:grid-cols-6">
+            {[
+              ["Score de risque", `${root?.risk_score ?? 0}/100`],
+              ["Red flags", flags?.length ?? "…"],
+              ["Graves", (inv.counts.red_flags.critical || 0) + (inv.counts.red_flags.high || 0)],
+              ["Sociétés", inv.counts.companies],
+              ["Personnes", inv.counts.persons],
+              ["Appels sources", inv.counts.sources],
+            ].map(([k, v]) => (
+              <div key={k as string} className="card p-4">
+                <div className="text-xs text-slate-500">{k}</div>
+                <div className="mt-1 text-2xl font-semibold tabular-nums">{v as any}</div>
+              </div>
+            ))}
+          </section>
+
+          <nav className="flex gap-1 overflow-x-auto border-b border-slate-200">
+            {TABS.map(([k, label]) => (
+              <button key={k} onClick={() => setTab(k)}
+                className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm ${tab === k ? "border-slate-900 font-medium text-slate-900" : "border-transparent text-slate-500 hover:text-slate-800"}`}>
+                {label}{k === "redflags" && flags ? ` (${flags.length})` : ""}
+              </button>
+            ))}
+          </nav>
+
+          {tab === "synthese" && (
+            <div className="grid gap-6 lg:grid-cols-3">
+              <div className="space-y-6 lg:col-span-2">
+                <section className="card p-5">
+                  <div className="mb-2 flex items-center justify-between">
+                    <h2 className="font-semibold">Synthèse exécutive</h2>
+                    <span className="text-xs text-slate-400">Moteur : {inv.summary_engine}</span>
+                  </div>
+                  <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{inv.summary}</div>
+                </section>
+                <section className="card p-5">
+                  <h2 className="mb-3 font-semibold">Identité</h2>
+                  <KV rows={[
+                    ["Dénomination", ident.nom_complet], ["SIREN", ident.siren], ["Forme juridique (code)", ident.nature_juridique],
+                    ["Activité (NAF)", ident.activite_principale], ["Création", dateFr(ident.date_creation)],
+                    ["Catégorie", ident.categorie_entreprise], ["Effectif (tranche)", ident.tranche_effectif_salarie],
+                    ["Établissements ouverts", `${ident.nombre_etablissements_ouverts ?? "?"} / ${ident.nombre_etablissements ?? "?"}`],
+                    ["Siège", root?.data?.siege?.adresse], ["TVA", Array.isArray(ident.tva) ? ident.tva.join(", ") : ident.tva],
+                  ]} />
+                  <div className="mt-2 text-xs text-slate-500">Source : Annuaire des entreprises <SourceRefs ids={root?.source_ids} invId={id} /></div>
+                </section>
+                <section className="space-y-3">
+                  <h2 className="font-semibold">Principaux signaux</h2>
+                  {(flags || []).slice(0, 4).map((f) => <RedFlagCard key={f.id} f={f} invId={id} />)}
+                  {flags && !flags.length && <p className="text-sm text-slate-500">Aucun signal d'alerte détecté.</p>}
+                </section>
+              </div>
+              <div className="space-y-6">
+                <AskPanel invId={id} />
+                <section className="card p-5">
+                  <h2 className="mb-2 font-semibold">Hypothèses d'investigation</h2>
+                  <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-700">{(hyp?.hypotheses || []).map((h: string, i: number) => <li key={i}>{h}</li>)}</ol>
+                </section>
+                <section className="card p-5">
+                  <h2 className="mb-2 font-semibold">BODACC</h2>
+                  <KV rows={Object.entries(root?.data?.bodacc?.familles || {}).map(([k, v]) => [k, v as any])} />
+                  <div className="mt-2 text-xs text-slate-500">Dépôts des comptes (clôtures) : {(root?.data?.bodacc?.depots_comptes || []).slice(-6).join(", ") || "aucun"}</div>
+                </section>
+              </div>
+            </div>
+          )}
+
+          {tab === "redflags" && (
+            <div className="space-y-3">
+              {(flags || []).map((f) => <RedFlagCard key={f.id} f={f} invId={id} />)}
+              {flags && !flags.length && <p className="text-sm text-slate-500">Aucun signal détecté par les règles sur les sources consultées.</p>}
+            </div>
+          )}
+
+          {tab === "carto" && (graph ? <GraphView graph={graph} onSelect={onSelect} /> : <p>Chargement du graphe…</p>)}
+          {tab === "finances" && <FinancialPanel analysis={fin?.analysis} />}
+          {tab === "personnes" && graph && <EntityList graph={graph} kind="person" invId={id} />}
+          {tab === "societes" && graph && <EntityList graph={graph} kind="company" invId={id} />}
+          {tab === "timeline" && <div className="card p-6">{timeline ? <Timeline events={timeline} invId={id} /> : "Chargement…"}</div>}
+          {tab === "documents" && (docs ? <DocumentsTable docs={docs} invId={id} /> : <p>Chargement…</p>)}
+          {tab === "sources" && <SourcesTable sources={sources || []} invId={id} />}
+          {tab === "journal" && <div className="card p-5"><LogList log={inv.log} /></div>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function LogList({ log, max }: { log: any[]; max?: number }) {
+  const items = max ? (log || []).slice(-max) : log || [];
+  return (
+    <ul className="mt-3 space-y-1 font-mono text-xs">
+      {items.map((l: any, i: number) => (
+        <li key={i} className={l.level === "error" ? "text-red-600" : l.level === "warning" ? "text-amber-700" : "text-slate-600"}>
+          <span className="text-slate-400">{l.t?.slice(11, 19)}</span> {l.msg}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function EntityList({ graph, kind, invId }: { graph: any; kind: string; invId: string }) {
+  const byId = useMemo(() => Object.fromEntries(graph.nodes.map((n: any) => [n.id, n])), [graph]);
+  const rows = graph.nodes.filter((n: any) => n.kind === kind && !n.is_root).sort((a: any, b: any) => a.depth - b.depth || b.risk_score - a.risk_score);
+  return (
+    <div className="card overflow-x-auto">
+      <table className="w-full">
+        <thead><tr><th className="th">{kind === "person" ? "Personne" : "Société"}</th><th className="th">Niveau</th><th className="th">Liens</th><th className="th text-right">Alertes</th><th className="th text-right">Score</th></tr></thead>
+        <tbody>
+          {rows.map((n: any) => {
+            const links = graph.edges.filter((e: any) => e.source === n.id || e.target === n.id);
+            return (
+              <tr key={n.id} className="hover:bg-slate-50">
+                <td className="td">
+                  <Link href={`/investigations/${invId}/entities/${n.id}`} className="font-medium hover:underline">{n.label}</Link>
+                  {n.siren && <div className="text-xs text-slate-500">SIREN {n.siren}{n.etat_administratif === "C" ? " · cessée" : ""}</div>}
+                </td>
+                <td className="td">{n.depth}</td>
+                <td className="td text-xs text-slate-600">
+                  {links.slice(0, 4).map((e: any) => {
+                    const other = byId[e.source === n.id ? e.target : e.source];
+                    return <div key={e.id}>{REL_LABEL[e.kind] || e.kind}{e.role ? ` (${e.role})` : ""} → {other?.label}</div>;
+                  })}
+                  {links.length > 4 && <div className="text-slate-400">+ {links.length - 4} autres</div>}
+                </td>
+                <td className="td text-right tabular-nums">{n.flags}</td>
+                <td className="td text-right tabular-nums">{n.risk_score}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SourcesTable({ sources, invId }: { sources: any[]; invId: string }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [payload, setPayload] = useState<any>(null);
+  useEffect(() => {
+    const h = typeof window !== "undefined" ? window.location.hash.slice(1) : "";
+    if (h) setOpen(h);
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    setPayload(null);
+    api(`/api/investigations/${invId}/sources/${open}`).then(setPayload).catch(() => setPayload({ error: true }));
+  }, [open, invId]);
+  return (
+    <div className="card overflow-x-auto">
+      <table className="w-full">
+        <thead><tr><th className="th">#</th><th className="th">Source</th><th className="th">Requête</th><th className="th">Collecte</th><th className="th">SHA-256</th></tr></thead>
+        <tbody>
+          {sources.map((s, i) => (
+            <Fragment key={s.id}>
+              <tr id={s.id} className={`cursor-pointer hover:bg-slate-50 ${open === s.id ? "bg-teal-50" : ""}`} onClick={() => setOpen(open === s.id ? null : s.id)}>
+                <td className="td tabular-nums">{i + 1}</td>
+                <td className="td">{s.source_name}{s.public_url && <a className="ml-2 text-xs text-teal-700 underline" href={s.public_url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>fiche publique</a>}</td>
+                <td className="td max-w-md break-all font-mono text-[11px] text-slate-600">{s.url}</td>
+                <td className="td whitespace-nowrap text-xs">{new Date(s.fetched_at).toLocaleString("fr-FR")}</td>
+                <td className="td font-mono text-[11px] text-slate-500">{s.sha256?.slice(0, 12)}…</td>
+              </tr>
+              {open === s.id && (
+                <tr key={s.id + "-p"}><td colSpan={5} className="td bg-slate-50">
+                  <pre className="max-h-80 overflow-auto text-[11px]">{payload ? JSON.stringify(payload.payload, null, 2) : "Chargement…"}</pre>
+                </td></tr>
+              )}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function AskPanel({ invId }: { invId: string }) {
+  const [q, setQ] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [answer, setAnswer] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <section className="card p-5">
+      <h2 className="mb-2 flex items-center gap-2 font-semibold"><Sparkles className="h-4 w-4 text-teal-600" /> Interroger l'IA</h2>
+      <form className="flex gap-2" onSubmit={async (e) => {
+        e.preventDefault(); setLoading(true); setErr(null); setAnswer(null);
+        try {
+          const r = await api<any>(`/api/investigations/${invId}/ask`, { method: "POST", body: JSON.stringify({ question: q }) });
+          if (r.error) setErr(r.error); else setAnswer(r.answer);
+        } catch (x: any) { setErr(x.message); } finally { setLoading(false); }
+      }}>
+        <input className="input" placeholder="Ex. : quels liens entre les dirigeants ?" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn-primary" disabled={loading || q.length < 3}>{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}</button>
+      </form>
+      {err && <p className="mt-2 text-xs text-amber-700">{err}</p>}
+      {answer && <div className="mt-3 whitespace-pre-wrap text-sm text-slate-700">{answer}</div>}
+      <p className="mt-2 text-[11px] text-slate-400">Réponses fondées uniquement sur les données collectées. À vérifier.</p>
+    </section>
+  );
+}

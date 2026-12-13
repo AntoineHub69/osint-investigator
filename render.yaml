@@ -1,0 +1,40 @@
+# Blueprint Render (offre gratuite). Base de données : Neon (gratuit) -> renseigner DATABASE_URL.
+# Render Postgres gratuit expire après 30 jours : il n'est donc pas utilisé ici.
+services:
+  - type: web
+    name: osint-api
+    runtime: docker
+    rootDir: backend
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: API_KEY
+        generateValue: true
+      - key: INSEE_API_KEY
+        sync: false
+      - key: INPI_USERNAME
+        sync: false
+      - key: INPI_PASSWORD
+        sync: false
+      - key: PISTE_CLIENT_ID
+        sync: false
+      - key: PISTE_CLIENT_SECRET
+        sync: false
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        value: llama-3.1-8b-instant
+  - type: web
+    name: osint-web
+    runtime: docker
+    rootDir: frontend
+    plan: free
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        sync: false

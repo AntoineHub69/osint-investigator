@@ -1,0 +1,331 @@
+"""Moteur de détection des signaux d'alerte (red flags).
+
+Chaque règle est déterministe, documentée, et produit : un niveau de gravité, un
+niveau de confiance (0-1), des éléments justificatifs (evidence) et les identifiants
+des SourceRecord utilisées. L'IA n'intervient pas dans la détection : elle ne fait que
+commenter les signaux, ce qui garantit leur reproductibilité."""
+from collections import Counter, defaultdict
+from datetime import date
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation
+from .normalize import TRANCHES_EFFECTIFS
+from .qualify import normalize
+
+SEVERITY_WEIGHT = {"info": 0, "low": 1, "medium": 3, "high": 6, "critical": 10}
+
+RULES_DOC = {
+    "PROCEDURE_COLLECTIVE": "Procédure collective publiée au BODACC (sauvegarde, redressement, liquidation).",
+    "PROCEDURE_COLLECTIVE_LIEE": "Procédure collective visant une société liée (dirigeant commun, holding, filiale).",
+    "RADIATION": "Société radiée ou cessée selon Sirene/BODACC.",
+    "TURNOVER_DIRIGEANTS": "Au moins 3 annonces de modification de l'administration en 36 mois.",
+    "COMPTES_NON_DEPOSES": "Aucun dépôt des comptes publié au BODACC pour au moins un des 2 derniers exercices attendus.",
+    "CHANGEMENT_CAC": "Plusieurs changements de commissaire aux comptes publiés au BODACC.",
+    "TRANSFERTS_SIEGE": "Au moins 2 transferts de siège en 36 mois.",
+    "MULTI_MANDATS": "Dirigeant cumulant un nombre élevé de mandats.",
+    "SOCIETES_DEFAILLANTES_DIRIGEANT": "Dirigeant lié à plusieurs sociétés en procédure collective ou radiées.",
+    "ADRESSE_DOMICILIATION": "Siège partagé avec de nombreuses sociétés (domiciliation de masse possible).",
+    "STRUCTURE_COMPLEXE": "Chaîne de personnes morales dirigeantes (holding de holding) ou détention circulaire.",
+    "DEGRADATION_CA": "Baisse du chiffre d'affaires supérieure à 30 % sur un exercice.",
+    "PERTES_RECURRENTES": "Résultat net négatif sur au moins 2 exercices consécutifs.",
+    "AUTONOMIE_FAIBLE": "Autonomie financière (capitaux propres / total bilan) inférieure à 10 % ou négative.",
+    "ENDETTEMENT_ELEVE": "Taux d'endettement supérieur à 200 %.",
+    "INCOHERENCE_CA_EFFECTIF": "Chiffre d'affaires par salarié atypique au regard de la tranche d'effectif.",
+    "ANOMALIE_CHRONOLOGIQUE": "Incohérence de dates (annonce postérieure à la radiation, dépôt avant création…).",
+    "SOCIETE_RECENTE_CA_ELEVE": "Société de moins de 2 ans affichant un chiffre d'affaires élevé.",
+    "PRESSE_NEGATIVE": "Mentions médiatiques à connotation contentieuse (simples mentions, non des décisions).",
+    "DECISION_JUSTICE": "Décision de justice publiée mentionnant l'entreprise.",
+}
+
+
+class FlagBuilder:
+    def __init__(self, inv: Investigation):
+        self.inv = inv
+        self.items: list[RedFlag] = []
+
+    def add(self, code, category, severity, confidence, title, description, entity=None, evidence=None, sources=None):
+        self.items.append(RedFlag(
+            investigation_id=self.inv.id, entity_id=entity.id if entity else None, code=code, category=category,
+            severity=severity, confidence=round(confidence, 2), title=title, description=description,
+            evidence=evidence or [], source_ids=sorted({s for s in (sources or []) if s}),
+        ))
+
+
+def _d(value) -> date | None:
+    if not value:
+        return None
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _months_between(a: date, b: date) -> int:
+    return abs((a.year - b.year) * 12 + a.month - b.month)
+
+
+def detect_red_flags(db: Session, inv: Investigation, today: date | None = None) -> list[RedFlag]:
+    today = today or date.today()
+    db.execute(delete(RedFlag).where(RedFlag.investigation_id == inv.id))
+    entities = list(db.scalars(select(Entity).where(Entity.investigation_id == inv.id)))
+    by_id = {e.id: e for e in entities}
+    relations = list(db.scalars(select(Relation).where(Relation.investigation_id == inv.id)))
+    events = list(db.scalars(select(Event).where(Event.investigation_id == inv.id)))
+    fins = list(db.scalars(select(Financial).where(Financial.investigation_id == inv.id)))
+    docs = list(db.scalars(select(Document).where(Document.investigation_id == inv.id)))
+    root = next((e for e in entities if e.is_root), None)
+    fb = FlagBuilder(inv)
+
+    events_by_entity = defaultdict(list)
+    for ev in events:
+        events_by_entity[ev.entity_id].append(ev)
+
+    # ---------------------------------------------------------------- sociétés
+    for ent in (e for e in entities if e.kind == "company"):
+        data = ent.data or {}
+        ident = data.get("identite") or {}
+        bod = data.get("bodacc") or {}
+        evs = events_by_entity.get(ent.id, [])
+        is_root = ent.is_root
+
+        # Procédures collectives
+        procs = [ev for ev in evs if ev.category == "bodacc_collective"]
+        if procs:
+            last = max(procs, key=lambda e: e.date or date.min)
+            fb.add(
+                "PROCEDURE_COLLECTIVE" if is_root else "PROCEDURE_COLLECTIVE_LIEE", "juridique",
+                "critical" if is_root else "high", 0.95,
+                f"Procédure collective : {ent.label}",
+                f"{len(procs)} annonce(s) de procédure collective au BODACC, la plus récente le {last.date}"
+                f" : {last.description or ''}"[:600],
+                ent, [{"date": str(p.date), "texte": p.description, "url": p.url} for p in procs[:10]],
+                [p.source_id for p in procs],
+            )
+
+        # Radiation / cessation
+        if ident.get("etat_administratif") == "C" or bod.get("radiations"):
+            fb.add("RADIATION", "juridique", "medium" if is_root else "low", 0.9, f"Société cessée ou radiée : {ent.label}",
+                   f"État administratif : {ident.get('etat_administratif') or '?'} ; radiation(s) BODACC : "
+                   f"{', '.join(bod.get('radiations') or []) or 'aucune'} ; date de fermeture : {ident.get('date_fermeture') or '-'}.",
+                   ent, [{"etat_administratif": ident.get("etat_administratif"), "radiations": bod.get("radiations")}],
+                   ent.source_ids)
+
+        if not is_root and not bod:
+            continue
+
+        # Turnover des dirigeants (BODACC modifications portant sur l'administration)
+        admin_changes = [
+            ev for ev in evs if ev.category == "bodacc_modification" and "administration" in normalize(ev.description)
+        ]
+        recent = [ev for ev in admin_changes if ev.date and (today - ev.date).days <= 3 * 365]
+        if len(recent) >= 3:
+            fb.add("TURNOVER_DIRIGEANTS", "gouvernance", "high" if len(recent) >= 5 else "medium", 0.85,
+                   f"Changements fréquents de dirigeants ({len(recent)} en 36 mois)",
+                   "Les annonces BODACC de modification de l'administration sont nombreuses sur la période récente.",
+                   ent, [{"date": str(e.date), "texte": e.description, "url": e.url} for e in recent],
+                   [e.source_id for e in recent])
+
+        # Changements de commissaire aux comptes
+        cac_seq = []
+        for g in data.get("gouvernance") or []:
+            cacs = sorted({normalize(r["nom"]) for r in g["roles"] if "commissaire" in normalize(r["role"]) and "suppleant" not in normalize(r["role"])})
+            if cacs:
+                cac_seq.append((g["date"], tuple(cacs), g.get("url")))
+        changes = [cac_seq[i] for i in range(1, len(cac_seq)) if cac_seq[i][1] != cac_seq[i - 1][1]]
+        if len(changes) >= 2:
+            fb.add("CHANGEMENT_CAC", "gouvernance", "medium", 0.75, f"Changements de commissaire aux comptes ({len(changes)})",
+                   "La désignation du commissaire aux comptes titulaire a changé à plusieurs reprises selon le BODACC.",
+                   ent, [{"date": c[0], "cac": list(c[1]), "url": c[2]} for c in changes], ent.source_ids)
+
+        # Transferts de siège
+        transferts = [d for d in bod.get("transferts_siege") or [] if _d(d) and (today - _d(d)).days <= 3 * 365]
+        if len(transferts) >= 2:
+            fb.add("TRANSFERTS_SIEGE", "gouvernance", "medium", 0.8, f"Transferts de siège répétés ({len(transferts)} en 36 mois)",
+                   "Des transferts de siège fréquents peuvent traduire une instabilité ou une recherche de juridiction.",
+                   ent, [{"date": d} for d in transferts], ent.source_ids)
+
+        # Absence de dépôt des comptes
+        created = _d(ident.get("date_creation"))
+        nature = normalize(ident.get("nature_juridique") or "")
+        is_company_form = not (ident.get("nature_juridique") or "").startswith("1")  # hors entrepreneurs individuels
+        if is_root and created and is_company_form and ident.get("etat_administratif") == "A" and (today - created).days > 2 * 365:
+            deposits = {_d(x).year for x in bod.get("depots_comptes") or [] if _d(x)}
+            expected = [today.year - 2, today.year - 1] if today.month >= 9 else [today.year - 3, today.year - 2]
+            expected = [y for y in expected if y > created.year]
+            missing = [y for y in expected if y not in deposits]
+            if missing:
+                fb.add("COMPTES_NON_DEPOSES", "financier", "high" if len(missing) == len(expected) else "medium", 0.6,
+                       f"Absence de dépôt des comptes publiée pour {', '.join(map(str, missing))}",
+                       "Aucune annonce BODACC de dépôt des comptes n'a été trouvée pour ces exercices. À vérifier : "
+                       "décalage de publication, clôture décalée, comptes déposés sous une autre forme.",
+                       ent, [{"exercices_avec_depot": sorted(deposits), "exercices_attendus": expected}], ent.source_ids)
+
+        # Anomalies chronologiques
+        rad = [_d(x) for x in bod.get("radiations") or [] if _d(x)]
+        if rad:
+            last_rad = max(rad)
+            after = [ev for ev in evs if ev.date and ev.date > last_rad and ev.category.startswith("bodacc_")
+                     and ev.category not in ("bodacc_radiation", "bodacc_collective")]
+            if after and ident.get("etat_administratif") == "C":
+                fb.add("ANOMALIE_CHRONOLOGIQUE", "chronologie", "medium", 0.6, "Annonces postérieures à la radiation",
+                       f"{len(after)} annonce(s) publiée(s) après la radiation du {last_rad}.",
+                       ent, [{"date": str(e.date), "titre": e.title, "url": e.url} for e in after[:10]], [e.source_id for e in after])
+        if created:
+            before = [ev for ev in evs if ev.date and ev.category.startswith("bodacc_") and ev.date < created.replace(day=1)
+                      and ev.category not in ("bodacc_creation", "bodacc_immatriculation")]
+            if before and (created - min(e.date for e in before)).days > 60:
+                fb.add("ANOMALIE_CHRONOLOGIQUE", "chronologie", "low", 0.4, "Annonces antérieures à la date de création",
+                       "Des annonces BODACC précèdent la date de création Sirene (reprise d'activité, changement de forme ou erreur de registre).",
+                       ent, [{"date": str(e.date), "titre": e.title} for e in before[:5]], [e.source_id for e in before])
+
+    # ---------------------------------------------------------------- finances
+    fins_by_entity = defaultdict(list)
+    for f in fins:
+        fins_by_entity[f.entity_id].append(f)
+    for ent_id, rows in fins_by_entity.items():
+        ent = by_id.get(ent_id)
+        if not ent:
+            continue
+        rows = sorted(rows, key=lambda r: r.fiscal_year_end)
+        weight = 1.0 if ent.is_root else 0.6
+        for prev, cur in zip(rows, rows[1:]):
+            a, b = prev.metrics.get("chiffre_d_affaires"), cur.metrics.get("chiffre_d_affaires")
+            if a and b is not None and a > 100_000 and (b - a) / a <= -0.30:
+                fb.add("DEGRADATION_CA", "financier", "high" if (b - a) / a <= -0.5 else "medium", 0.9 * weight,
+                       f"Chute du chiffre d'affaires de {abs((b - a) / a) * 100:.0f} % ({cur.fiscal_year_end.year}) – {ent.label}",
+                       f"CA passé de {a:,.0f} € à {b:,.0f} € entre les exercices clos le {prev.fiscal_year_end} et le {cur.fiscal_year_end}.".replace(",", " "),
+                       ent, [{"exercice": str(prev.fiscal_year_end), "ca": a}, {"exercice": str(cur.fiscal_year_end), "ca": b}],
+                       [prev.source_id, cur.source_id])
+        losses = [r for r in rows if (r.metrics.get("resultat_net") or 0) < 0]
+        streak, best = 0, 0
+        for r in rows:
+            streak = streak + 1 if (r.metrics.get("resultat_net") or 0) < 0 else 0
+            best = max(best, streak)
+        if best >= 2:
+            fb.add("PERTES_RECURRENTES", "financier", "high" if best >= 3 else "medium", 0.9 * weight,
+                   f"Pertes sur {best} exercices consécutifs – {ent.label}", "Résultat net négatif de manière répétée.",
+                   ent, [{"exercice": str(r.fiscal_year_end), "resultat_net": r.metrics.get("resultat_net")} for r in losses],
+                   [r.source_id for r in losses])
+        last = rows[-1]
+        af = last.metrics.get("autonomie_financiere")
+        if af is not None and af < 10:
+            fb.add("AUTONOMIE_FAIBLE", "financier", "high" if af < 0 else "medium", 0.85 * weight,
+                   f"Autonomie financière faible ({af:.1f} %) – {ent.label}",
+                   "Capitaux propres faibles ou négatifs rapportés au total du bilan (dernier exercice disponible).",
+                   ent, [{"exercice": str(last.fiscal_year_end), "autonomie_financiere": af}], [last.source_id])
+        te = last.metrics.get("taux_d_endettement")
+        if te is not None and te > 200:
+            fb.add("ENDETTEMENT_ELEVE", "financier", "medium", 0.8 * weight, f"Endettement élevé ({te:.0f} %) – {ent.label}",
+                   "Taux d'endettement (dettes financières / capitaux propres) supérieur à 200 %.",
+                   ent, [{"exercice": str(last.fiscal_year_end), "taux_d_endettement": te}], [last.source_id])
+        ident = (ent.data or {}).get("identite") or {}
+        tranche = TRANCHES_EFFECTIFS.get(ident.get("tranche_effectif_salarie") or "")
+        ca = last.metrics.get("chiffre_d_affaires")
+        if ent.is_root and tranche and ca:
+            lo, hi, label = tranche
+            if lo == 0 and hi == 0 and ca > 2_000_000:
+                fb.add("INCOHERENCE_CA_EFFECTIF", "coherence", "medium", 0.55, "CA élevé sans salarié déclaré",
+                       f"CA de {ca:,.0f} € pour une tranche « {label} » (Sirene, {ident.get('annee_tranche_effectif_salarie') or '?'})."
+                       " Possible société de négoce, holding ou sous-traitance intégrale — à vérifier.".replace(",", " "),
+                       ent, [{"ca": ca, "tranche": label}], [last.source_id, *ent.source_ids])
+            elif lo and hi and ca / max(hi, 1) > 3_000_000:
+                fb.add("INCOHERENCE_CA_EFFECTIF", "coherence", "low", 0.45, "CA par salarié atypique",
+                       f"CA de {ca:,.0f} € pour la tranche « {label} », soit plus de 3 M€ par salarié.".replace(",", " "),
+                       ent, [{"ca": ca, "tranche": label}], [last.source_id, *ent.source_ids])
+            elif hi and lo and lo >= 50 and ca / lo < 20_000:
+                fb.add("INCOHERENCE_CA_EFFECTIF", "coherence", "low", 0.45, "CA par salarié anormalement bas",
+                       f"CA de {ca:,.0f} € pour la tranche « {label} ».".replace(",", " "),
+                       ent, [{"ca": ca, "tranche": label}], [last.source_id, *ent.source_ids])
+        created = _d(ident.get("date_creation"))
+        if ent.is_root and created and ca and (last.fiscal_year_end - created).days < 730 and ca > 5_000_000:
+            fb.add("SOCIETE_RECENTE_CA_ELEVE", "coherence", "medium", 0.6, "Société récente au chiffre d'affaires élevé",
+                   f"CA de {ca:,.0f} € moins de 2 ans après la création ({created}).".replace(",", " "),
+                   ent, [{"ca": ca, "date_creation": str(created)}], [last.source_id])
+
+    # ---------------------------------------------------------------- personnes et réseau
+    person_companies = defaultdict(list)
+    for r in relations:
+        if r.kind == "dirigeant" and by_id.get(r.source_id) and by_id[r.source_id].kind == "person":
+            person_companies[r.source_id].append(r)
+    failing_kinds = {"bodacc_collective"}
+    failing = {e.entity_id for e in events if e.category in failing_kinds}
+    for pid, rels in person_companies.items():
+        person = by_id[pid]
+        n = len({r.target_id for r in rels})
+        if n >= 8:
+            fb.add("MULTI_MANDATS", "reseau", "medium" if n < 20 else "high", 0.7, f"{person.label} : {n} mandats identifiés",
+                   "Nombre élevé de mandats sociaux (identifiés par nom, prénom et mois de naissance).", person,
+                   [{"societe": by_id[r.target_id].label, "siren": by_id[r.target_id].siren, "role": r.role} for r in rels[:30]],
+                   [s for r in rels for s in r.source_ids])
+        bad = [by_id[r.target_id] for r in rels if r.target_id in failing or
+               ((by_id[r.target_id].data or {}).get("identite") or {}).get("etat_administratif") == "C"]
+        bad_proc = [b for b in bad if b.id in failing]
+        if len(bad_proc) >= 2:
+            fb.add("SOCIETES_DEFAILLANTES_DIRIGEANT", "reseau", "high", 0.8,
+                   f"{person.label} : {len(bad_proc)} sociétés en procédure collective",
+                   "Le dirigeant est ou a été lié à plusieurs sociétés ayant fait l'objet d'une procédure collective.",
+                   person, [{"societe": b.label, "siren": b.siren} for b in bad_proc], [s for b in bad_proc for s in b.source_ids])
+
+    if root:
+        shared = (root.data or {}).get("adresse_partagee") or {}
+        n = shared.get("nombre_societes") or 0
+        if n >= 10:
+            fb.add("ADRESSE_DOMICILIATION", "reseau", "medium" if n < 50 else "high", 0.7,
+                   f"Siège partagé avec {n} autres sociétés",
+                   f"Adresse : {shared.get('adresse')}. Indice d'une domiciliation collective ; légal en soi, mais à croiser avec l'activité réelle.",
+                   root, [shared], [s for r in relations if r.kind == "adresse_partagee" for s in r.source_ids])
+
+    # Structure complexe : chaînes de personnes morales dirigeantes
+    pm_edges = defaultdict(list)
+    for r in relations:
+        if r.kind == "dirigeant_pm":
+            pm_edges[r.target_id].append(r.source_id)  # société -> ses dirigeants PM
+
+    def chain_depth(node, seen):
+        best = 0
+        for parent in pm_edges.get(node, []):
+            if parent in seen:
+                return 99  # cycle
+            best = max(best, 1 + chain_depth(parent, seen | {parent}))
+        return best
+
+    if root:
+        depth = chain_depth(root.id, {root.id})
+        if depth >= 2:
+            fb.add("STRUCTURE_COMPLEXE", "reseau", "high" if depth == 99 else "medium", 0.7,
+                   "Détention circulaire détectée" if depth == 99 else f"Chaîne de {depth} niveaux de personnes morales dirigeantes",
+                   "Les dirigeants de l'entreprise sont eux-mêmes des sociétés dirigées par d'autres sociétés.",
+                   root, [{"niveaux": depth}], [s for r in relations if r.kind == "dirigeant_pm" for s in r.source_ids])
+
+    # ---------------------------------------------------------------- presse et justice
+    neg = [d for d in docs if d.kind == "presse" and d.qualification == "mention_mediatique" and d.homonym_risk != "eleve"]
+    if neg:
+        kw = Counter(k for d in neg for k in (d.data or {}).get("keywords", []))
+        fb.add("PRESSE_NEGATIVE", "presse", "medium" if len(neg) >= 3 else "low", 0.4,
+               f"{len(neg)} article(s) de presse à connotation contentieuse",
+               "Simples mentions médiatiques (pas des décisions de justice). Mots-clés : "
+               + ", ".join(f"{k} ({v})" for k, v in kw.most_common(6)) + ". Vérifier les homonymes.",
+               root, [{"titre": d.title, "url": d.url, "date": str(d.date), "homonymie": d.homonym_risk} for d in neg[:15]],
+               [d.source_id for d in neg])
+    decisions = [d for d in docs if d.kind == "decision" and d.homonym_risk != "eleve"]
+    if decisions:
+        fb.add("DECISION_JUSTICE", "judiciaire", "medium", 0.6, f"{len(decisions)} décision(s) de justice mentionnant l'entreprise",
+               "Décisions publiques Judilibre. Qualification : " + ", ".join(sorted({d.qualification or '?' for d in decisions})),
+               root, [{"titre": d.title, "url": d.url, "date": str(d.date), "qualification": d.qualification} for d in decisions[:15]],
+               [d.source_id for d in decisions])
+
+    for f in fb.items:
+        db.add(f)
+    # Score de risque par entité (somme pondérée gravité x confiance, plafonnée à 100)
+    scores = defaultdict(float)
+    for f in fb.items:
+        if f.entity_id:
+            scores[f.entity_id] += SEVERITY_WEIGHT[f.severity] * f.confidence * 5
+    for e in entities:
+        e.risk_score = round(min(scores.get(e.id, 0), 100), 1)
+    db.commit()
+    return fb.items

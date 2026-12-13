@@ -1,0 +1,172 @@
+"""Modèle de données. Chaque information produite est rattachée à une SourceRecord
+(réponse brute d'un connecteur) afin de garantir la traçabilité jusqu'à la source."""
+import uuid
+from datetime import date, datetime, timezone
+
+from sqlalchemy import JSON, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+JSONType = JSON().with_variant(JSONB(), "postgresql")
+
+
+def _uuid() -> str:
+    return uuid.uuid4().hex
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Investigation(Base):
+    __tablename__ = "investigations"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    title: Mapped[str] = mapped_column(String(300))
+    query: Mapped[str] = mapped_column(String(300))
+    root_siren: Mapped[str | None] = mapped_column(String(9), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|running|done|error
+    depth: Mapped[int] = mapped_column(Integer, default=2)
+    options: Mapped[dict] = mapped_column(JSONType, default=dict)
+    progress: Mapped[int] = mapped_column(Integer, default=0)
+    log: Mapped[list] = mapped_column(JSONType, default=list)
+    summary: Mapped[str | None] = mapped_column(Text)
+    summary_engine: Mapped[str | None] = mapped_column(String(100))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    entities: Mapped[list["Entity"]] = relationship(back_populates="investigation", cascade="all, delete-orphan")
+
+
+class SourceRecord(Base):
+    """Trace d'un appel à une source : URL, date, connecteur, empreinte et extrait de la réponse."""
+
+    __tablename__ = "source_records"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
+    connector: Mapped[str] = mapped_column(String(50))
+    source_name: Mapped[str] = mapped_column(String(200))
+    url: Mapped[str] = mapped_column(Text)
+    public_url: Mapped[str | None] = mapped_column(Text)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    status_code: Mapped[int | None] = mapped_column(Integer)
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    payload: Mapped[dict | list | None] = mapped_column(JSONType)
+
+
+class Entity(Base):
+    """Nœud du graphe : entreprise (siren) ou personne physique."""
+
+    __tablename__ = "entities"
+    __table_args__ = (UniqueConstraint("investigation_id", "key", name="uq_entity_key"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # company | person
+    key: Mapped[str] = mapped_column(String(200))  # "company:SIREN" | "person:NOM|PRENOMS|AAAA-MM"
+    label: Mapped[str] = mapped_column(String(300))
+    siren: Mapped[str | None] = mapped_column(String(9), index=True)
+    depth: Mapped[int] = mapped_column(Integer, default=0)
+    is_root: Mapped[bool] = mapped_column(default=False)
+    expanded: Mapped[bool] = mapped_column(default=False)
+    data: Mapped[dict] = mapped_column(JSONType, default=dict)
+    source_ids: Mapped[list] = mapped_column(JSONType, default=list)
+    risk_score: Mapped[float] = mapped_column(Float, default=0)
+
+    investigation: Mapped[Investigation] = relationship(back_populates="entities")
+
+
+class Relation(Base):
+    __tablename__ = "relations"
+    __table_args__ = (UniqueConstraint("investigation_id", "source_id", "target_id", "kind", "role", name="uq_rel"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
+    source_id: Mapped[str] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
+    target_id: Mapped[str] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
+    # dirigeant | dirigeant_pm | adresse_partagee | ancien_dirigeant | actionnaire | beneficiaire_effectif
+    kind: Mapped[str] = mapped_column(String(40))
+    role: Mapped[str] = mapped_column(String(200), default="")
+    data: Mapped[dict] = mapped_column(JSONType, default=dict)
+    source_ids: Mapped[list] = mapped_column(JSONType, default=list)
+
+
+class Event(Base):
+    """Événement daté pour la chronologie (BODACC, création, radiation, dépôts…)."""
+
+    __tablename__ = "events"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
+    entity_id: Mapped[str | None] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
+    date: Mapped[date | None] = mapped_column(Date)
+    category: Mapped[str] = mapped_column(String(50))
+    title: Mapped[str] = mapped_column(String(500))
+    description: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(Text)
+    data: Mapped[dict] = mapped_column(JSONType, default=dict)
+    source_id: Mapped[str | None] = mapped_column(String(32))
+
+
+class Financial(Base):
+    __tablename__ = "financials"
+    __table_args__ = (UniqueConstraint("entity_id", "fiscal_year_end", name="uq_fin"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
+    fiscal_year_end: Mapped[date] = mapped_column(Date)
+    metrics: Mapped[dict] = mapped_column(JSONType, default=dict)
+    source_id: Mapped[str | None] = mapped_column(String(32))
+
+
+class RedFlag(Base):
+    __tablename__ = "red_flags"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
+    entity_id: Mapped[str | None] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
+    code: Mapped[str] = mapped_column(String(60))
+    category: Mapped[str] = mapped_column(String(40))
+    severity: Mapped[str] = mapped_column(String(10))  # info | low | medium | high | critical
+    confidence: Mapped[float] = mapped_column(Float)  # 0..1
+    title: Mapped[str] = mapped_column(String(300))
+    description: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[list] = mapped_column(JSONType, default=list)
+    source_ids: Mapped[list] = mapped_column(JSONType, default=list)
+
+
+class Document(Base):
+    """Bibliothèque documentaire : annonces, décisions, articles, actes…"""
+
+    __tablename__ = "documents"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
+    entity_id: Mapped[str | None] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(40))  # bodacc | presse | decision | sanction | acte | autre
+    title: Mapped[str] = mapped_column(String(500))
+    url: Mapped[str | None] = mapped_column(Text)
+    date: Mapped[date | None] = mapped_column(Date)
+    publisher: Mapped[str | None] = mapped_column(String(200))
+    excerpt: Mapped[str | None] = mapped_column(Text)
+    # Qualification judiciaire/presse : condamnation_definitive | procedure_en_cours | mention_mediatique | information
+    qualification: Mapped[str | None] = mapped_column(String(40))
+    homonym_risk: Mapped[str | None] = mapped_column(String(20))  # faible | moyen | eleve
+    data: Mapped[dict] = mapped_column(JSONType, default=dict)
+    source_id: Mapped[str | None] = mapped_column(String(32))
+
+
+class HttpCache(Base):
+    __tablename__ = "http_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    url: Mapped[str] = mapped_column(Text)
+    status_code: Mapped[int] = mapped_column(Integer)
+    body: Mapped[str] = mapped_column(Text)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

@@ -1,0 +1,51 @@
+# Déploiement auto-hébergé complet (ex. VM Oracle Cloud « Always Free », serveur perso).
+#   cp .env.example .env && docker compose up -d --build
+# Option IA locale :  docker compose --profile ia up -d   puis
+#   docker compose exec ollama ollama pull llama3.1:8b
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: osint
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-osint}
+      POSTGRES_DB: osint
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U osint"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://osint:${POSTGRES_PASSWORD:-osint}@db:5432/osint
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "3000:3000"
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ia"]
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+
+volumes:
+  pgdata:
+  ollama:

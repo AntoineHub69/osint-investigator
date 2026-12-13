@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Rapport d'investigation – {{ ident.nom_complet or inv.title }}</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm 20mm 16mm;
+    @bottom-left { content: "OSINT Investigator – Confidentiel"; font-size: 8pt; color: #64748b; }
+    @bottom-right { content: "Page " counter(page) " / " counter(pages); font-size: 8pt; color: #64748b; } }
+  @page :first { @bottom-left { content: none; } @bottom-right { content: none; } }
+  body { font-family: "DejaVu Sans", Helvetica, Arial, sans-serif; font-size: 9.5pt; color: #0f172a; line-height: 1.45; }
+  h1 { font-size: 24pt; margin: 0 0 6pt; }
+  h2 { font-size: 14pt; border-bottom: 2px solid #0f172a; padding-bottom: 3pt; margin-top: 18pt; page-break-after: avoid; }
+  h3 { font-size: 11pt; margin: 12pt 0 4pt; page-break-after: avoid; }
+  .cover { height: 250mm; display: flex; flex-direction: column; justify-content: center; page-break-after: always; }
+  .cover .kicker { text-transform: uppercase; letter-spacing: 2pt; color: #0d9488; font-size: 9pt; font-weight: bold; }
+  .cover .meta { margin-top: 18pt; color: #475569; }
+  .cover .warn { margin-top: 40pt; font-size: 8pt; color: #64748b; border-left: 3px solid #cbd5e1; padding-left: 8pt; }
+  table { width: 100%; border-collapse: collapse; margin: 6pt 0; font-size: 8.5pt; }
+  th { background: #f1f5f9; text-align: left; padding: 4pt; border-bottom: 1px solid #cbd5e1; }
+  td { padding: 4pt; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  .kv td:first-child { width: 38%; color: #475569; }
+  .ref { color: #0d9488; font-size: 7.5pt; vertical-align: super; }
+  .sev { display: inline-block; padding: 1pt 5pt; border-radius: 3pt; font-size: 7.5pt; font-weight: bold; color: white; }
+  .sev-critical { background: #7f1d1d; } .sev-high { background: #dc2626; } .sev-medium { background: #d97706; }
+  .sev-low { background: #2563eb; } .sev-info { background: #64748b; }
+  .flag { border: 1px solid #e2e8f0; border-left: 4px solid #d97706; padding: 6pt 8pt; margin: 6pt 0; page-break-inside: avoid; }
+  .flag.critical { border-left-color: #7f1d1d; } .flag.high { border-left-color: #dc2626; } .flag.low { border-left-color: #2563eb; }
+  .muted { color: #64748b; } .small { font-size: 7.5pt; }
+  .summary { background: #f8fafc; border: 1px solid #e2e8f0; padding: 10pt; white-space: pre-wrap; }
+  .grid { display: flex; gap: 8pt; } .stat { flex: 1; border: 1px solid #e2e8f0; padding: 6pt; text-align: center; }
+  .stat b { display: block; font-size: 15pt; }
+  .src td { font-size: 7pt; word-break: break-all; }
+  .legend span { margin-right: 10pt; font-size: 7.5pt; }
+</style>
+</head>
+<body>
+
+<section class="cover">
+  <div class="kicker">Rapport d'investigation OSINT &amp; audit financier</div>
+  <h1>{{ ident.nom_complet or inv.title }}</h1>
+  <div style="font-size:12pt">SIREN {{ inv.root_siren }} · {{ ident.nature_juridique or '' }}</div>
+  <div class="meta">
+    Investigation : {{ inv.query }} — profondeur {{ inv.depth }}<br>
+    Données collectées le {{ inv.finished_at.strftime('%d/%m/%Y %H:%M') if inv.finished_at else '?' }} UTC · rapport généré le {{ generated_at }}<br>
+    {{ counts.companies }} sociétés · {{ counts.persons }} personnes · {{ counts.relations }} relations · {{ counts.sources }} appels sources tracés
+  </div>
+  <div class="warn">Ce rapport est établi exclusivement à partir de sources publiques et ouvertes, citées en annexe.
+    Les signaux d'alerte sont des indices produits par des règles automatiques, pas des conclusions. Les mentions
+    médiatiques ne valent pas décisions de justice. Les rapprochements de personnes reposent sur le nom, le prénom et le
+    mois de naissance publiés : un risque d'homonymie résiduel subsiste. À vérifier avant toute décision.</div>
+</section>
+
+<h2>1. Synthèse exécutive</h2>
+<div class="grid">
+  <div class="stat"><b>{{ flags|length }}</b>signaux d'alerte</div>
+  <div class="stat"><b>{{ flags|selectattr('severity','in',['critical','high'])|list|length }}</b>graves</div>
+  <div class="stat"><b>{{ counts.companies }}</b>sociétés liées</div>
+  <div class="stat"><b>{{ root.risk_score if root else 0 }}</b>score de risque /100</div>
+</div>
+<div class="summary">{{ inv.summary or 'Synthèse non disponible.' }}</div>
+<p class="muted small">Moteur de synthèse : {{ inv.summary_engine or 'n.c.' }}</p>
+
+<h2>2. Identité de l'entreprise</h2>
+<table class="kv">
+  <tr><td>Dénomination</td><td>{{ ident.nom_complet }} {{ refs(root.source_ids) if root else '' }}</td></tr>
+  <tr><td>SIREN / TVA</td><td>{{ ident.siren }}{% if ident.tva %} · {{ ident.tva|join(', ') if ident.tva is iterable and ident.tva is not string else ident.tva }}{% endif %}</td></tr>
+  <tr><td>Forme juridique (code)</td><td>{{ ident.nature_juridique }}</td></tr>
+  <tr><td>Activité principale (NAF)</td><td>{{ ident.activite_principale }} (section {{ ident.section_activite_principale }})</td></tr>
+  <tr><td>Date de création</td><td>{{ ident.date_creation }}</td></tr>
+  <tr><td>État administratif</td><td>{{ 'Active' if ident.etat_administratif == 'A' else ('Cessée' if ident.etat_administratif == 'C' else ident.etat_administratif) }}{% if ident.date_fermeture %} (fermeture {{ ident.date_fermeture }}){% endif %}</td></tr>
+  <tr><td>Catégorie</td><td>{{ ident.categorie_entreprise or 'n.c.' }}</td></tr>
+  <tr><td>Effectif salarié</td><td>{{ tranche or 'n.c.' }}{% if ident.annee_tranche_effectif_salarie %} ({{ ident.annee_tranche_effectif_salarie }}){% endif %}</td></tr>
+  <tr><td>Siège</td><td>{{ siege.adresse }}</td></tr>
+  <tr><td>Établissements</td><td>{{ ident.nombre_etablissements_ouverts }} ouvert(s) / {{ ident.nombre_etablissements }} au total</td></tr>
+</table>
+
+<h2>3. Signaux d'alerte (red flags)</h2>
+{% if not flags %}<p>Aucun signal détecté par les règles automatiques sur les sources consultées.</p>{% endif %}
+{% for f in flags %}
+<div class="flag {{ f.severity }}">
+  <span class="sev sev-{{ f.severity }}">{{ sev_label[f.severity] }}</span>
+  <b>{{ f.title }}</b> <span class="muted small">· confiance {{ (f.confidence * 100)|round|int }} % · {{ f.category }}</span> <span class="ref">{{ refs(f.source_ids) }}</span>
+  <div>{{ f.description }}</div>
+  {% if f.evidence %}<div class="small muted">Justificatifs :
+    {% for ev in f.evidence[:6] %}{% for k, v in ev.items() if v is not none %}{{ k }}: {{ v if v is not mapping else '…' }}{% if not loop.last %}, {% endif %}{% endfor %}{% if not loop.last %} | {% endif %}{% endfor %}
+  </div>{% endif %}
+</div>
+{% endfor %}
+
+<h2>4. Analyse financière</h2>
+{% if fin %}
+<table>
+  <tr><th>Exercice</th>{% for s in fin.series %}<th class="num">{{ s.exercice[:10] }}</th>{% endfor %}</tr>
+  {% for k in ['chiffre_d_affaires','marge_brute','ebe','ebit','resultat_net'] %}
+  <tr><td>{{ fin.libelles[k] }}</td>{% for s in fin.series %}<td class="num">{{ s[k]|eur }}</td>{% endfor %}</tr>
+  {% endfor %}
+  {% for k in ['marge_nette','marge_ebe','autonomie_financiere','taux_d_endettement','ratio_de_liquidite','capacite_de_remboursement','poids_bfr_exploitation_sur_ca_jours','credit_clients_jours','credit_fournisseurs_jours'] %}
+  <tr><td>{{ fin.libelles[k] }}</td>{% for s in fin.series %}<td class="num">{{ (s[k]|pct) if fin.unites[k] == 'pct' else (s[k] if s[k] is not none else 'n.c.') }}</td>{% endfor %}</tr>
+  {% endfor %}
+</table>
+<p class="small muted">Source : ratios INPI/BCE {{ refs(fin.series|map(attribute='source_id')|list) }}. TCAM du CA : {{ fin.tcam_ca|pct }}.
+  {% if fin.effectifs %}Effectif : {{ fin.effectifs.libelle }}.{% endif %}
+  {% if fin.ca_par_salarie_estime %} CA par salarié estimé : {{ fin.ca_par_salarie_estime|eur }}.{% endif %}</p>
+<table>
+  <tr><th>Évolution annuelle</th>{% for g in fin.croissance %}<th class="num">{{ g.exercice[:4] }}</th>{% endfor %}</tr>
+  {% for k in ['chiffre_d_affaires','ebe','resultat_net'] %}
+  <tr><td>{{ fin.libelles[k] }}</td>{% for g in fin.croissance %}<td class="num">{{ g[k]|pct }}</td>{% endfor %}</tr>
+  {% endfor %}
+</table>
+<p class="small muted">Capitaux propres, trésorerie et dette en montant absolu : {{ fin.disponibilite.capitaux_propres }}</p>
+{% else %}
+<p>Aucun compte annuel public disponible dans le jeu ouvert INPI/BCE (comptes confidentiels, non déposés, ou entreprise non soumise).</p>
+{% endif %}
+
+<h2>5. Cartographie des relations</h2>
+<div>{{ graph_svg|safe }}</div>
+<p class="legend"><span>■ société</span><span>● personne</span><span style="color:#dc2626">■ score de risque ≥ 30</span><span style="color:#7c3aed">— dirigeant PM</span><span style="color:#b45309">- - adresse partagée</span><span style="color:#9ca3af">- - ancien dirigeant</span></p>
+<h3>Sociétés liées</h3>
+<table>
+  <tr><th>Société</th><th>SIREN</th><th>Niveau</th><th>État</th><th class="num">Score</th><th>Lien</th></tr>
+  {% for c in companies %}
+  {% set links = rels|selectattr('target_id','equalto',c.id)|list + rels|selectattr('source_id','equalto',c.id)|list %}
+  <tr><td>{{ c.label }}</td><td>{{ c.siren }}</td><td>{{ c.depth }}</td>
+    <td>{{ ((c.data or {}).get('identite') or {}).get('etat_administratif') or (c.data or {}).get('etat_administratif') or '' }}</td>
+    <td class="num">{{ c.risk_score }}</td>
+    <td class="small">{% for r in links[:3] %}{{ rel_label.get(r.kind, r.kind) }}{% if r.role %} ({{ r.role }}){% endif %} {{ refs(r.source_ids) }}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>
+  {% endfor %}
+</table>
+
+<h2>6. Fiches des dirigeants</h2>
+{% for p in persons %}
+<h3>{{ p.entity.label }}{% if (p.entity.data or {}).get('date_de_naissance') %} <span class="muted small">— né(e) en {{ p.entity.data.date_de_naissance }}</span>{% endif %}</h3>
+{% if (p.entity.data or {}).get('origine') %}<p class="small muted">{{ p.entity.data.origine }} — identité non confirmée par la date de naissance.</p>{% endif %}
+<table>
+  <tr><th>Société</th><th>SIREN</th><th>Qualité</th><th>Source</th></tr>
+  {% for m in p.mandats %}<tr><td>{{ m.societe }}</td><td>{{ m.siren }}</td><td>{{ m.role }} <span class="muted">({{ m.kind }})</span></td><td class="ref">{{ m.refs }}</td></tr>{% endfor %}
+</table>
+{% endfor %}
+
+<h2>7. Historique juridique</h2>
+<p>Annonces BODACC : {{ bodacc.count or 0 }}.
+  {% for k, v in (bodacc.familles or {}).items() %}{{ k }} : {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+{% if bodacc.procedures %}<h3>Procédures collectives</h3>
+<table><tr><th>Date</th><th>Nature</th></tr>{% for p in bodacc.procedures %}<tr><td>{{ p.date }}</td><td>{{ p.nature }}</td></tr>{% endfor %}</table>{% endif %}
+<p>Dépôts des comptes publiés (dates de clôture) : {{ (bodacc.depots_comptes or [])|join(', ') or 'aucun' }}.</p>
+{% if gouvernance %}<h3>Évolution de la gouvernance (BODACC)</h3>
+<table><tr><th>Date</th><th>Composition publiée</th></tr>
+{% for g in gouvernance[-25:]|reverse %}<tr><td>{{ g.date }}</td><td class="small">{% for r in g.roles %}{{ r.role }} : {{ r.nom }}{% if not loop.last %} ; {% endif %}{% endfor %}</td></tr>{% endfor %}
+</table>{% endif %}
+{% if docs_judiciaires %}<h3>Décisions de justice et sanctions</h3>
+<table><tr><th>Date</th><th>Décision</th><th>Qualification</th><th>Homonymie</th></tr>
+{% for d in docs_judiciaires %}<tr><td>{{ d.date }}</td><td><a href="{{ d.url }}">{{ d.title }}</a></td><td>{{ qualif.get(d.qualification, d.qualification) }}</td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% if docs_press %}<h3>Presse</h3>
+<p class="small muted">Simples mentions médiatiques : elles ne constituent ni une procédure ni une condamnation.</p>
+<table><tr><th>Date</th><th>Article</th><th>Qualification</th><th>Homonymie</th></tr>
+{% for d in docs_press %}<tr><td>{{ d.date }}</td><td><a href="{{ d.url }}">{{ d.title }}</a> <span class="muted">({{ d.publisher }})</span></td><td>{{ qualif.get(d.qualification, d.qualification) }}</td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}
+</table>{% endif %}
+
+<h2>8. Chronologie</h2>
+<table>
+  <tr><th style="width:16%">Date</th><th>Événement</th><th>Source</th></tr>
+  {% for e in events %}
+  <tr><td>{{ e.date }}</td><td><b>{{ e.title }}</b>{% if e.description %}<br><span class="small">{{ e.description[:300] }}</span>{% endif %}</td>
+    <td class="ref">{{ refs([e.source_id]) }}</td></tr>
+  {% endfor %}
+</table>
+
+<h2>9. Hypothèses d'investigation</h2>
+<ol>{% for h in hypotheses %}<li>{{ h }}</li>{% endfor %}</ol>
+
+<h2>10. Documents et vérifications complémentaires</h2>
+{% if docs_registre %}<table><tr><th>Date</th><th>Document (INPI)</th></tr>
+{% for d in docs_registre %}<tr><td>{{ d.date }}</td><td>{{ d.title }}</td></tr>{% endfor %}</table>{% endif %}
+<ul>
+  <li>Extrait Kbis et statuts à jour (greffe / RNE).</li>
+  <li>Comptes annuels complets et rapports du commissaire aux comptes (INPI, compte gratuit).</li>
+  <li>Registre des bénéficiaires effectifs : accès réservé aux personnes justifiant d'un intérêt légitime.</li>
+  <li>Listes de sanctions : registre national des gels (DG Trésor), sanctions AMF/ACPR, interdictions de gérer (FNIG, accès restreint).</li>
+  <li>Vérification d'identité des personnes citées (homonymes) avant toute conclusion.</li>
+</ul>
+
+<h2>Annexe – Sources et traçabilité</h2>
+<table class="src">
+  <tr><th>#</th><th>Source</th><th>Requête</th><th>Collecte</th><th>SHA-256</th></tr>
+  {% for s in sources %}
+  <tr><td>{{ loop.index }}</td><td>{{ s.source_name }}</td><td>{{ s.url }}</td><td>{{ s.fetched_at.strftime('%d/%m/%Y %H:%M') }}</td><td>{{ (s.sha256 or '')[:16] }}…</td></tr>
+  {% endfor %}
+</table>
+</body>
+</html>
