@@ -813,10 +813,63 @@ async def run_investigation(investigation_id: str):
                                                   "level": "info", "msg": "En file d'attente : une autre investigation est en cours"}]
                     db.commit()
         async with slots:
-            await _run(investigation_id)
+            if get_settings().worker_process:
+                await _run_in_subprocess(investigation_id)
+            else:
+                await _run(investigation_id)
     finally:
         RUNNING.discard(investigation_id)
         gc.collect()
+
+
+_PROCS: dict = {}
+
+
+async def _run_in_subprocess(investigation_id: str):
+    """Exécute l'investigation dans un processus fils. Annulation (bouton Arrêter) : SIGTERM au fils,
+    qui conclut avec les données collectées. Fin anormale (ex. tué par manque de mémoire) : erreur claire,
+    l'API n'est pas affectée."""
+    import os
+    import sys
+    from pathlib import Path
+
+    env = {**os.environ, "MALLOC_ARENA_MAX": "2",
+           # le processus de l'API occupe ~100 Mo : le fils doit rester sous ~300 Mo sur une instance de 512 Mo
+           "MEMORY_SOFT_LIMIT_MB": os.environ.get("WORKER_MEMORY_SOFT_LIMIT_MB", "300")}
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "app.worker", investigation_id, cwd=str(Path(__file__).resolve().parents[2]), env=env,
+    )
+    _PROCS[investigation_id] = proc
+    try:
+        try:
+            code = await proc.wait()
+        except asyncio.CancelledError:
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), 30)
+                except asyncio.TimeoutError:
+                    proc.kill()
+                    await proc.wait()
+            raise
+    finally:
+        _PROCS.pop(investigation_id, None)
+    if code != 0:
+        with SessionLocal() as db:
+            inv = db.get(Investigation, investigation_id)
+            if inv and inv.status in ("running", "pending"):
+                last_mem = next((l.get("mem") for l in reversed(inv.log or []) if l.get("mem")), None)
+                if code in (-9, 137):
+                    msg = ("Investigation arrêtée par manque de mémoire"
+                           + (f" (dernière mesure : {last_mem} Mo)" if last_mem else "")
+                           + ". Le serveur reste disponible. Relancez-la avec une profondeur plus faible.")
+                else:
+                    msg = f"Le processus d'analyse s'est arrêté de façon inattendue (code {code}). Relancez l'investigation."
+                inv.status, inv.error, inv.finished_at = "error", msg, datetime.now(timezone.utc)
+                inv.log = [*(inv.log or []), {"t": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                              "level": "error", "msg": msg}]
+                db.commit()
+        log.error("Processus de l'investigation %s terminé avec le code %s", investigation_id, code)
 
 
 def finalize_partial(db: Session, inv: Investigation, reason: str) -> None:
@@ -916,7 +969,7 @@ def rss_mb() -> int | None:
     return None
 
 
-def resume_interrupted():
+def resume_interrupted() -> list[str]:
     """Au démarrage du serveur : toute investigation restée « en cours » a été interrompue (redémarrage,
     manque de mémoire, déploiement, mise en veille). Elle est passée en erreur, SANS relance automatique,
     pour éviter une boucle de plantages ; l'utilisateur peut la relancer (le cache HTTP accélère la reprise)."""
@@ -924,7 +977,15 @@ def resume_interrupted():
         stuck = db.scalars(select(Investigation).where(Investigation.status.in_(("running", "pending")))).all()
         now = datetime.now(timezone.utc)
         version = current_version()
+        relaunch = []
         for inv in stuck:
+            started = any("Démarrage" in (l.get("msg") or "") for l in (inv.log or []))
+            if inv.status == "pending" and not started:
+                # Elle attendait son tour : elle n'est pour rien dans l'arrêt du serveur, on la relance
+                inv.log = [*(inv.log or []), {"t": now.isoformat(timespec="seconds"), "level": "warning",
+                                              "msg": "Serveur redémarré pendant l'attente : relance automatique"}]
+                relaunch.append(inv.id)
+                continue
             inv.status = "error"
             started = (inv.options or {}).get("_version")
             if version and started and started != version:
@@ -939,7 +1000,8 @@ def resume_interrupted():
             inv.log = [*(inv.log or []), {"t": now.isoformat(timespec="seconds"), "level": "error", "msg": inv.error}]
         db.commit()
         if stuck:
-            log.warning("%d investigation(s) interrompue(s) passée(s) en erreur au démarrage", len(stuck))
+            log.warning("%d investigation(s) interrompue(s) au démarrage, %d relancée(s)", len(stuck), len(relaunch))
+    return relaunch
 
 
 def mark_if_stale(db: Session, inv: Investigation) -> None:

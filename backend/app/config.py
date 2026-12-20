@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     # Ressources (valeurs adaptées à une instance gratuite de 512 Mo)
     concurrency: int = 2                  # collectes simultanées au sein d'une investigation
     max_concurrent_investigations: int = 1  # investigations exécutées en parallèle (les autres attendent)
+    # Chaque investigation tourne dans un processus séparé : un manque de mémoire n'arrête qu'elle, jamais l'API
+    worker_process: bool = True
     # Limitation d'usage par adresse IP (accès public) : 0 = désactivé
     rate_investigations_per_hour: int = 15
     rate_search_per_minute: int = 30

@@ -193,3 +193,46 @@ def test_bodacc_identity_fallback():
         ], "s1")
         assert ent.label == "ACME CONSEIL"
         assert ent.data["identite_legale"]["source"] == "BODACC"
+
+
+def test_queued_investigation_is_relaunched_after_restart():
+    from app.services import investigation as engine
+
+    init_db()
+
+    with SessionLocal() as db:
+        inv = Investigation(title="t", query="552032534", status="pending", options={},
+                            log=[{"t": "2026-01-01T00:00:00", "level": "info", "msg": "En file d'attente : une autre investigation est en cours"}])
+        db.add(inv)
+        db.commit()
+        inv_id = inv.id
+    assert inv_id in engine.resume_interrupted()
+    with SessionLocal() as db:
+        assert db.get(Investigation, inv_id).status == "pending"
+        db.get(Investigation, inv_id).status = "error"
+        db.commit()
+
+
+def test_worker_process_survives_child_crash(monkeypatch):
+    """Le fils est tué (comme par le noyau en cas de manque de mémoire) : l'investigation passe en erreur
+    avec un message clair, et le processus parent continue."""
+    import sys
+    from app.services import investigation as engine
+
+    init_db()
+    with SessionLocal() as db:
+        inv = Investigation(title="t", query="x", status="running", options={}, log=[])
+        db.add(inv)
+        db.commit()
+        inv_id = inv.id
+
+    real = asyncio.create_subprocess_exec
+
+    async def fake_exec(*args, **kw):
+        return await real(sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    asyncio.run(engine._run_in_subprocess(inv_id))
+    with SessionLocal() as db:
+        inv = db.get(Investigation, inv_id)
+        assert inv.status == "error" and "manque de mémoire" in inv.error

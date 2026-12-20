@@ -156,3 +156,38 @@ def render_pdf(db: Session, inv: Investigation) -> bytes:
     from weasyprint import HTML
 
     return HTML(string=render_html(db, inv), base_url=str(TEMPLATES)).write_pdf()
+
+
+def render_pdf_isolated(inv_id: str, timeout: int = 240) -> bytes:
+    """Rendu PDF (WeasyPrint, jusqu'à ~150 Mo de mémoire pour un gros dossier) dans un processus
+    séparé : la mémoire est rendue au système dès la fin du rendu et l'API n'est jamais mise en danger."""
+    import os
+    import subprocess
+    import sys
+    import tempfile
+
+    fd, path = tempfile.mkstemp(suffix=".pdf")
+    os.close(fd)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "app.services.report", inv_id, path], capture_output=True, timeout=timeout,
+            cwd=str(Path(__file__).resolve().parents[2]), env={**os.environ, "MALLOC_ARENA_MAX": "2"},
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"Génération du PDF impossible (code {proc.returncode}) : "
+                               f"{proc.stderr.decode(errors='replace')[-300:]}")
+        with open(path, "rb") as f:
+            return f.read()
+    finally:
+        os.unlink(path)
+
+
+if __name__ == "__main__":
+    import sys
+
+    from ..db import SessionLocal
+
+    with SessionLocal() as _db:
+        _inv = _db.get(Investigation, sys.argv[1])
+        with open(sys.argv[2], "wb") as _f:
+            _f.write(render_pdf(_db, _inv))
