@@ -19,6 +19,17 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
+      # E-mails d'alerte de la surveillance (facultatif), ex. Brevo : smtp-relay.brevo.com
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: PUBLIC_WEB_URL
+        sync: false
       - key: INSEE_API_KEY
         sync: false
       - key: INPI_USERNAME

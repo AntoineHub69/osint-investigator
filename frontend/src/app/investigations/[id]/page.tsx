@@ -3,7 +3,7 @@ import { Fragment, Suspense, use, useCallback, useMemo, useState, useEffect } fr
 import useSWR from "swr";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2, Square, GitCompare } from "lucide-react";
+import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2, Square, GitCompare, Bell } from "lucide-react";
 import { api, fetcher, API_URL, withKey, dateFr, SEVERITY, REL_LABEL } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
 import LeadsPanel from "@/components/LeadsPanel";
@@ -94,6 +94,15 @@ function InvestigationPage({ id }: { id: string }) {
             onClick={run(async () => { await api(`/api/investigations/${id}/rerun`, { method: "POST" }); await mutate(); })}>
             <RotateCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} /> {busy ? "Relance…" : "Relancer"}
           </button>
+          {inv.root_siren && (
+            <button className="btn-ghost" disabled={busy}
+              onClick={run(async () => {
+                await api("/api/watches", { method: "POST", body: JSON.stringify({ siren: inv.root_siren, label: root?.label || "", investigation_id: id }) });
+                router.push("/surveillance");
+              })}>
+              <Bell className="h-4 w-4" /> Surveiller
+            </button>
+          )}
           <Link className={`btn-ghost ${done ? "" : "pointer-events-none opacity-50"}`} href={`/comparer?a=${id}`}>
             <GitCompare className="h-4 w-4" /> Comparer
           </Link>

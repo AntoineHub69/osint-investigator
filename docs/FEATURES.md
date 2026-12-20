@@ -104,3 +104,10 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
   homonymes possibles (date manquante d'un côté), adresses de siège communes
 - ✅ Pour chaque lien, chemin le plus court vers chacune des deux cibles (la « passerelle » entre les réseaux)
 - ✅ Commissaires aux comptes communs signalés comme liens faibles
+
+
+## Surveillance
+- ✅ Entreprises suivies (page « Surveillance », bouton « Surveiller » sur une investigation)
+- ✅ Alertes : changement de dirigeants (arrivées et départs), cessation, procédure collective, conciliation, radiation, nouvelle annonce BODACC
+- ✅ Vérification quotidienne par GitHub Actions (gratuit, compatible avec la mise en veille de Render) et à la demande
+- 🟡 E-mails d'alerte : serveur SMTP à configurer (Brevo gratuit)

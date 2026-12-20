@@ -3,13 +3,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import useSWR from "swr";
 import { api, fetcher } from "@/lib/api";
-import { LogOut, LayoutDashboard, FolderSearch, Database, Sparkles, Settings, ScanSearch, GitCompare } from "lucide-react";
+import { LogOut, LayoutDashboard, FolderSearch, Database, Sparkles, Settings, ScanSearch, GitCompare, Bell } from "lucide-react";
 import clsx from "clsx";
 
 const NAV = [
   { href: "/", label: "Tableau de bord", icon: LayoutDashboard },
   { href: "/investigations", label: "Investigations", icon: FolderSearch },
-  { href: "/comparer", label: "Comparer", icon: GitCompare },
+  { href: "/comparer", label: "Comparer", icon: GitCompare, Bell },
   { href: "/sources", label: "Sources", icon: Database },
   { href: "/ia", label: "Analyse IA", icon: Sparkles },
   { href: "/parametres", label: "Paramètres", icon: Settings },
