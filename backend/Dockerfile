@@ -1,8 +1,9 @@
 FROM python:3.12-slim
 
-# Bibliothèques système requises par WeasyPrint (rendu PDF)
+# Bibliothèques système requises par WeasyPrint (rendu PDF) et Tesseract (lecture des actes numérisés)
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b libfontconfig1 fonts-dejavu-core \
+      tesseract-ocr tesseract-ocr-fra \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

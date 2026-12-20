@@ -36,6 +36,12 @@ export function withKey(url: string): string {
   return key ? `${url}${url.includes("?") ? "&" : "?"}api_key=${encodeURIComponent(key)}` : url;
 }
 
+/** Lien vers un fichier servi par l'API (PDF…), fragment « #page=N » conservé. */
+export function apiFile(path: string): string {
+  const [base, frag] = path.split("#");
+  return withKey(`${API_URL}${base}`) + (frag ? `#${frag}` : "");
+}
+
 export const eur = (v: number | null | undefined, compact = false) =>
   v === null || v === undefined
     ? "n.c."

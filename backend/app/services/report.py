@@ -11,6 +11,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..config import get_settings
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
 from . import ai, financial
 from .normalize import TRANCHES_EFFECTIFS
@@ -199,6 +200,8 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         "docs_press": [d for d in docs if d.kind == "presse"][:40],
         "docs_judiciaires": [d for d in docs if d.kind == "decision"],
         "docs_registre": [d for d in docs if d.kind in ("acte", "comptes")],
+        "lecture_actes": (root.data or {}).get("lecture_actes") if root else None,
+        "web_url": (get_settings().public_web_url or "").rstrip("/"),
         "qualif": QUALIF,
         "hypotheses": ai.deterministic_hypotheses(ctx),
         "pistes": __import__("app.services.leads", fromlist=["build_leads"]).build_leads(db, inv),

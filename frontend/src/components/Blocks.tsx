@@ -1,7 +1,8 @@
 "use client";
+import { useState } from "react";
 import Link from "next/link";
 import { ExternalLink } from "lucide-react";
-import { SEVERITY, QUALIF, dateFr } from "@/lib/api";
+import { SEVERITY, QUALIF, dateFr, api, apiFile } from "@/lib/api";
 
 export function SourceRefs({ ids, invId }: { ids?: string[]; invId: string }) {
   if (!ids?.length) return null;
@@ -86,7 +87,34 @@ export function Timeline({ events, invId, showEntity = true }: { events: any[]; 
   );
 }
 
-export function DocumentsTable({ docs, invId }: { docs: any[]; invId: string }) {
+const INPI_API = "https://registre-national-entreprises.inpi.fr/api/";
+
+function ReadButton({ d, invId, onChange }: { d: any; invId: string; onChange?: () => void }) {
+  const [err, setErr] = useState<string | null>(null);
+  const l = d.data?.lecture;
+  if (l?.en_cours) return <span className="text-xs text-slate-500">Lecture en cours…</span>;
+  return (
+    <span className="text-xs">
+      {l && !l.erreur && (
+        <span className="mr-2 text-slate-500">
+          Lu : {l.pages_ocr ? `${l.pages_ocr} page(s) par OCR, ` : ""}{l.operations} mention(s), {l.a_verifier} à vérifier
+        </span>
+      )}
+      {l?.erreur && <span className="mr-2 text-red-600">Lecture impossible</span>}
+      <button className="font-medium text-blue-700 hover:underline" title="Lire le document (texte ou OCR) ; résultat dans l'onglet Actes"
+        onClick={async () => {
+          setErr(null);
+          try { await api(`/api/investigations/${invId}/documents/${d.id}/read`, { method: "POST" }); onChange?.(); }
+          catch (e: any) { setErr(e.message); }
+        }}>
+        {l ? "Relire" : "Lire"}
+      </button>
+      {err && <span className="ml-2 text-red-600">{err}</span>}
+    </span>
+  );
+}
+
+export function DocumentsTable({ docs, invId, onChange }: { docs: any[]; invId: string; onChange?: () => void }) {
   if (!docs.length) return <p className="text-sm text-slate-500">Aucun document.</p>;
   return (
     <div className="card overflow-x-auto">
@@ -98,7 +126,11 @@ export function DocumentsTable({ docs, invId }: { docs: any[]; invId: string }) 
               <td className="td whitespace-nowrap tabular-nums">{dateFr(d.date)}</td>
               <td className="td"><span className="badge bg-slate-100 text-slate-700">{d.kind}</span></td>
               <td className="td">
-                {d.url ? <a href={d.url} target="_blank" rel="noreferrer" className="font-medium hover:underline">{d.title}</a> : d.title}
+                {d.url ? (
+                  <a href={d.url.startsWith(INPI_API) ? apiFile(`/api/investigations/${invId}/documents/${d.id}/pdf`) : d.url}
+                    target="_blank" rel="noreferrer" className="font-medium hover:underline">{d.title}</a>
+                ) : d.title}
+                {d.url?.startsWith(INPI_API) && <div><ReadButton d={d} invId={invId} onChange={onChange} /></div>}
                 <div className="text-xs text-slate-500">{d.publisher}{d.entity_label ? ` · ${d.entity_label}` : ""}</div>
                 {d.excerpt && <div className="mt-1 line-clamp-2 text-xs text-slate-600">{d.excerpt}</div>}
                 <SourceRefs ids={d.source_id ? [d.source_id] : []} invId={invId} />

@@ -287,6 +287,28 @@
 {% endfor %}
 
 <h2>10. Documents et vérifications complémentaires</h2>
+{% if lecture_actes and lecture_actes.societes %}
+<h3>Mentions lues dans les actes déposés (INPI)</h3>
+<p class="small muted">Texte du PDF ou texte dactylographié reconnu avec une bonne confiance (OCR). À rapprocher du document avant toute utilisation.</p>
+<table><tr><th>Société</th><th>Opération</th><th>Extrait</th><th>Document</th></tr>
+{% for s in lecture_actes.societes %}{% for o in s.operations %}<tr><td>{{ s.societe }}<br><span class="muted small">{{ s.siren }}</span></td>
+  <td><b>{{ o.type_libelle }}</b><br>{{ o.resume }}</td><td class="small">{{ o.extrait|truncate(300) }}</td>
+  <td class="small">{% if web_url %}<a href="{{ web_url }}{{ o.pdf }}">{{ o.document }}</a>{% else %}{{ o.document }}{% endif %}, p. {{ o.page }}<br><span class="muted">{{ 'OCR' if o.lecture == 'ocr' else 'texte' }}</span> <span class="ref">{{ refs([o.source_id]) }}</span></td></tr>{% endfor %}{% endfor %}
+</table>
+{% set nv = namespace(n=0) %}{% for s in lecture_actes.societes %}{% set nv.n = nv.n + (s.a_verifier|length) + (s.passages_a_verifier|length) %}{% endfor %}
+{% if nv.n %}
+<div style="border:1px solid #f59e0b; background:#fffbeb; padding:6pt 8pt; margin-top:8pt;">
+<h3 style="margin-top:0">À vérifier à la main : manuscrit ou lecture incertaine</h3>
+<p class="small">Ces extraits proviennent de passages manuscrits ou mal numérisés. Ils ne sont pas tenus pour établis et n'ont été utilisés dans aucune analyse de ce rapport. Consulter le document d'origine à la page indiquée.</p>
+<table><tr><th>Société</th><th>Lecture possible</th><th>Document</th></tr>
+{% for s in lecture_actes.societes %}
+{% for o in s.a_verifier %}<tr><td>{{ s.societe }}</td><td class="small">{{ o.type_libelle }} : {{ o.resume }} ?<br><span class="muted">{{ o.raisons|join(' ; ') }}</span><br>« {{ o.extrait|truncate(250) }} »</td>
+  <td class="small">{% if web_url %}<a href="{{ web_url }}{{ o.pdf }}">{{ o.document }}</a>{% else %}{{ o.document }}{% endif %}, p. {{ o.page }}</td></tr>{% endfor %}
+{% for p in s.passages_a_verifier %}<tr><td>{{ s.societe }}</td><td class="small">{{ p.lignes_incertaines }} ligne(s) manuscrite(s) ou mal reconnue(s){% if p.zones_non_lues %}, {{ p.zones_non_lues|length }} zone(s) écrite(s) non lue(s){% endif %}{% for x in p.passages %}<br>« {{ x.texte|truncate(160) }} »{% endfor %}</td>
+  <td class="small">{% if web_url %}<a href="{{ web_url }}{{ p.pdf }}">{{ p.document }}</a>{% else %}{{ p.document }}{% endif %}, p. {{ p.page }}</td></tr>{% endfor %}
+{% endfor %}</table></div>
+{% endif %}
+{% endif %}
 {% if docs_registre %}<table><tr><th>Date</th><th>Document (INPI)</th></tr>
 {% for d in docs_registre %}<tr><td>{{ d.date }}</td><td>{{ d.title }}</td></tr>{% endfor %}</table>{% endif %}
 <ul>
