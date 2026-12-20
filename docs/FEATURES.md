@@ -15,7 +15,8 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 ## B. Connecteurs
 - ✅ Annuaire des entreprises · ✅ BODACC · ✅ Ratios INPI/BCE · ✅ GDELT presse
 - 🟡 INSEE Sirene · 🟡 INPI RNE · 🟡 Judilibre · ✅ architecture d'extension (Pappers prêt, désactivé)
-- ⏳ Gels des avoirs · ⏳ Légifrance · ⏳ AMF · ⏳ HATVP · ⏳ DECP (marchés publics)
+- ✅ AMF (sanctions et transactions) · ✅ Registre national des gels des avoirs · ✅ DECP (marchés publics)
+- ⏳ ACPR · ⏳ BOAMP · 🟡 BALO (compte PISTE) · ⏳ Légifrance · ⏳ HATVP · ❌ Bénéficiaires effectifs (accès réservé par la loi)
 
 ## C. Investigation en cascade
 - ✅ Mandats des dirigeants (nom + prénom + mois de naissance, contrôle d'homonymie)
@@ -81,4 +82,19 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 3. ✅ Dépôt des comptes par exercice : public, confidentiel, publié au BODACC ou aucune trace — ⏳ injonction de déposer : greffe
 4. ✅ Parcours des dirigeants : mandats, sociétés cessées ou éphémères, procédures, sanctions personnelles publiées au BODACC (faillite personnelle, interdiction de gérer) — ⏳ fichier des interdits de gérer : non public
 5. ✅ BFR et dettes fiscales et sociales depuis les comptes saisis INPI — ⏳ privilèges Trésor/URSSAF : greffe (payant)
-6. ✅ Marchés publics (DECP, titulaire principal) — ⏳ sanctions AMF/ACPR, gels des avoirs : liens directs
+6. ✅ Marchés publics (DECP, titulaire principal) — ✅ sanctions AMF et gels des avoirs criblés automatiquement · ⏳ ACPR
+
+
+## Sanctions (criblage automatique)
+- ✅ Liste complète des décisions de la Commission des sanctions de l'AMF et des transactions homologuées, croisée avec
+  la cible, les sociétés liées et les dirigeants ; décision PDF en lien ; homonymie « faible » si la dénomination exacte
+  est citée, « moyenne » pour un nom plus long (filiale) ou une personne (l'AMF ne publie pas la date de naissance)
+- ✅ Registre national des gels des avoirs (DG Trésor, open data) : correspondance exacte du nom, puis contrôle du prénom
+  et du mois de naissance ; une date divergente écarte l'homonyme
+- ✅ Red flags `SANCTION_AMF` et `GEL_AVOIRS`, documents « sanction » dans la bibliothèque
+
+## Comparaison de deux investigations
+- ✅ Page « Comparer » : sociétés communes (SIREN), personnes communes (nom + prénom + mois de naissance),
+  homonymes possibles (date manquante d'un côté), adresses de siège communes
+- ✅ Pour chaque lien, chemin le plus court vers chacune des deux cibles (la « passerelle » entre les réseaux)
+- ✅ Commissaires aux comptes communs signalés comme liens faibles

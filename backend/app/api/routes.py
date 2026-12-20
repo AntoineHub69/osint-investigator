@@ -146,6 +146,15 @@ def stats(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/compare")
+def compare_investigations(a: str, b: str, db: Session = Depends(get_db)):
+    from ..services.compare import compare
+
+    if a == b:
+        raise HTTPException(400, "Choisissez deux investigations différentes")
+    return compare(db, get_inv(db, a), get_inv(db, b))
+
+
 # ------------------------------------------------------------------ investigations
 @router.get("/investigations")
 def list_investigations(db: Session = Depends(get_db)):

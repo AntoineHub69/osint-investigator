@@ -1,12 +1,13 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, FolderSearch, Database, Sparkles, Settings, ScanSearch } from "lucide-react";
+import { LayoutDashboard, FolderSearch, Database, Sparkles, Settings, ScanSearch, GitCompare } from "lucide-react";
 import clsx from "clsx";
 
 const NAV = [
   { href: "/", label: "Tableau de bord", icon: LayoutDashboard },
   { href: "/investigations", label: "Investigations", icon: FolderSearch },
+  { href: "/comparer", label: "Comparer", icon: GitCompare },
   { href: "/sources", label: "Sources", icon: Database },
   { href: "/ia", label: "Analyse IA", icon: Sparkles },
   { href: "/parametres", label: "Paramètres", icon: Settings },

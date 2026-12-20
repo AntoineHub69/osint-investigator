@@ -9,6 +9,7 @@ from .judilibre import JudilibreConnector
 from .pappers import PappersConnector
 from .press import GdeltPressConnector
 from .ratios import RatiosConnector
+from .sanctions import AmfSanctionsConnector, GelsAvoirsConnector
 
 annuaire = AnnuaireConnector()
 bodacc = BodaccConnector()
@@ -19,17 +20,23 @@ gdelt = GdeltPressConnector()
 judilibre = JudilibreConnector()
 pappers = PappersConnector()
 decp = DecpConnector()
+amf = AmfSanctionsConnector()
+gels = GelsAvoirsConnector()
 
-ALL: list[Connector] = [annuaire, bodacc, ratios, decp, insee, inpi, gdelt, judilibre, pappers]
+ALL: list[Connector] = [annuaire, bodacc, ratios, decp, amf, gels, insee, inpi, gdelt, judilibre, pappers]
 
 # Sources identifiées mais pas encore intégrées (statut transparent dans l'interface).
 PLANNED = [
-    {"id": "gels_avoirs", "name": "Registre national des gels (DG Trésor)", "access": "libre",
-     "status": "prévu", "homepage": "https://gels-avoirs.dgtresor.gouv.fr"},
     {"id": "legifrance", "name": "Légifrance (PISTE)", "access": "compte_gratuit",
      "status": "prévu", "homepage": "https://piste.gouv.fr"},
-    {"id": "amf", "name": "AMF – décisions de la Commission des sanctions", "access": "libre",
-     "status": "prévu", "homepage": "https://www.amf-france.org"},
+    {"id": "acpr", "name": "ACPR – décisions de la Commission des sanctions", "access": "libre",
+     "status": "prévu", "homepage": "https://acpr.banque-france.fr"},
+    {"id": "boamp", "name": "BOAMP – avis de marchés et d'attribution (DILA)", "access": "libre",
+     "status": "prévu", "homepage": "https://www.boamp.fr"},
+    {"id": "balo", "name": "BALO – annonces légales des sociétés cotées (DILA, PISTE)", "access": "compte_gratuit",
+     "status": "prévu", "homepage": "https://www.journal-officiel.gouv.fr/balo/"},
+    {"id": "rbe", "name": "Registre des bénéficiaires effectifs (INPI)", "access": "restreint",
+     "status": "accès réservé par la loi (intérêt légitime)", "homepage": "https://data.inpi.fr"},
     {"id": "hatvp", "name": "HATVP – répertoire des représentants d'intérêts", "access": "libre",
      "status": "prévu", "homepage": "https://www.hatvp.fr/open-data/"},
     {"id": "infogreffe", "name": "Infogreffe (payant, contrat)", "access": "payant",

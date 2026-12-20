@@ -1,0 +1,112 @@
+{
+ "data": [
+  {
+   "date": "1797491329",
+   "theme": "Obligations professionnelles",
+   "infos": {
+    "title": "SAN-2026-10",
+    "text_egard": "La société Crédit Lyonnais",
+    "text": "<p>7 000 000 €</p><p>1 blâme</p>",
+    "legend": "",
+    "link": {
+     "source": "",
+     "text": "",
+     "url": "https://www.amf-france.org/fr/sanctions-transactions/decisions-de-la-commission-des-sanctions/san-2026-10"
+    },
+    "price": "",
+    "recours": "non",
+    "download": {
+     "text-popin": "Les documents suivants sont diponibles au téléchargement :",
+     "sanction": {
+      "title": "",
+      "text": "",
+      "links": {
+       "text": "Télécharger la décision",
+       "url": "/sites/institutionnel/files/private/2026-12/SAN-2026-10.pdf"
+      }
+     },
+     "communique": {
+      "title": "",
+      "text": "",
+      "links": {
+       "text": "Voir le Communiqué de presse",
+       "url": ""
+      }
+     }
+    }
+   }
+  },
+  {
+   "date": "1796976218",
+   "theme": "CIF, CIP ou autres prestataires",
+   "infos": {
+    "title": "SAN-2026-09",
+    "text_egard": "La société MC Finances<br />\r\nM. Claudio Muskus",
+    "text": "<p>380 000 €</p><p>2 interdictions d'exercer l'activité de CIF pendant 5 ans</p>",
+    "legend": "",
+    "link": {
+     "source": "",
+     "text": "",
+     "url": "https://www.amf-france.org/fr/sanctions-transactions/decisions-de-la-commission-des-sanctions/san-2026-09"
+    },
+    "price": "",
+    "recours": "non",
+    "download": {
+     "text-popin": "Les documents suivants sont diponibles au téléchargement :",
+     "sanction": {
+      "title": "",
+      "text": "",
+      "links": {
+       "text": "Télécharger la décision",
+       "url": "/sites/institutionnel/files/private/2026-12/SAN-2026-09.pdf"
+      }
+     },
+     "communique": {
+      "title": "",
+      "text": "",
+      "links": {
+       "text": "Voir le Communiqué de presse",
+       "url": ""
+      }
+     }
+    }
+   }
+  },
+  {
+   "date": "1795161723",
+   "theme": "Obligations professionnelles",
+   "infos": {
+    "title": "SAN-2026-08",
+    "text_egard": "La société Auris Gestion <br />\r\nM. Marc de Saint Denis<br />\r\nM. Sébastien Grasset",
+    "text": "<p>700 000 €</p>",
+    "legend": "",
+    "link": {
+     "source": "",
+     "text": "",
+     "url": "https://www.amf-france.org/fr/sanctions-transactions/decisions-de-la-commission-des-sanctions/san-2026-08"
+    },
+    "price": "",
+    "recours": "non",
+    "download": {
+     "text-popin": "Les documents suivants sont diponibles au téléchargement :",
+     "sanction": {
+      "title": "",
+      "text": "",
+      "links": {
+       "text": "Télécharger la décision",
+       "url": "/sites/institutionnel/files/private/2026-11/SAN-2026-08.pdf"
+      }
+     },
+     "communique": {
+      "title": "",
+      "text": "",
+      "links": {
+       "text": "Voir le Communiqué de presse",
+       "url": ""
+      }
+     }
+    }
+   }
+  }
+ ]
+}

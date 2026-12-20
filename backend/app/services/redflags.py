@@ -52,6 +52,8 @@ RULES_DOC = {
     "SANCTION_DIRIGEANT": "Jugement de faillite personnelle ou d'interdiction de gérer publié au BODACC au nom d'un dirigeant.",
     "REPRISE_ACTIFS_SOCIETE_LIEE": "Fonds ou actifs repris (plan de cession, vente de fonds) par une société du même réseau.",
     "NOMINATIONS_AVANT_PROCEDURE": "Changement de dirigeants dans les 6 mois précédant une procédure collective.",
+    "GEL_AVOIRS": "Société ou personne du réseau inscrite au registre national des gels des avoirs (DG Trésor).",
+    "SANCTION_AMF": "Société ou personne du réseau visée par une décision de la Commission des sanctions de l'AMF ou une transaction homologuée.",
     "DETTES_FISCALES_SOCIALES": "Dettes fiscales et sociales en forte hausse ou élevées au regard du chiffre d'affaires.",
 }
 
@@ -333,6 +335,28 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
                "Décisions publiques Judilibre. Qualification : " + ", ".join(sorted({d.qualification or '?' for d in decisions})),
                root, [{"titre": d.title, "url": d.url, "date": str(d.date), "qualification": d.qualification} for d in decisions[:15]],
                [d.source_id for d in decisions])
+
+    sanctions = [d for d in docs if d.kind == "sanction" and d.homonym_risk != "eleve"]
+    for d in sanctions:
+        ent = by_id.get(d.entity_id)
+        is_person = bool(ent and ent.kind == "person")
+        sure = d.homonym_risk == "faible"
+        if d.qualification == "gel_avoirs":
+            fb.add("GEL_AVOIRS", "sanctions", "critical" if sure else "high", 0.9 if sure else 0.5,
+                   f"Gel des avoirs : {ent.label if ent else d.title}",
+                   ("Date de naissance concordante : correspondance très probable. " if sure and is_person else
+                    "Correspondance sur le nom uniquement : vérifier l'identité (date et lieu de naissance, nationalité). ")
+                   + "Toute mise à disposition de fonds à une personne gelée est interdite.",
+                   ent, [{"titre": d.title, "url": d.url, "motifs": (d.excerpt or "")[:300],
+                          "fondements": (d.data or {}).get("fondements")}], [d.source_id])
+        else:
+            fb.add("SANCTION_AMF", "sanctions", "high" if sure and not is_person else "medium", 0.8 if sure else 0.4,
+                   f"{d.title}",
+                   (d.excerpt or "") + (" — Personne citée sans date de naissance : homonymie possible, lire la décision."
+                                        if is_person else "" if sure else
+                                        " — La dénomination n'apparaît que dans un nom plus long (filiale ou homonyme) : à vérifier."),
+                   ent, [{"titre": d.title, "url": d.url, "date": str(d.date), "decision_pdf": (d.data or {}).get("pdf")}],
+                   [d.source_id])
 
     if root:
         audit_accounts(fb, root, relations, [f for f in fins if f.entity_id == root.id])
