@@ -247,11 +247,15 @@
 <table><tr><th>Date</th><th>Décision</th><th>Qualification</th><th>Homonymie</th></tr>
 {% for d in docs_judiciaires %}<tr><td>{{ d.date }}</td><td><a href="{{ d.url }}">{{ d.title }}</a></td><td>{{ qualif.get(d.qualification, d.qualification) }}</td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}
 </table>{% endif %}
-{% if docs_press %}<h3>Presse</h3>
-<p class="small muted">Simples mentions médiatiques : elles ne constituent ni une procédure ni une condamnation.</p>
-<table><tr><th>Date</th><th>Article</th><th>Qualification</th><th>Homonymie</th></tr>
-{% for d in docs_press %}<tr><td>{{ d.date }}</td><td><a href="{{ d.url }}">{{ d.title }}</a> <span class="muted">({{ d.publisher }})</span></td><td>{{ qualif.get(d.qualification, d.qualification) }}</td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}
+{% if docs_press or docs_press_unverified %}<h3>Presse et web</h3>
+<p class="small muted">Articles déjà parus (Google Actualités, GDELT), classés par pertinence. Simples mentions médiatiques :
+elles ne constituent ni une procédure ni une condamnation. « faible » : nom et contexte (société, dirigeant, SIREN) rapprochés ;
+« moyen » : nom exact dans le titre, identité non confirmée.</p>
+{% if docs_press %}<table><tr><th>Date</th><th>Article</th><th>Cible</th><th>Pertinence</th><th>Homonymie</th></tr>
+{% for d in docs_press %}<tr><td>{{ d.date or "" }}</td><td><a href="{{ d.url }}">{{ d.title }}</a> <span class="muted">({{ d.publisher }})</span>{% if d.qualification == "mention_mediatique" %} <span class="muted">· {{ qualif.get(d.qualification) }}</span>{% endif %}</td><td>{{ by_id[d.entity_id].label if d.entity_id in by_id else "" }}</td><td>{{ (d.data or {}).get("score", "") }}</td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}
 </table>{% endif %}
+{% if docs_press_unverified %}<p class="small muted">{{ docs_press_unverified }} autre(s) article(s) écarté(s) du rapport : le nom complet n'apparaît pas dans le titre (homonymes possibles). Ils restent consultables dans l'onglet « Presse et web ».</p>{% endif %}
+{% endif %}
 
 <h2>8. Chronologie</h2>
 <table>

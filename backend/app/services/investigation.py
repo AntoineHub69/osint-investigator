@@ -29,6 +29,8 @@ from .http import HttpError
 from .normalize import (
     TRANCHES_EFFECTIFS, address_signature, clean, is_masked, to_float, company_key, parse_bodacc_person, person_key, person_label, split_prenoms,
 )
+from . import press_search
+from .press_search import PressTarget
 from .qualify import homonym_risk, normalize
 
 log = logging.getLogger(__name__)
@@ -594,17 +596,9 @@ class Investigator:
         if root.kind == "person":
             # Personne : presse seulement (les décisions de justice sont pseudonymisées pour les personnes physiques)
             if self.options["press"] and self.settings.enable_press:
-                res = await self.safe(f"Presse « {root.label} »", registry.gdelt.search(root.label, max_records=30), timeout=60)
-                if res:
-                    sid = self.record(res)
-                    ctx = [c.label for c in self.entities.values() if c.kind == "company"][:10]
-                    for art in res.data:
-                        self.db.add(Document(
-                            investigation_id=self.inv.id, entity_id=root.id, kind="presse", title=(art["title"] or "")[:500],
-                            url=art["url"], date=to_date(art["date"]), publisher=art["publisher"], excerpt=None,
-                            qualification=art["qualification"], homonym_risk=homonym_risk(root.label, art["title"] or "", ctx),
-                            data={"keywords": art["keywords"], "langue": art["language"], "requete": root.label}, source_id=sid,
-                        ))
+                companies = self.linked_company_names(root)
+                await self.press_web([PressTarget(root, "person", self.press_person_name(root), companies, is_root=True,
+                                                  surname=(root.data or {}).get("nom"))])
             self.db.commit()
             return
         ident = (root.data or {}).get("identite") or {}
@@ -613,23 +607,12 @@ class Investigator:
             self.logline("Presse et justice : dénomination non diffusible, recherches ignorées", "warning")
             return
         ctx = [root.siren, (root.data.get("siege") or {}).get("commune"), name]
-        targets = [("company", root, name)]
-        persons = [e for e in self.entities.values() if e.kind == "person" and e.depth == 0][:3]
-        targets += [("person", p, p.label) for p in persons]
         if self.options["press"] and self.settings.enable_press:
-            for kind, ent, terms in targets:
-                res = await self.safe(f"Presse « {terms} »", registry.gdelt.search(terms, max_records=30), timeout=60)
-                if not res:
-                    continue
-                sid = self.record(res)
-                for art in res.data:
-                    self.db.add(Document(
-                        investigation_id=self.inv.id, entity_id=ent.id, kind="presse", title=(art["title"] or "")[:500],
-                        url=art["url"], date=to_date(art["date"]), publisher=art["publisher"], excerpt=None,
-                        qualification=art["qualification"],
-                        homonym_risk=homonym_risk(terms, art["title"] or "", ctx if kind == "company" else [name]),
-                        data={"keywords": art["keywords"], "langue": art["language"], "requete": terms}, source_id=sid,
-                    ))
+            persons = [e for e in self.entities.values() if e.kind == "person" and e.depth == 0][:3]
+            # Contexte de la société : ses dirigeants (requête « société + dirigeant ») ; contexte d'un dirigeant : la société.
+            targets = [PressTarget(root, "company", name, [self.press_person_name(p) for p in persons], siren=root.siren, is_root=True)]
+            targets += [PressTarget(p, "person", self.press_person_name(p), [name], surname=(p.data or {}).get("nom")) for p in persons]
+            await self.press_web(targets)
         if self.options["judicial"] and registry.judilibre.is_configured():
             res = await self.safe(f"Judilibre « {name} »", registry.judilibre.search(name))
             if res:
@@ -645,6 +628,48 @@ class Investigator:
         elif self.options["judicial"]:
             self.logline("Judilibre non configuré : recherche de décisions de justice ignorée (compte PISTE gratuit requis)", "warning")
         self.db.commit()
+
+    @staticmethod
+    def press_person_name(person: Entity) -> str:
+        """« Prénom NOM » avec le seul premier prénom : c'est la forme employée par la presse."""
+        d = person.data or {}
+        if d.get("nom"):
+            return f"{(d.get('prenoms') or '').split(' ')[0].split(',')[0]} {d['nom']}".strip()
+        return person.label
+
+    def linked_company_names(self, person: Entity, limit: int = 5) -> list[str]:
+        """Sociétés dont la personne est (ou a été) dirigeante, pour contextualiser la recherche presse."""
+        ids = [r.target_id for r in self.db.scalars(select(Relation).where(
+            Relation.investigation_id == self.inv.id, Relation.source_id == person.id))]
+        names = []
+        for i in ids:
+            e = self.db.get(Entity, i)
+            if e and e.kind == "company" and not e.label.startswith(("SIREN ", "Entreprise non diffusible")):
+                names.append(clean(((e.data or {}).get("identite") or {}).get("nom_raison_sociale")) or e.label)
+        return list(dict.fromkeys(names))[:limit]
+
+    async def press_web(self, targets: list[PressTarget]):
+        """Presse et web : articles déjà parus sur chaque cible, notés par pertinence et contrôlés contre l'homonymie."""
+        total = {"faible": 0, "moyen": 0, "eleve": 0}
+        for t in targets:
+            arts = await press_search.search_target(self, t)
+            for a in arts:
+                total[a["homonym_risk"]] += 1
+                self.db.add(Document(
+                    investigation_id=self.inv.id, entity_id=t.entity.id, kind="presse", title=(a["title"] or "")[:500],
+                    url=a["url"], date=to_date(a["date"]), publisher=(a.get("publisher") or "")[:200] or None,
+                    excerpt="; ".join(a["motifs"])[:1000] or None, qualification=a["qualification"], homonym_risk=a["homonym_risk"],
+                    data={"score": a["score"], "motifs": a["motifs"], "keywords": a["keywords"], "langue": a.get("language"),
+                          "requetes": a["requetes"], "sources": a["sources"], "media_url": a.get("publisher_url"),
+                          "cible": t.name, "source_ids": a["source_ids"]},
+                    source_id=a["source_ids"][0] if a["source_ids"] else None,
+                ))
+            ent_data = t.entity.data or {}
+            t.entity.data = {**ent_data, "recherches_web": press_search.web_links(t)}
+        self.db.commit()
+        n = sum(total.values())
+        self.logline(f"Presse et web : {n} article(s) déjà paru(s) — {total['faible']} rattaché(s) à la cible, "
+                     f"{total['moyen']} au nom exact à vérifier, {total['eleve']} non vérifié(s) (homonymes possibles)")
 
     def rne_fallback(self, root: Entity, rne: dict, sid: str):
         """Composition issue du RNE (INPI) quand l'Annuaire la masque : rapprochement avec date de naissance possible."""

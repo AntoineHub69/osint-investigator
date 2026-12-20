@@ -1,8 +1,10 @@
-"""Presse : GDELT DOC 2.0 API (gratuite, sans compte, 1 requête / 5 s).
+"""Presse : GDELT DOC 2.0 API (gratuite, sans compte, 1 requête / 5 s) et flux RSS Google Actualités.
 
 Les résultats sont des MENTIONS MÉDIATIQUES : ils ne valent ni preuve ni décision de
 justice. Chaque article est qualifié et un risque d'homonymie est calculé."""
 from datetime import datetime
+from email.utils import parsedate_to_datetime
+from xml.etree import ElementTree
 
 from .base import Connector, ConnectorResult
 from ..services.http import HttpError, request
@@ -47,6 +49,7 @@ class GdeltPressConnector(Connector):
                     "url": a.get("url"),
                     "date": d,
                     "publisher": a.get("domain"),
+                    "publisher_url": f"https://{a['domain']}" if a.get("domain") else None,
                     "language": a.get("language"),
                     "qualification": q["qualification"],
                     "keywords": q["keywords"],
@@ -60,3 +63,58 @@ def _safe_json(res):
         return res.json()
     except ValueError:
         return {}
+
+
+GNEWS = "https://news.google.com/rss/search"
+
+
+class GoogleNewsConnector(Connector):
+    """Flux RSS de recherche Google Actualités (gratuit, sans compte).
+
+    Couvre la presse française sur plusieurs années (là où GDELT se limite à environ trois mois).
+    Le flux ne renvoie que le titre, le média, la date et un lien de redirection Google vers l'article."""
+
+    id = "google_news"
+    name = "Google Actualités (flux RSS)"
+    description = ("Articles de presse française déjà parus sur l'entreprise, son SIREN ou la personne étudiée "
+                   "(plusieurs années d'archives).")
+    homepage = "https://news.google.com"
+    access = "libre"
+    limits = ("100 articles max par requête ; pas de quota publié (1 requête / 1,5 s ici). "
+              "Conditions Google : flux destiné à un usage personnel et non commercial.")
+    categories = ("presse",)
+
+    async def search(self, query: str, max_records: int = 60) -> ConnectorResult:
+        res = await request(
+            "GET", GNEWS, params={"q": query, "hl": "fr", "gl": "FR", "ceid": "FR:fr"},
+            ttl=6 * 3600, retries=3, validate=lambda r: "<rss" in r.text[:500],
+        )
+        articles = parse_google_news(res.text)[:max_records]
+        return ConnectorResult.from_http(self, res, articles, payload={"query": query, "count": len(articles)},
+                                         public_url=res.url.replace("/rss/search", "/search"))
+
+
+def parse_google_news(xml_text: str) -> list[dict]:
+    try:
+        root = ElementTree.fromstring(xml_text)
+    except ElementTree.ParseError as exc:
+        raise HttpError(f"Google Actualités : flux illisible ({exc})") from exc
+    out = []
+    for item in root.iter("item"):
+        title = (item.findtext("title") or "").strip()
+        src = item.find("source")
+        publisher = (src.text or "").strip() if src is not None else None
+        # Le titre se termine par « - Nom du média » : on le retire pour garder le titre seul.
+        if publisher and title.endswith(f" - {publisher}"):
+            title = title[: -len(publisher) - 3].strip()
+        try:
+            d = parsedate_to_datetime(item.findtext("pubDate") or "").date().isoformat()
+        except (TypeError, ValueError):
+            d = None
+        q = qualify_text(title)
+        out.append({
+            "title": title, "url": (item.findtext("link") or "").strip() or None, "date": d,
+            "publisher": publisher, "publisher_url": src.get("url") if src is not None else None,
+            "language": "french", "qualification": q["qualification"], "keywords": q["keywords"],
+        })
+    return out

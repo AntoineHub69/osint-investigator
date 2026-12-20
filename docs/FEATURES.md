@@ -13,7 +13,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Historique des modifications (annonces BODACC : administration, siège, capital, CAC)
 
 ## B. Connecteurs
-- ✅ Annuaire des entreprises · ✅ BODACC · ✅ Ratios INPI/BCE · ✅ GDELT presse
+- ✅ Annuaire des entreprises · ✅ BODACC · ✅ Ratios INPI/BCE · ✅ GDELT presse · ✅ Google Actualités (presse française, plusieurs années)
 - 🟡 INSEE Sirene · 🟡 INPI RNE · 🟡 Judilibre · ✅ architecture d'extension (Pappers prêt, désactivé)
 - ✅ AMF (sanctions et transactions) · ✅ Registre national des gels des avoirs · ✅ DECP (marchés publics)
 - ✅ BOAMP (avis d'attribution) · ❌ ACPR (site fermé aux accès automatisés : lien direct) · 🟡 BALO (compte PISTE) · ⏳ Légifrance · ⏳ HATVP · ❌ Bénéficiaires effectifs (accès réservé par la loi)
@@ -45,6 +45,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Graphe Cytoscape interactif, filtres par type de lien, recherche, survol, nœuds cliquables vers les fiches
 
 ## F. Judiciaire et presse
+- ✅ Presse et web : recherche automatique sur l'entreprise, son SIREN, ses dirigeants ou la personne étudiée ; articles dédoublonnés, notés par pertinence (0-100) et séparés en « rattachés à la cible », « nom exact à vérifier » et « homonymes possibles » ; liens de recherche web préremplis ; onglet dédié et section du rapport PDF
 - ✅ Presse avec qualification et risque d'homonymie · 🟡 décisions Judilibre
 - ✅ Distinction condamnation définitive / procédure en cours / mention médiatique
 

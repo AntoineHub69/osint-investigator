@@ -8,7 +8,7 @@ from .inpi import InpiRneConnector
 from .insee import InseeSireneConnector
 from .judilibre import JudilibreConnector
 from .pappers import PappersConnector
-from .press import GdeltPressConnector
+from .press import GdeltPressConnector, GoogleNewsConnector
 from .ratios import RatiosConnector
 from .sanctions import AmfSanctionsConnector, GelsAvoirsConnector
 
@@ -18,6 +18,7 @@ ratios = RatiosConnector()
 insee = InseeSireneConnector()
 inpi = InpiRneConnector()
 gdelt = GdeltPressConnector()
+google_news = GoogleNewsConnector()
 judilibre = JudilibreConnector()
 pappers = PappersConnector()
 decp = DecpConnector()
@@ -25,7 +26,7 @@ amf = AmfSanctionsConnector()
 gels = GelsAvoirsConnector()
 boamp = BoampConnector()
 
-ALL: list[Connector] = [annuaire, bodacc, ratios, decp, boamp, amf, gels, insee, inpi, gdelt, judilibre, pappers]
+ALL: list[Connector] = [annuaire, bodacc, ratios, decp, boamp, amf, gels, insee, inpi, google_news, gdelt, judilibre, pappers]
 
 # Sources identifiées mais pas encore intégrées (statut transparent dans l'interface).
 PLANNED = [
