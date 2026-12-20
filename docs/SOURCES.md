@@ -16,8 +16,8 @@ Statut au 13/12/2026. « Testé en réel » = appelé avec succès depuis l'envi
 | Registre national des gels (DG Trésor, data.economie.gouv.fr) | Libre | Gratuit | Gels des avoirs (UE, ONU, national) | Intégré, testé en réel |
 | Légifrance (PISTE) | Compte gratuit | Gratuit | Textes, JORF | Prévu |
 | AMF – Commission des sanctions et transactions | Libre (liste JSON du site) | Gratuit | Sanctions et transactions | Intégré, testé en réel |
-| ACPR – Commission des sanctions | Libre (site) | Gratuit | Sanctions bancaires et assurance | Prévu |
-| BOAMP (DILA) | Libre | Gratuit | Avis de marchés et d'attribution | Prévu |
+| ACPR – Commission des sanctions | Libre (site) | Gratuit | Sanctions bancaires et assurance | Consultation manuelle : le site refuse les accès automatisés (protection Akamai), lien direct dans les pistes |
+| BOAMP (DILA, Opendatasoft) | Libre | Gratuit | Avis d'attribution (titulaires, acheteurs, lots, groupements) | Intégré, testé en réel |
 | BALO (DILA, via PISTE) | Compte gratuit | Gratuit | Annonces légales des sociétés cotées | Prévu |
 | Registre des bénéficiaires effectifs (INPI) | **Restreint** (intérêt légitime) | — | Bénéficiaires effectifs | Non accessible au public depuis 2024 |
 | HATVP – représentants d'intérêts (« H2A » interprété comme HATVP) | Libre (open data) | Gratuit | Lobbying déclaré | Prévu |

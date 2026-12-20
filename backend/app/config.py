@@ -14,6 +14,17 @@ class Settings(BaseSettings):
     # Clé d'accès simple à l'API (optionnelle). Si définie, toutes les routes /api exigent
     # l'en-tête "X-API-Key". Recommandé dès que l'application est exposée sur Internet.
     api_key: str | None = None
+    # Comptes utilisateurs : premier administrateur créé au démarrage (voir app/auth.py)
+    admin_email: str | None = None
+    admin_password: str | None = None
+    auth_secret: str | None = None
+    # E-mails d'alerte de la surveillance (facultatif) : tout serveur SMTP, ex. Brevo (offre gratuite 300 e-mails/jour)
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    public_web_url: str | None = None  # adresse de l'interface, pour le lien dans les e-mails  # clé de signature des sessions (API_KEY par défaut)
 
     # Cache HTTP des connecteurs (secondes)
     http_cache_ttl: int = 86400

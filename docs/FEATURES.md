@@ -16,7 +16,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Annuaire des entreprises · ✅ BODACC · ✅ Ratios INPI/BCE · ✅ GDELT presse
 - 🟡 INSEE Sirene · 🟡 INPI RNE · 🟡 Judilibre · ✅ architecture d'extension (Pappers prêt, désactivé)
 - ✅ AMF (sanctions et transactions) · ✅ Registre national des gels des avoirs · ✅ DECP (marchés publics)
-- ⏳ ACPR · ⏳ BOAMP · 🟡 BALO (compte PISTE) · ⏳ Légifrance · ⏳ HATVP · ❌ Bénéficiaires effectifs (accès réservé par la loi)
+- ✅ BOAMP (avis d'attribution) · ❌ ACPR (site fermé aux accès automatisés : lien direct) · 🟡 BALO (compte PISTE) · ⏳ Légifrance · ⏳ HATVP · ❌ Bénéficiaires effectifs (accès réservé par la loi)
 
 ## C. Investigation en cascade
 - ✅ Mandats des dirigeants (nom + prénom + mois de naissance, contrôle d'homonymie)
@@ -72,7 +72,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 
 ## Plateforme
 - ✅ Docker Compose, blueprint Render, tests automatisés (9)
-- ⏳ Authentification multi-utilisateurs · ⏳ file de tâches dédiée · ⏳ migrations Alembic · ✅ CI GitHub Actions (tests backend + build frontend)
+- ✅ Comptes protégés par mot de passe (administrateur créé par ADMIN_EMAIL / ADMIN_PASSWORD, gestion des comptes dans Paramètres) · ⏳ file de tâches dédiée · ⏳ migrations Alembic · ✅ CI GitHub Actions (tests backend + build frontend)
 
 
 ## Audit des comptes et actes déposés (INPI RNE)
@@ -104,3 +104,10 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
   homonymes possibles (date manquante d'un côté), adresses de siège communes
 - ✅ Pour chaque lien, chemin le plus court vers chacune des deux cibles (la « passerelle » entre les réseaux)
 - ✅ Commissaires aux comptes communs signalés comme liens faibles
+
+
+## Surveillance
+- ✅ Entreprises suivies (page « Surveillance », bouton « Surveiller » sur une investigation)
+- ✅ Alertes : changement de dirigeants (arrivées et départs), cessation, procédure collective, conciliation, radiation, nouvelle annonce BODACC
+- ✅ Vérification quotidienne par GitHub Actions (gratuit, compatible avec la mise en veille de Render) et à la demande
+- 🟡 E-mails d'alerte : serveur SMTP à configurer (Brevo gratuit)

@@ -1,0 +1,23 @@
+# Surveillance quotidienne des entreprises suivies (gratuit).
+# L'offre gratuite de Render met l'API en veille : ce réveil planifié la sollicite et lance les vérifications.
+# À configurer une fois dans GitHub : Settings → Secrets and variables → Actions → New repository secret
+#   OSINT_API_URL : adresse publique de l'API, ex. https://osint-api-xxxx.onrender.com
+#   OSINT_API_KEY : valeur de API_KEY du service osint-api (Render → osint-api → Environment)
+name: Surveillance
+on:
+  schedule:
+    - cron: "15 6 * * *"   # chaque jour vers 7 h 15 (heure de Paris en hiver)
+  workflow_dispatch: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Vérifier les entreprises surveillées
+        env:
+          API: ${{ secrets.OSINT_API_URL }}
+          KEY: ${{ secrets.OSINT_API_KEY }}
+        run: |
+          if [ -z "$API" ] || [ -z "$KEY" ]; then echo "Secrets OSINT_API_URL / OSINT_API_KEY absents : surveillance non configurée"; exit 0; fi
+          # réveil du service (jusqu'à ~1 min sur l'offre gratuite)
+          for i in 1 2 3 4 5 6; do curl -fsS --max-time 60 "$API/api/health" && break || sleep 20; done
+          curl -fsS --max-time 600 -X POST -H "x-api-key: $KEY" "$API/api/watches/run"

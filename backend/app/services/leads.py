@@ -319,6 +319,19 @@ def other_sources(c: Context) -> dict:
                                  + (f" – {m['montant']:,.0f} €".replace(",", " ") if m.get("montant") else "")})
         else:
             constats.append({"texte": "Aucun marché public trouvé en tant que titulaire principal (DECP)"})
+    boamp = (root.data or {}).get("boamp") if root else None
+    if boamp:
+        if boamp.get("retenus"):
+            constats.append({"texte": f"BOAMP : {boamp['retenus']} avis d'attribution au nom de « {boamp['recherche']} »"
+                             + (f", dont {boamp['en_groupement']} avec plusieurs titulaires (lots ou groupement)" if boamp.get("en_groupement") else "")
+                             + (" ; principaux acheteurs : " + ", ".join(f"{a} ({n})" for a, n in boamp.get("principaux_acheteurs", [])[:5])
+                                if boamp.get("principaux_acheteurs") else "")})
+            for a in (boamp.get("avis") or [])[:8]:
+                constats.append({"texte": f"{a.get('acheteur')} – {(a.get('objet') or '')[:120]}"
+                                 + (" (titulaires : " + ", ".join(a["titulaires"][:4]) + ")" if a.get("groupement") else ""),
+                                 "url": a.get("url"), "date": a.get("date")})
+        else:
+            constats.append({"texte": f"BOAMP : aucun avis d'attribution au nom exact de « {boamp['recherche']} »"})
     sanctions = [d for d in c.docs if d.kind == "sanction"]
     screened = any("Sanctions :" in (l.get("msg") or "") for l in (c.inv.log or []))
     for d in sorted(sanctions, key=lambda d: (d.homonym_risk != "faible", str(d.date or "")), reverse=False)[:20]:
@@ -341,12 +354,13 @@ def other_sources(c: Context) -> dict:
                      "Relancer l'investigation pour cribler automatiquement les sanctions AMF et les gels des avoirs." if not screened else
                      "Aucune action : criblage automatique sans résultat."),
                     "Sanctions de l'ACPR (banque, assurance) : consultation manuelle pour l'instant.",
-                    "Les co-titulaires de marchés en groupement ne sont pas couverts par la recherche DECP automatique."],
+                    "Les groupements sont couverts par le BOAMP (recherche par nom : vérifier qu'il s'agit bien de la même société)."],
         "liens": [
             {"label": "Fiche RNE (actes et comptes)", "url": f"https://data.inpi.fr/entreprises/{siren}"},
             {"label": "Annuaire des entreprises", "url": f"https://annuaire-entreprises.data.gouv.fr/entreprise/{siren}"},
             {"label": "Marchés publics (DECP)", "url": f"https://data.economie.gouv.fr/explore/dataset/decp-v3-marches-valides/table/?q={siren}"},
             {"label": "AMF (rubrique Sanctions et transactions)", "url": "https://www.amf-france.org/fr"},
+            {"label": "BOAMP (avis de marchés)", "url": f"https://www.boamp.fr/pages/recherche/?q={(root.label if root else '')}"},
             {"label": "ACPR (rubrique Commission des sanctions)", "url": "https://acpr.banque-france.fr/"},
             {"label": "Registre des gels des avoirs", "url": "https://gels-avoirs.dgtresor.gouv.fr/"},
         ],

@@ -171,3 +171,48 @@ class HttpCache(Base):
     status_code: Mapped[int] = mapped_column(Integer)
     body: Mapped[str] = mapped_column(Text)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class User(Base):
+    """Compte utilisateur (connexion par e-mail et mot de passe). L'accès est ouvert tant qu'aucun compte n'existe."""
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    password_hash: Mapped[str] = mapped_column(String(300))
+    is_admin: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Watch(Base):
+    """Entreprise placée sous surveillance : comparée chaque jour à son état de référence."""
+
+    __tablename__ = "watches"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    siren: Mapped[str] = mapped_column(String(9), unique=True, index=True)
+    label: Mapped[str] = mapped_column(String(300))
+    investigation_id: Mapped[str | None] = mapped_column(String(32))
+    emails: Mapped[str] = mapped_column(String(500), default="")  # destinataires des alertes, séparés par des virgules
+    baseline: Mapped[dict] = mapped_column(JSONType, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class Alert(Base):
+    __tablename__ = "alerts"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    watch_id: Mapped[str] = mapped_column(ForeignKey("watches.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    kind: Mapped[str] = mapped_column(String(30))  # dirigeants | procedure | radiation | etat | bodacc
+    severity: Mapped[str] = mapped_column(String(10), default="medium")
+    title: Mapped[str] = mapped_column(String(500))
+    detail: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(Text)
+    read: Mapped[bool] = mapped_column(default=False)
+    emailed: Mapped[bool] = mapped_column(default=False)

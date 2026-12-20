@@ -16,6 +16,9 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
     let detail = res.statusText;
     try {
       const body = await res.json();
+      if (res.status === 401 && body.code === "auth_required" && typeof window !== "undefined" && !window.location.pathname.startsWith("/connexion")) {
+        window.location.href = `/connexion?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+      }
       detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
     } catch {}
     throw new Error(detail || `Erreur ${res.status}`);

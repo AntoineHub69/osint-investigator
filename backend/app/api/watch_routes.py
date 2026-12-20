@@ -1,0 +1,109 @@
+"""Surveillance : entreprises suivies, vérifications et alertes."""
+import re
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..models import Alert, Watch
+from ..services import watch as svc
+
+router = APIRouter(prefix="/api")
+
+
+class WatchCreate(BaseModel):
+    siren: str = Field(pattern=r"^\d{9}$")
+    label: str = Field(default="", max_length=300)
+    emails: str = Field(default="", max_length=500)
+    investigation_id: str | None = None
+
+
+class WatchUpdate(BaseModel):
+    emails: str = Field(default="", max_length=500)
+
+
+def _emails(v: str) -> str:
+    items = [e.strip() for e in re.split(r"[,;\s]+", v or "") if e.strip()]
+    bad = [e for e in items if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e)]
+    if bad:
+        raise HTTPException(422, f"Adresse e-mail invalide : {bad[0]}")
+    return ", ".join(items)
+
+
+def watch_out(w: Watch, unread: int = 0) -> dict:
+    return {"id": w.id, "siren": w.siren, "label": w.label, "emails": w.emails, "investigation_id": w.investigation_id,
+            "created_at": w.created_at, "last_checked_at": w.last_checked_at, "last_error": w.last_error,
+            "dirigeants": list((w.baseline or {}).get("dirigeants", {}).values()), "unread": unread}
+
+
+def alert_out(a: Alert, label: str | None = None) -> dict:
+    return {"id": a.id, "watch_id": a.watch_id, "label": label, "created_at": a.created_at, "kind": a.kind,
+            "severity": a.severity, "title": a.title, "detail": a.detail, "url": a.url, "read": a.read, "emailed": a.emailed}
+
+
+@router.get("/watches")
+def list_watches(db: Session = Depends(get_db)):
+    unread = dict(db.execute(select(Alert.watch_id, func.count()).where(Alert.read.is_(False)).group_by(Alert.watch_id)).all())
+    return [watch_out(w, unread.get(w.id, 0)) for w in db.scalars(select(Watch).order_by(Watch.created_at.desc()))]
+
+
+@router.post("/watches", status_code=201)
+async def create_watch(body: WatchCreate, db: Session = Depends(get_db)):
+    if db.scalar(select(Watch).where(Watch.siren == body.siren)):
+        raise HTTPException(409, "Cette entreprise est déjà surveillée")
+    w = Watch(siren=body.siren, label=body.label or body.siren, emails=_emails(body.emails), investigation_id=body.investigation_id)
+    db.add(w)
+    db.commit()
+    await svc.check_watch(db, w)  # première vérification : fixe l'état de référence
+    return watch_out(w)
+
+
+@router.patch("/watches/{watch_id}")
+def update_watch(watch_id: str, body: WatchUpdate, db: Session = Depends(get_db)):
+    w = db.get(Watch, watch_id) or _404()
+    w.emails = _emails(body.emails)
+    db.commit()
+    return watch_out(w)
+
+
+@router.delete("/watches/{watch_id}", status_code=204)
+def delete_watch(watch_id: str, db: Session = Depends(get_db)):
+    w = db.get(Watch, watch_id) or _404()
+    db.query(Alert).filter(Alert.watch_id == w.id).delete()
+    db.delete(w)
+    db.commit()
+
+
+@router.post("/watches/run")
+async def run_watches(db: Session = Depends(get_db)):
+    """Vérifie toutes les entreprises surveillées (appelé chaque jour par la tâche planifiée)."""
+    return await svc.run_all(db)
+
+
+@router.post("/watches/{watch_id}/check")
+async def check_one(watch_id: str, db: Session = Depends(get_db)):
+    w = db.get(Watch, watch_id) or _404()
+    created = await svc.check_watch(db, w)
+    return {"alertes": len(created), "watch": watch_out(w), "erreur": w.last_error}
+
+
+@router.get("/alerts")
+def list_alerts(unread: bool = False, limit: int = 200, db: Session = Depends(get_db)):
+    labels = dict(db.execute(select(Watch.id, Watch.label)).all())
+    q = select(Alert).order_by(Alert.created_at.desc()).limit(min(limit, 500))
+    if unread:
+        q = q.where(Alert.read.is_(False))
+    return [alert_out(a, labels.get(a.watch_id)) for a in db.scalars(q)]
+
+
+@router.post("/alerts/read-all")
+def read_all(db: Session = Depends(get_db)):
+    db.query(Alert).filter(Alert.read.is_(False)).update({"read": True})
+    db.commit()
+    return {"ok": True}
+
+
+def _404():
+    raise HTTPException(404, "Introuvable")

@@ -22,6 +22,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   if (process.env.API_KEY && !headers.has("x-api-key")) headers.set("x-api-key", process.env.API_KEY);
   // IP réelle du visiteur pour la limitation de débit : dernière entrée ajoutée par l'hébergeur.
   headers.delete("x-osint-client-ip");
+  // Marque les appels venant de l'interface : l'API exige alors une session utilisateur (si des comptes existent)
+  headers.set("x-osint-proxy", "1");
   const xff = req.headers.get("x-forwarded-for");
   const ip = xff ? xff.split(",").pop()!.trim() : req.headers.get("x-real-ip") || "";
   if (ip) headers.set("x-osint-client-ip", ip);

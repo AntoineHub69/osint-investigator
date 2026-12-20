@@ -890,6 +890,16 @@ class Investigator:
         except Exception as exc:  # facultatif : ne bloque jamais l'investigation
             self.db.rollback()
             self.logline(f"Comparaison sectorielle impossible ({type(exc).__name__}: {exc})", "warning")
+        name = clean((root.data.get("identite") or {}).get("nom_raison_sociale")) or root.label
+        if name and not name.startswith(("SIREN ", "Entreprise non diffusible")):
+            res = await self.safe("Marchés publics (BOAMP)", registry.boamp.attributions(name), timeout=60)
+            if res:
+                sid = self.record(res)
+                root.data = {**root.data, "boamp": {**res.data, "source_id": sid}}
+                if res.data["retenus"]:
+                    self.logline(f"BOAMP : {res.data['retenus']} avis d'attribution au nom de « {name} »"
+                                 + (f", dont {res.data['en_groupement']} avec plusieurs titulaires (lots ou groupement)" if res.data["en_groupement"] else ""))
+                self.db.commit()
 
         await self.press_and_judicial(root)
         self.set_progress(85)

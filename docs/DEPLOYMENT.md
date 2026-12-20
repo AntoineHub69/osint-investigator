@@ -52,3 +52,30 @@ Sans IA configurée, la plateforme reste entièrement fonctionnelle (synthèse e
 - **Mémoire** : `MAX_CONCURRENT_INVESTIGATIONS=1` (les suivantes attendent en file), `CONCURRENCY=2` requêtes parallèles par investigation, `MALLOC_ARENA_MAX=2` dans l'image.
 - **IA** : `GROQ_API_KEY` suffit (modèle `LLM_MODEL`, par défaut `llama-3.3-70b-versatile`) ; `LLM_BASE_URL`/`LLM_API_KEY` restent prioritaires si renseignés.
 - **Redémarrage** : une investigation interrompue est marquée « Erreur » et peut être relancée à la main.
+
+
+## Comptes et mot de passe
+
+Sans compte, l'application est ouverte à toute personne qui connaît son adresse. Pour la protéger :
+1. Render → service `osint-api` → *Environment* : ajouter `ADMIN_EMAIL` et `ADMIN_PASSWORD` (10 caractères minimum).
+2. Redéployer : le compte administrateur est créé au démarrage, et l'interface demande alors de se connecter.
+3. *Paramètres* → *Comptes utilisateurs* : créer les comptes des autres personnes (mot de passe à leur communiquer).
+
+Sessions de 14 jours (cookie httpOnly signé avec `API_KEY`), mots de passe hachés (scrypt), 8 tentatives de connexion
+par quart d'heure et par adresse IP. Les appels directs à l'API avec `API_KEY` (tâches planifiées) restent possibles.
+Changer `ADMIN_PASSWORD` ensuite ne modifie pas un compte existant : utiliser *Paramètres* → *Mon compte*.
+
+
+## Surveillance quotidienne et e-mails d'alerte
+
+L'offre gratuite de Render met l'API en veille après 15 minutes : une tâche de fond interne ne tournerait pas.
+La vérification quotidienne est donc lancée par GitHub Actions (gratuit), fichier `.github/workflows/surveillance.yml` :
+1. GitHub → dépôt → *Settings* → *Secrets and variables* → *Actions* → *New repository secret* :
+   `OSINT_API_URL` (adresse publique de `osint-api`) et `OSINT_API_KEY` (valeur de `API_KEY` de `osint-api` sur Render).
+2. Onglet *Actions* → *Surveillance* → *Run workflow* pour un premier essai. Ensuite : chaque jour vers 7 h 15.
+
+Sans ces secrets, la surveillance fonctionne à la demande (bouton « Vérifier maintenant ») et les alertes s'affichent dans l'application.
+
+E-mails (facultatif) : créer un compte gratuit Brevo (300 e-mails/jour), puis renseigner sur `osint-api` :
+`SMTP_HOST=smtp-relay.brevo.com`, `SMTP_USER` et `SMTP_PASSWORD` (identifiants SMTP Brevo), `SMTP_FROM` (expéditeur validé
+dans Brevo) et `PUBLIC_WEB_URL` (adresse de l'interface, pour le lien dans l'e-mail).
