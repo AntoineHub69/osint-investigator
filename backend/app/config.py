@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     rate_ai_per_hour: int = 20
     max_entities: int = 250
     enable_press: bool = True
+    # Lecture des actes et comptes numérisés (OCR Tesseract) : budget par investigation
+    ocr_enabled: bool = True
+    ocr_budget_min: int = 10          # durée maximale cumulée de lecture des PDF par investigation
+    ocr_max_pages: int = 12           # pages numérisées lues par document
+    ocr_docs_per_company: int = 3     # actes lus par société (les plus récents touchant au capital)
 
     @property
     def llm_endpoint(self) -> tuple[str | None, str | None, str]:

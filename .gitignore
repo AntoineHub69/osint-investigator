@@ -6,5 +6,6 @@ node_modules/
 .next/
 frontend/out/
 *.pdf
+!backend/tests/fixtures/*.pdf
 .pytest_cache/
 backend/tests/test.db

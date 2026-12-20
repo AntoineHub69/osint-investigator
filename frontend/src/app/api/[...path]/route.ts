@@ -29,7 +29,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   if (ip) headers.set("x-osint-client-ip", ip);
   headers.delete("x-forwarded-for");
   // Délai maximal : une requête bloquée ne doit jamais figer l'interface (le suivi relance toutes les 2,5 s)
-  const timeoutMs = req.method === "GET" && !path.join("/").endsWith(".pdf") ? 25_000 : 110_000;
+  const p = path.join("/");
+  const timeoutMs = req.method === "GET" && !p.endsWith(".pdf") && !p.endsWith("/pdf") ? 25_000 : 110_000;
   const init: RequestInit = { method: req.method, headers, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
   if (!["GET", "HEAD"].includes(req.method)) init.body = await req.arrayBuffer();
   try {

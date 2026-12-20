@@ -1,8 +1,8 @@
 from collections import Counter
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -410,6 +410,53 @@ def press(inv_id: str, db: Session = Depends(get_db)):
             t[k].sort(key=lambda d: ((d["data"] or {}).get("score", 0), str(d["date"] or "")), reverse=True)
     out = sorted(targets.values(), key=lambda t: (not t["is_root"], t["kind"] != "company", t["label"]))
     return {"cibles": out, "total": len(docs)}
+
+def inpi_document(db: Session, inv_id: str, doc_id: str) -> Document:
+    from ..connectors.inpi import BASE as INPI_BASE
+
+    get_inv(db, inv_id)
+    d = db.get(Document, doc_id)
+    if not d or d.investigation_id != inv_id:
+        raise HTTPException(404, "Document introuvable")
+    if not (d.url or "").startswith(INPI_BASE + "/"):
+        raise HTTPException(400, "Seuls les actes et comptes déposés à l'INPI sont servis ici")
+    if not registry.inpi.is_configured():
+        raise HTTPException(503, "Identifiants INPI non configurés (INPI_USERNAME et INPI_PASSWORD)")
+    return d
+
+
+@router.get("/investigations/{inv_id}/documents/{doc_id}/pdf")
+async def document_pdf(inv_id: str, doc_id: str, db: Session = Depends(get_db)):
+    """PDF d'origine (acte ou comptes INPI) : téléchargé avec les identifiants du serveur et affiché tel quel."""
+    import os
+    import tempfile
+
+    from starlette.background import BackgroundTask
+
+    d = inpi_document(db, inv_id, doc_id)
+    fd, path = tempfile.mkstemp(suffix=".pdf")
+    os.close(fd)
+    try:
+        await registry.inpi.download_pdf(d.url, path)
+    except HttpError as exc:
+        os.unlink(path)
+        raise HTTPException(502, f"INPI : {exc}")
+    except Exception:
+        os.unlink(path)
+        raise
+    name = f"{(d.data or {}).get('id') or d.id}.pdf"
+    return FileResponse(path, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}"'},
+                        background=BackgroundTask(os.unlink, path))
+
+
+@router.post("/investigations/{inv_id}/documents/{doc_id}/read", status_code=202)
+def document_read(inv_id: str, doc_id: str, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Lit un acte ou des comptes à la demande (texte natif ou OCR) ; résultat dans l'onglet Actes."""
+    d = inpi_document(db, inv_id, doc_id)
+    d.data = {**(d.data or {}), "lecture": {"en_cours": True}}
+    db.commit()
+    background.add_task(engine.read_one_document, inv_id, doc_id)
+    return {"statut": "en_cours"}
 
 
 @router.get("/investigations/{inv_id}/sources")

@@ -14,6 +14,7 @@ import FinancialPanel from "@/components/FinancialPanel";
 import SectorPanel from "@/components/SectorPanel";
 import PersonProfile from "@/components/PersonProfile";
 import PressPanel from "@/components/PressPanel";
+import ActsPanel from "@/components/ActsPanel";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
 const BODACC_LIB: Record<string, string> = {
@@ -25,7 +26,7 @@ const BODACC_LIB: Record<string, string> = {
 const TABS = [
   ["synthese", "Synthèse"], ["redflags", "Red flags"], ["carto", "Cartographie"], ["finances", "Finances"],
   ["personnes", "Dirigeants"], ["societes", "Sociétés liées"], ["timeline", "Chronologie"],
-  ["presse", "Presse et web"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
+  ["presse", "Presse et web"], ["actes", "Actes"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
 ] as const;
 
 export default function Page({ params }: { params: Promise<{ id: string }> }) {
@@ -56,7 +57,8 @@ function InvestigationPage({ id }: { id: string }) {
   const { data: graph } = useSWR<any>(tab === "carto" || tab === "personnes" || tab === "societes" ? key("graph") : null, fetcher);
   const { data: fin, mutate: mutateFin } = useSWR<any>(tab === "finances" || tab === "synthese" ? key("financials") : null, fetcher);
   const { data: timeline } = useSWR<any[]>(tab === "timeline" ? key("timeline") : null, fetcher);
-  const { data: docs } = useSWR<any[]>(tab === "documents" ? key("documents") : null, fetcher);
+  const { data: docs, mutate: mutateDocs } = useSWR<any[]>(tab === "documents" ? key("documents") : null, fetcher,
+    { refreshInterval: (d) => (d?.some((x: any) => x.data?.lecture?.en_cours) ? 4000 : 0) });
   const { data: sources } = useSWR<any[]>(tab === "sources" ? key("sources") : null, fetcher);
   const { data: press } = useSWR<any>(tab === "presse" ? key("press") : null, fetcher);
   const { data: hyp } = useSWR<any>(tab === "synthese" ? key("hypotheses") : null, fetcher);
@@ -245,7 +247,8 @@ function InvestigationPage({ id }: { id: string }) {
           {tab === "societes" && graph && <EntityList graph={graph} kind="company" invId={id} />}
           {tab === "timeline" && <div className="card p-6">{timeline ? <Timeline events={timeline} invId={id} /> : "Chargement…"}</div>}
           {tab === "presse" && <PressPanel data={press} invId={id} />}
-          {tab === "documents" && (docs ? <DocumentsTable docs={docs} invId={id} /> : <p>Chargement…</p>)}
+          {tab === "actes" && <ActsPanel lecture={root?.data?.lecture_actes} invId={id} />}
+          {tab === "documents" && (docs ? <DocumentsTable docs={docs} invId={id} onChange={() => { mutateDocs(); mutate(); }} /> : <p>Chargement…</p>)}
           {tab === "sources" && <SourcesTable sources={sources || []} invId={id} />}
           {tab === "journal" && <div className="card p-5"><LogList log={inv.log} /></div>}
         </>

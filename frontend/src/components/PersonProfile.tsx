@@ -189,7 +189,7 @@ const PART_STATUT: Record<string, string> = {
   lu: "Comptes lus",
   confidentiels: "Comptes déposés en confidentialité : non consultables",
   aucun_compte: "Aucun compte déposé à l'INPI",
-  scanne: "Comptes numérisés (image) : texte illisible sans reconnaissance de caractères",
+  scanne: "Comptes numérisés (image) : rien de lisible avec certitude par OCR ; passages éventuels dans l'onglet Actes",
   illisible: "Document illisible",
   indisponible: "INPI indisponible au moment de la collecte",
 };
