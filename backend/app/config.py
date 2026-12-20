@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     # Clé d'accès simple à l'API (optionnelle). Si définie, toutes les routes /api exigent
     # l'en-tête "X-API-Key". Recommandé dès que l'application est exposée sur Internet.
     api_key: str | None = None
+    # Comptes utilisateurs : premier administrateur créé au démarrage (voir app/auth.py)
+    admin_email: str | None = None
+    admin_password: str | None = None
+    auth_secret: str | None = None  # clé de signature des sessions (API_KEY par défaut)
 
     # Cache HTTP des connecteurs (secondes)
     http_cache_ttl: int = 86400

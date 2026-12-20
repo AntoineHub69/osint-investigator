@@ -72,7 +72,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 
 ## Plateforme
 - ✅ Docker Compose, blueprint Render, tests automatisés (9)
-- ⏳ Authentification multi-utilisateurs · ⏳ file de tâches dédiée · ⏳ migrations Alembic · ✅ CI GitHub Actions (tests backend + build frontend)
+- ✅ Comptes protégés par mot de passe (administrateur créé par ADMIN_EMAIL / ADMIN_PASSWORD, gestion des comptes dans Paramètres) · ⏳ file de tâches dédiée · ⏳ migrations Alembic · ✅ CI GitHub Actions (tests backend + build frontend)
 
 
 ## Audit des comptes et actes déposés (INPI RNE)

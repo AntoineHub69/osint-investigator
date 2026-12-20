@@ -52,3 +52,15 @@ Sans IA configurée, la plateforme reste entièrement fonctionnelle (synthèse e
 - **Mémoire** : `MAX_CONCURRENT_INVESTIGATIONS=1` (les suivantes attendent en file), `CONCURRENCY=2` requêtes parallèles par investigation, `MALLOC_ARENA_MAX=2` dans l'image.
 - **IA** : `GROQ_API_KEY` suffit (modèle `LLM_MODEL`, par défaut `llama-3.3-70b-versatile`) ; `LLM_BASE_URL`/`LLM_API_KEY` restent prioritaires si renseignés.
 - **Redémarrage** : une investigation interrompue est marquée « Erreur » et peut être relancée à la main.
+
+
+## Comptes et mot de passe
+
+Sans compte, l'application est ouverte à toute personne qui connaît son adresse. Pour la protéger :
+1. Render → service `osint-api` → *Environment* : ajouter `ADMIN_EMAIL` et `ADMIN_PASSWORD` (10 caractères minimum).
+2. Redéployer : le compte administrateur est créé au démarrage, et l'interface demande alors de se connecter.
+3. *Paramètres* → *Comptes utilisateurs* : créer les comptes des autres personnes (mot de passe à leur communiquer).
+
+Sessions de 14 jours (cookie httpOnly signé avec `API_KEY`), mots de passe hachés (scrypt), 8 tentatives de connexion
+par quart d'heure et par adresse IP. Les appels directs à l'API avec `API_KEY` (tâches planifiées) restent possibles.
+Changer `ADMIN_PASSWORD` ensuite ne modifie pas un compte existant : utiliser *Paramètres* → *Mon compte*.

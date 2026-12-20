@@ -4,10 +4,11 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from .api.auth_routes import router as auth_router
 from .api.routes import router
 from .config import get_settings
 from .db import init_db
-from . import ratelimit
+from . import auth, ratelimit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 settings = get_settings()
@@ -36,6 +37,12 @@ async def api_key_guard(request: Request, call_next):
     if settings.api_key and request.url.path != "/api/health" and key != settings.api_key:
         return JSONResponse({"detail": "Clé d'API invalide ou absente"}, status_code=401)
     trusted = bool(settings.api_key) and key == settings.api_key
+    via_ui = request.headers.get("x-osint-proxy") == "1" and trusted
+    if request.url.path not in auth.PUBLIC_PATHS and auth.users_exist() and (via_ui or not trusted):
+        user = auth.current_user(request)
+        if not user:
+            return JSONResponse({"detail": "Connexion requise", "code": "auth_required"}, status_code=401)
+        request.state.user = user
     blocked = ratelimit.check(request, trusted)
     if blocked:
         msg, retry = blocked
@@ -49,11 +56,13 @@ async def startup():
     from .services.investigation import launch, resume_interrupted
 
     init_db()
+    auth.bootstrap_admin()
     for inv_id in resume_interrupted():  # investigations qui attendaient leur tour
         launch(inv_id)
 
 
 app.include_router(router)
+app.include_router(auth_router)
 
 
 @app.get("/")

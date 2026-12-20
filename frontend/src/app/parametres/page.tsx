@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { API_URL, fetcher } from "@/lib/api";
+import AccountsPanel from "@/components/AccountsPanel";
 
 export default function Parametres() {
   const [key, setKey] = useState("");
@@ -11,6 +12,7 @@ export default function Parametres() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <h1 className="text-2xl font-semibold">Paramètres</h1>
+      <AccountsPanel />
       <div className="card space-y-3 p-5">
         <h2 className="font-semibold">Connexion à l'API</h2>
         <p className="text-sm text-slate-600">API : <code>{API_URL || "proxy intégré (/api)"}</code> — {error ? <span className="text-red-600">injoignable</span> : data ? <span className="text-emerald-700">opérationnelle</span> : "…"}</p>
