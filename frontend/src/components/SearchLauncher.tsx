@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, Loader2, Play } from "lucide-react";
+import { Search, Loader2, Play, Building2, UserRound } from "lucide-react";
 import { api } from "@/lib/api";
+import PersonSearch from "@/components/PersonSearch";
 
 type Hit = {
   siren: string;
@@ -23,6 +24,7 @@ export default function SearchLauncher({ large = false }: { large?: boolean }) {
   const [depth, setDepth] = useState(2);
   const [press, setPress] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<"company" | "person">("company");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -63,8 +65,41 @@ export default function SearchLauncher({ large = false }: { large?: boolean }) {
 
   const isSiren = /^\d{9}(\d{5})?$/.test(q.replace(/\s/g, ""));
 
+  const modeSwitch = (
+    <div className="mb-2 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-sm">
+      {([["company", "Entreprise", Building2], ["person", "Personne", UserRound]] as const).map(([k, label, Icon]) => (
+        <button key={k} type="button" onClick={() => { setMode(k); setDepth(k === "person" ? 1 : 2); }}
+          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${mode === k ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"}`}>
+          <Icon className="h-4 w-4" /> {label}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (mode === "person") {
+    return (
+      <div className="w-full">
+        {modeSwitch}
+        <PersonSearch depth={depth} press={press} />
+        <div className="mt-1 flex flex-wrap items-center gap-4 px-1 text-xs text-slate-500">
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={press} onChange={(e) => setPress(e.target.checked)} /> Recherche presse
+          </label>
+          <label className="flex items-center gap-1.5">Cascade
+            <select value={Math.min(depth, 2)} onChange={(e) => setDepth(Number(e.target.value))}
+              className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5">
+              <option value={1}>1 : ses sociétés et leurs codirigeants</option>
+              <option value={2}>2 : + mandats des codirigeants</option>
+            </select>
+          </label>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="w-full">
+      {modeSwitch}
       <form
         onSubmit={(e) => {
           e.preventDefault();

@@ -50,6 +50,22 @@ class AnnuaireConnector(Connector):
         res, payload = await get_json(f"{BASE}/search", params=params)
         return ConnectorResult.from_http(self, res, payload.get("results", []), payload=_trim(payload))
 
+    async def search_person_all(
+        self, nom: str, prenoms: str | None = None, date_naissance: str | None = None, max_pages: int = 4
+    ) -> ConnectorResult:
+        """Toutes les sociétés (actives et cessées) où la personne figure comme dirigeant, sur plusieurs pages.
+        Les dirigeants proviennent du Registre national des entreprises (INPI), repris par l'Annuaire."""
+        first = await self.search_person(nom, prenoms, date_naissance, page=1)
+        results = list(first.data)
+        total_pages = (first.payload or {}).get("total_pages") or 1
+        for page in range(2, min(total_pages, max_pages) + 1):
+            more = await self.search_person(nom, prenoms, date_naissance, page=page)
+            results.extend(more.data)
+        first.data = results
+        first.payload = {**(first.payload or {}), "pages_lues": min(total_pages, max_pages),
+                         "sirens": [r.get("siren") for r in results]}
+        return first
+
     async def near_point(self, lat: float, lon: float, radius_km: float = 0.05, page: int = 1) -> ConnectorResult:
         params = {"lat": lat, "long": lon, "radius": radius_km, "per_page": 25, "page": page}
         res, payload = await get_json(f"{BASE}/near_point", params=params)

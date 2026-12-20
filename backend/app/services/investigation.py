@@ -79,7 +79,7 @@ class Investigator:
 
     async def complementary_checks(self, root: Entity):
         """Vérifications ciblées : marchés publics (DECP) et sanctions personnelles des dirigeants (BODACC)."""
-        res = await self.safe("Marchés publics (DECP)", registry.decp.marches(root.siren), timeout=60)
+        res = await self.safe("Marchés publics (DECP)", registry.decp.marches(root.siren), timeout=60) if root.siren else None
         if res:
             sid = self.record(res)
             root.data = {**root.data, "decp": {**res.data, "source_id": sid}}
@@ -89,16 +89,19 @@ class Investigator:
         rels = list(self.db.scalars(select(Relation).where(Relation.investigation_id == self.inv.id,
                                                            Relation.kind.in_(("dirigeant", "ancien_dirigeant")))))
         by_id = {e.id: e for e in self.entities.values()}
-        persons = sorted({r.source_id for r in rels if by_id.get(r.source_id) and by_id[r.source_id].kind == "person"},
-                         key=lambda pid: (not any(r.source_id == pid and r.target_id == root.id for r in rels), by_id[pid].label))[:12]
+        persons = sorted({r.source_id for r in rels if by_id.get(r.source_id) and by_id[r.source_id].kind == "person"} |
+                         ({root.id} if root.kind == "person" else set()),
+                         key=lambda pid: (pid != root.id, not any(r.source_id == pid and r.target_id == root.id for r in rels),
+                                          by_id[pid].label))[:12]
         found = []
         for pid in persons:
             p = by_id[pid]
             d = p.data or {}
             if not d.get("nom"):
                 continue
+            is_root = pid == root.id
             res = await self.safe(f"Sanctions BODACC {p.label}", registry.bodacc.personal_sanctions(d.get("nom"), d.get("prenoms")),
-                                  timeout=LINKED_STEP_TIMEOUT, breaker=True)
+                                  timeout=STEP_TIMEOUT if is_root else LINKED_STEP_TIMEOUT, breaker=not is_root)
             if res and res.data:
                 sid = self.record(res)
                 companies = [by_id[r.target_id].label for r in rels if r.source_id == pid and r.target_id in by_id]
@@ -256,8 +259,9 @@ class Investigator:
     async def fetch_company(self, siren: str, depth: int) -> dict:
         """Collecte concurrente (Annuaire, ratios, BODACC) ; l'écriture en base reste séquentielle."""
         full = depth == 0
-        # Sociétés liées : délai court et disjoncteur ; la racine garde le délai long
-        kw = {} if full else {"timeout": LINKED_STEP_TIMEOUT, "breaker": True}
+        # Sociétés liées : délai court et disjoncteur ; la racine (et, pour une personne, ses propres sociétés) garde le délai long
+        primary = full or (self.options.get("mode") == "person" and depth == 1)
+        kw = {} if primary else {"timeout": LINKED_STEP_TIMEOUT, "breaker": True}
         tasks = {
             "annuaire": self.safe(f"Annuaire {siren}", registry.annuaire.get_company(siren), **kw),
             "ratios": self.safe(f"Ratios financiers {siren}", registry.ratios.financials(siren), **kw),
@@ -586,6 +590,22 @@ class Investigator:
         self.logline(f"Adresse du siège partagée avec {total} autre(s) société(s) (rayon 50 m, adresse identique)")
 
     async def press_and_judicial(self, root: Entity):
+        if root.kind == "person":
+            # Personne : presse seulement (les décisions de justice sont pseudonymisées pour les personnes physiques)
+            if self.options["press"] and self.settings.enable_press:
+                res = await self.safe(f"Presse « {root.label} »", registry.gdelt.search(root.label, max_records=30), timeout=60)
+                if res:
+                    sid = self.record(res)
+                    ctx = [c.label for c in self.entities.values() if c.kind == "company"][:10]
+                    for art in res.data:
+                        self.db.add(Document(
+                            investigation_id=self.inv.id, entity_id=root.id, kind="presse", title=(art["title"] or "")[:500],
+                            url=art["url"], date=to_date(art["date"]), publisher=art["publisher"], excerpt=None,
+                            qualification=art["qualification"], homonym_risk=homonym_risk(root.label, art["title"] or "", ctx),
+                            data={"keywords": art["keywords"], "langue": art["language"], "requete": root.label}, source_id=sid,
+                        ))
+            self.db.commit()
+            return
         ident = (root.data or {}).get("identite") or {}
         name = clean(ident.get("nom_raison_sociale")) or clean(ident.get("nom_complet")) or root.label
         if is_masked(name) or name.startswith("Entreprise non diffusible"):
@@ -743,44 +763,8 @@ class Investigator:
         root.data = {**root.data, "audit_documents": audits}
         self.db.flush()
 
-    # ------------------------------------------------------------------ orchestration
-    async def run(self):
-        from .ai import summarize_investigation
-        from .redflags import detect_red_flags
-
-        inv = self.inv
-        inv.status, inv.progress, inv.error = "running", 1, None
-        inv.options = {**(inv.options or {}), "_version": current_version()}
-        inv.log = []
-        for model in (RedFlag, Document, Event, Financial, Relation, Entity, SourceRecord):
-            self.db.execute(delete(model).where(model.investigation_id == inv.id))
-        self.db.commit()
-        self.logline(f"Démarrage de l'investigation « {inv.query} » (profondeur {self.max_depth})")
-
-        siren = await self.resolve_root()
-        if not siren:
-            raise RuntimeError(f"Aucune entreprise trouvée pour « {inv.query} »")
-        inv.root_siren = siren
-        self.db.commit()
-
-        await self.process_company(siren, 0)
-        root = self.entities.get(company_key(siren))
-        if root is None or (root.data or {}).get("collecte_incomplete"):
-            raise RuntimeError(f"Annuaire des entreprises indisponible pour le SIREN {siren} : réessayez dans quelques minutes")
-        if (root.data or {}).get("introuvable"):
-            raise RuntimeError(f"SIREN {siren} introuvable dans l'Annuaire des entreprises")
-        root.is_root = True
-        inv.title = f"{root.label} ({siren})"
-        self.set_progress(15)
-
-        await self.optional_registries(root)
-        self.set_progress(25)
-
-        if self.options["shared_address"]:
-            await self.shared_address(root)
-        self.set_progress(30)
-
-        # Cascade : personnes puis sociétés liées, niveau par niveau
+    async def cascade(self) -> float:
+        """Parcours en largeur : mandats des personnes, puis sociétés liées, niveau par niveau."""
         level = 0
         started = time.monotonic()
         span = 40 / (self.max_depth + 1)  # part de la barre de progression par niveau
@@ -870,6 +854,181 @@ class Investigator:
             if len(self.entities) >= self.settings.max_entities:
                 self.logline(f"Plafond de {self.settings.max_entities} entités atteint : cascade arrêtée", "warning")
                 break
+        return started
+
+    # ------------------------------------------------------------------ investigation sur une personne
+    async def run_person(self):
+        """Racine = personne physique. Mandats au RNE (via l'Annuaire), mandats passés publiés au BODACC,
+        puis cascade sur ses sociétés, sanctions personnelles, détection d'anomalies et fiche personne."""
+        from .ai import summarize_investigation
+        from .person import birth_label, build_profile, identities, same_person_name
+        from .redflags import detect_red_flags
+
+        inv = self.inv
+        p = self.options.get("person") or {}
+        nom, prenoms = (p.get("nom") or "").strip(), (p.get("prenoms") or "").strip() or None
+        birth = (p.get("date_naissance") or "").strip()[:7] or None
+        if not nom:
+            raise RuntimeError("Nom de la personne manquant")
+        label = person_label(nom, prenoms)
+        root, _ = self.upsert_entity("person", person_key(nom, prenoms, birth), label, 0, None, is_root=True)
+        root.data = {"nom": nom.upper(), "prenoms": prenoms, "date_de_naissance": birth, "origine": "Recherche par nom"}
+        root.expanded = True
+        self.seen_persons.add(root.key)
+        inv.title = label + (f", né(e) en {birth_label(birth)}" if birth else " (date de naissance non précisée)")
+        self.db.commit()
+        if not birth:
+            self.logline("Date de naissance non précisée : risque d'homonymie élevé, les mandats de personnes "
+                         "différentes portant le même nom peuvent être mélangés", "warning")
+
+        # 1. Mandats au Registre national des entreprises (dirigeants repris par l'Annuaire)
+        res = await self.safe(f"Mandats de {label}", registry.annuaire.search_person_all(nom, prenoms, birth))
+        if res is None:
+            raise RuntimeError("Annuaire des entreprises indisponible : réessayez dans quelques minutes")
+        sid = self.record(res)
+        if birth:  # autres identités portant le même nom (pour signaler l'homonymie)
+            others = await self.safe(f"Homonymes de {label}", registry.annuaire.search_person_all(nom, prenoms, None, max_pages=2),
+                                     timeout=LINKED_STEP_TIMEOUT)
+            groups = identities(others.data, nom, prenoms) if others else []
+        else:
+            groups = identities(res.data, nom, prenoms)
+        root.data = {**root.data, "identites_homonymes": [
+            {k: g[k] for k in ("label", "date_de_naissance", "naissance", "nb_societes", "nb_actives", "communes")} for g in groups]}
+        confirmed: set[str] = set()
+        for company in res.data:
+            siren = company.get("siren")
+            match = next((dg for dg in company.get("dirigeants") or [] if dg.get("type_dirigeant") == "personne physique"
+                          and same_person_name(dg, nom, prenoms)
+                          and (not birth or (dg.get("date_de_naissance") or "")[:7] == birth)), None)
+            if not match or not siren:
+                continue
+            other, created = self.upsert_entity("company", company_key(siren), company.get("nom_complet") or siren, 1, sid, siren=siren)
+            if not other:
+                break
+            other.data = {**(other.data or {}), "profil_mandat": {
+                k: company.get(k) for k in ("date_creation", "etat_administratif", "date_fermeture", "nom_complet")}}
+            self.add_relation(root, other, "dirigeant", match.get("qualite") or "Dirigeant", sid,
+                              identite_confirmee=bool(birth), naissance_registre=(match.get("date_de_naissance") or "")[:7] or None)
+            confirmed.add(siren)
+            if created and self.max_depth >= 1:
+                self.queue.append((siren, 1))
+        self.logline(f"Registre national des entreprises : {len(confirmed)} mandat(s) au nom de {label}"
+                     + (f" né(e) en {birth_label(birth)}" if birth else "")
+                     + (f" ; {len(groups)} identité(s) différente(s) portent ce nom" if len(groups) > 1 else ""))
+        self.set_progress(15)
+
+        # 2. Mandats passés publiés au BODACC (compositions depuis 2008)
+        res = await self.safe(f"BODACC – mentions de {label}", registry.bodacc.person_mentions(nom, prenoms), timeout=STEP_TIMEOUT)
+        if res and res.data:
+            sid = self.record(res)
+            by_siren: dict[str, list[dict]] = {}
+            for m in res.data:
+                for siren in m["registre"][:1]:
+                    by_siren.setdefault(siren, []).append(m)
+            added = 0
+            for siren, ms in sorted(by_siren.items(), key=lambda kv: -len(kv[1])):
+                ms.sort(key=lambda m: m.get("date") or "")
+                roles = sorted({m["fonction"] for m in ms if m.get("fonction")})
+                info = {"premiere_mention": ms[0].get("date"), "derniere_mention": ms[-1].get("date"),
+                        "dernier_statut": ms[-1].get("statut"),
+                        "extraits": [{"date": m.get("date"), "texte": m.get("extrait"), "url": m.get("url")} for m in ms[-3:]]}
+                ent = self.entities.get(company_key(siren))
+                if siren in confirmed and ent:
+                    rel = self.db.scalar(select(Relation).where(Relation.investigation_id == inv.id, Relation.source_id == root.id,
+                                                                Relation.target_id == ent.id, Relation.kind == "dirigeant"))
+                    if rel:
+                        rel.data = {**(rel.data or {}), **info}
+                        if sid not in rel.source_ids:
+                            rel.source_ids = [*rel.source_ids, sid]
+                    continue
+                if added >= 40:
+                    continue
+                other, created = self.upsert_entity("company", company_key(siren), ms[-1].get("denomination") or siren, 1, sid, siren=siren)
+                if not other:
+                    break
+                self.add_relation(root, other, "ancien_dirigeant", (", ".join(roles) or "Mention") + " – selon BODACC", sid,
+                                  identite_confirmee=False, **info)
+                added += 1
+                if created and self.max_depth >= 1:
+                    self.queue.append((siren, 1))
+            self.logline(f"BODACC : {len(res.data)} mention(s) dans des compositions publiées, {added} société(s) supplémentaire(s) "
+                         "(mandats passés probables, à confirmer : le BODACC ne publie pas la date de naissance)")
+        self.db.commit()
+        self.set_progress(30)
+
+        # 3. Cascade sur les sociétés de la personne (profil, comptes, procédures, codirigeants…)
+        started = await self.cascade()
+        self.db.commit()
+        self.log_source_stats(started)
+        self.set_progress(72)
+
+        # 4. Interdictions de gérer, faillites personnelles, sanctions AMF, gels des avoirs
+        await self.complementary_checks(root)
+        try:
+            from .sanctions import screen
+            found = await screen(self, root)
+            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs), "
+                         f"{found['amf'] + found['gels']} correspondance(s)", "warning" if found['amf'] + found['gels'] else "info")
+        except Exception as exc:
+            self.db.rollback()
+            self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
+        await self.press_and_judicial(root)
+        self.set_progress(85)
+
+        flags = detect_red_flags(self.db, inv)
+        self.logline(f"{len(flags)} signal(aux) d'alerte détecté(s)")
+        root.data = {**root.data, "profil_personne": build_profile(self.db, inv, root)}
+        self.db.commit()
+        self.set_progress(92)
+
+        summary, engine = await summarize_investigation(self.db, inv)
+        inv.summary, inv.summary_engine = summary, engine
+        inv.status, inv.progress = "done", 100
+        inv.finished_at = datetime.now(timezone.utc)
+        self.logline("Investigation terminée")
+        self.db.commit()
+
+    # ------------------------------------------------------------------ orchestration
+    async def run(self):
+        from .ai import summarize_investigation
+        from .redflags import detect_red_flags
+
+        inv = self.inv
+        inv.status, inv.progress, inv.error = "running", 1, None
+        inv.options = {**(inv.options or {}), "_version": current_version()}
+        inv.log = []
+        for model in (RedFlag, Document, Event, Financial, Relation, Entity, SourceRecord):
+            self.db.execute(delete(model).where(model.investigation_id == inv.id))
+        self.db.commit()
+        self.logline(f"Démarrage de l'investigation « {inv.query} » (profondeur {self.max_depth})")
+        if self.options.get("mode") == "person":
+            await self.run_person()
+            return
+
+        siren = await self.resolve_root()
+        if not siren:
+            raise RuntimeError(f"Aucune entreprise trouvée pour « {inv.query} »")
+        inv.root_siren = siren
+        self.db.commit()
+
+        await self.process_company(siren, 0)
+        root = self.entities.get(company_key(siren))
+        if root is None or (root.data or {}).get("collecte_incomplete"):
+            raise RuntimeError(f"Annuaire des entreprises indisponible pour le SIREN {siren} : réessayez dans quelques minutes")
+        if (root.data or {}).get("introuvable"):
+            raise RuntimeError(f"SIREN {siren} introuvable dans l'Annuaire des entreprises")
+        root.is_root = True
+        inv.title = f"{root.label} ({siren})"
+        self.set_progress(15)
+
+        await self.optional_registries(root)
+        self.set_progress(25)
+
+        if self.options["shared_address"]:
+            await self.shared_address(root)
+        self.set_progress(30)
+
+        started = await self.cascade()
         self.db.commit()
         self.log_source_stats(started)
         self.set_progress(72)
@@ -1018,6 +1177,9 @@ def finalize_partial(db: Session, inv: Investigation, reason: str) -> None:
         root = db.scalar(select(Entity).where(Entity.investigation_id == inv.id, Entity.is_root.is_(True)))
         if root:
             detect_red_flags(db, inv)
+            if root.kind == "person":
+                from .person import build_profile
+                root.data = {**(root.data or {}), "profil_personne": build_profile(db, inv, root)}
             inv.summary = deterministic_summary(build_context(db, inv)) + f"\n\nRésultats PARTIELS : {reason}."
             inv.summary_engine = "règles (résultats partiels)"
             inv.status = "done"
