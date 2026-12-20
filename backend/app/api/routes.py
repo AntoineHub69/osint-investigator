@@ -303,7 +303,26 @@ def financials(inv_id: str, entity_id: str | None = None, db: Session = Depends(
         .where(Entity.investigation_id == inv_id).group_by(Entity.id, Entity.label)
     ).all()
     return {"entity": entity_out(e), "analysis": financial.analyze(fins, (e.data or {}).get("identite")),
+            "benchmark": (e.data or {}).get("benchmark"),
             "entities_with_financials": [{"id": p[0], "label": p[1], "exercices": p[2]} for p in peers]}
+
+
+@router.post("/investigations/{inv_id}/benchmark")
+async def compute_benchmark(inv_id: str, entity_id: str | None = None, db: Session = Depends(get_db)):
+    from ..services.benchmark import benchmark_entity
+
+    get_inv(db, inv_id)
+    e = db.get(Entity, entity_id) if entity_id else db.scalar(
+        select(Entity).where(Entity.investigation_id == inv_id, Entity.is_root.is_(True)))
+    if not e or e.investigation_id != inv_id or e.kind != "company":
+        raise HTTPException(404, "Société introuvable")
+    try:
+        bench = await benchmark_entity(db, e)
+    except HttpError as exc:
+        raise HTTPException(502, f"Source indisponible : {exc}")
+    if not bench:
+        raise HTTPException(422, "Comparaison impossible : code NAF ou comptes publics absents")
+    return bench
 
 
 @router.get("/investigations/{inv_id}/timeline")

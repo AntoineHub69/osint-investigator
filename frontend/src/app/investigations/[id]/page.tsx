@@ -11,6 +11,7 @@ import { useAction } from "@/lib/useAction";
 import NonDiffusible from "@/components/NonDiffusible";
 import GraphView from "@/components/GraphView";
 import FinancialPanel from "@/components/FinancialPanel";
+import SectorPanel from "@/components/SectorPanel";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
 const BODACC_LIB: Record<string, string> = {
@@ -51,7 +52,7 @@ function InvestigationPage({ id }: { id: string }) {
   const key = (p: string) => (done ? `/api/investigations/${id}/${p}` : null);
   const { data: flags } = useSWR<any[]>(key("redflags"), fetcher);
   const { data: graph } = useSWR<any>(tab === "carto" || tab === "personnes" || tab === "societes" ? key("graph") : null, fetcher);
-  const { data: fin } = useSWR<any>(tab === "finances" || tab === "synthese" ? key("financials") : null, fetcher);
+  const { data: fin, mutate: mutateFin } = useSWR<any>(tab === "finances" || tab === "synthese" ? key("financials") : null, fetcher);
   const { data: timeline } = useSWR<any[]>(tab === "timeline" ? key("timeline") : null, fetcher);
   const { data: docs } = useSWR<any[]>(tab === "documents" ? key("documents") : null, fetcher);
   const { data: sources } = useSWR<any[]>(tab === "sources" ? key("sources") : null, fetcher);
@@ -207,7 +208,12 @@ function InvestigationPage({ id }: { id: string }) {
           )}
 
           {tab === "carto" && (graph ? <GraphView graph={graph} onSelect={onSelect} /> : <p>Chargement du graphe…</p>)}
-          {tab === "finances" && <FinancialPanel analysis={fin?.analysis} />}
+          {tab === "finances" && (
+            <div className="space-y-6">
+              <FinancialPanel analysis={fin?.analysis} />
+              {fin?.analysis?.series?.length > 0 && <SectorPanel invId={id} benchmark={fin?.benchmark} onDone={() => mutateFin()} />}
+            </div>
+          )}
           {tab === "personnes" && graph && <EntityList graph={graph} kind="person" invId={id} />}
           {tab === "societes" && graph && <EntityList graph={graph} kind="company" invId={id} />}
           {tab === "timeline" && <div className="card p-6">{timeline ? <Timeline events={timeline} invId={id} /> : "Chargement…"}</div>}

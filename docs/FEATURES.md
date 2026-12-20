@@ -36,6 +36,9 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ 5 derniers exercices : CA, marge brute, EBE, EBIT, résultat net, marges, endettement, autonomie financière,
   liquidité, BFR, délais clients/fournisseurs, CAF, effectifs, CA par salarié, TCAM
 - ✅ Comparaison pluriannuelle, graphiques, bilans sociaux / consolidés non mélangés, détection de doublons de source
+- ✅ Tendances pluriannuelles : sens de chaque indicateur (hausse/baisse continue ou irrégulière), lecture favorable/défavorable
+- ✅ Comparaison sectorielle : sociétés actives de même NAF et de taille voisine (Annuaire), derniers comptes publics (ratios INPI/BCE),
+  CA entre 1/5 et 5 fois celui de la cible ; médiane, quartiles et position pour 10 ratios ; minimum 8 comparables
 - 🟡 Montants absolus de capitaux propres / trésorerie / dette (PDF INPI)
 
 ## E. Cartographie

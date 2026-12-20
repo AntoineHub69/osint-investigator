@@ -3,6 +3,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, CartesianGrid, LineChart, Line, ReferenceLine,
 } from "recharts";
 import { eur, pct } from "@/lib/api";
+import { TrendsBlock } from "@/components/SectorPanel";
 
 const C = { s1: "#257de0", s2: "#f47230", s3: "#00b894" };
 const axis = { fontSize: 11, fill: "#64748b" };
@@ -54,6 +55,8 @@ export default function FinancialPanel({ analysis }: { analysis: any }) {
         TCAM du CA : {pct(analysis.tcam_ca)}
         {analysis.ca_par_salarie_estime ? ` · CA par salarié estimé : ${eur(analysis.ca_par_salarie_estime)}` : ""}
       </div>
+
+      <TrendsBlock tendances={analysis.tendances} unites={analysis.unites} />
 
       <div className="grid gap-6 xl:grid-cols-2">
         <div className="card p-4">
