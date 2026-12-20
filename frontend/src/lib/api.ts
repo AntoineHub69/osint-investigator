@@ -19,7 +19,9 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
       if (res.status === 401 && body.code === "auth_required" && typeof window !== "undefined" && !window.location.pathname.startsWith("/connexion")) {
         window.location.href = `/connexion?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
       }
-      detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+      detail = typeof body.detail === "string" ? body.detail
+        : Array.isArray(body.detail) ? "Saisie invalide : vérifiez les champs du formulaire."
+        : "Erreur inattendue du serveur. Réessayez dans un instant.";
     } catch {}
     throw new Error(detail || `Erreur ${res.status}`);
   }

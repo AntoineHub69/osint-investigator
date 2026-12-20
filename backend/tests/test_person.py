@@ -138,3 +138,32 @@ def test_person_search_endpoint():
     assert r.status_code == 200, r.text
     ids = r.json()["identites"]
     assert ids[0]["naissance"] == "juillet 1959" and ids[0]["nb_societes"] == 3
+
+
+def test_parse_birth_natural_inputs():
+    import pytest
+
+    from app.services.person import parse_birth
+
+    for txt in ("Juillet 1959", "juillet 1959", "juil. 1959", "07/1959", "7/1959", "1959-07", "12/07/1959", "07-1959", "1er juillet 1959"):
+        assert parse_birth(txt) == "1959-07", txt
+    assert parse_birth("1959") == "1959"
+    assert parse_birth("") is None and parse_birth(None) is None
+    for bad in ("hier", "13/1959", "juillet", "59"):
+        with pytest.raises(ValueError):
+            parse_birth(bad)
+
+
+def test_person_search_accepts_french_month():
+    from app.main import app
+
+    with respx.mock(assert_all_called=False) as router:
+        _mock(router)
+        client = TestClient(app)
+        ok = client.get("/api/persons/search", params={"nom": "Chabassol", "prenom": "Christophe", "date_naissance": "Juillet 1959"})
+        bad = client.get("/api/persons/search", params={"nom": "Chabassol", "date_naissance": "n'importe quoi"})
+    if ok.status_code == 401:
+        return
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["identites"][0]["naissance"] == "juillet 1959"
+    assert bad.status_code == 422 and "juillet 1959" in bad.json()["detail"]
