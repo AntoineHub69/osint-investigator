@@ -118,6 +118,51 @@ def _excerpt(text: str, m: re.Match, width: int = 160) -> str:
     return ("…" if a else "") + text[a:b].strip() + ("…" if b < len(text) else "")
 
 
+PARTICIPATION_HEAD = re.compile(r"filiales et participations|liste des filiales|titres de participation|participations? detenues?|"
+                                r"inventaire des titres|societes? (?:liees|apparentees)|entreprises liees")
+SIREN_RE = re.compile(r"(?<![\d])(\d{3}[ .]?\d{3}[ .]?\d{3})(?![\d])")
+LEGAL_FORM = re.compile(r"\b(SAS|SASU|SARL|EURL|SCI|SNC|SCA|SC|SA|SCP|SELARL|SELAS|GIE|HOLDING|FINANCIERE|SOCIETE|STE)\b")
+
+
+def luhn_ok(num: str) -> bool:
+    """Un SIREN valide respecte la clé de Luhn : écarte la plupart des montants à 9 chiffres."""
+    total = 0
+    for i, ch in enumerate(reversed(num)):
+        d = int(ch) * (2 if i % 2 else 1)
+        total += d - 9 if d > 9 else d
+    return total % 10 == 0
+
+
+def find_participations(pages: list[str]) -> dict:
+    """Pages évoquant les filiales et participations : SIREN cités et lignes ressemblant à des dénominations.
+    Ce sont des candidats : le rapprochement avec le registre se fait ensuite (SIREN ou nom exact)."""
+    hits, sirens, names = [], [], []
+    for i, raw in enumerate(pages):
+        t = _norm(raw or "")
+        m = PARTICIPATION_HEAD.search(t)
+        if not m:
+            continue
+        hits.append({"page": i + 1, "extrait": _excerpt(t, m, 220)})
+        block = (raw or "") + "\n" + (pages[i + 1] if i + 1 < len(pages) else "")
+        for sm in SIREN_RE.finditer(block):
+            num = re.sub(r"\D", "", sm.group(1))
+            if num not in sirens and not num.startswith("000") and luhn_ok(num):
+                sirens.append(num)
+        for line in block.splitlines():
+            line = re.sub(r"\s+", " ", line).strip(" .:;-")
+            if not 3 <= len(line) <= 80:
+                continue
+            words = [w for w in re.findall(r"[A-Za-zÀ-ÿ&'\-]+", line) if len(w) > 1]
+            upper = [w for w in words if w.isupper()]
+            if len(upper) >= 1 and LEGAL_FORM.search(line.upper()) and len(upper) >= len(words) / 2:
+                name = re.split(r"\s{2,}|\s\d", line)[0].strip(" .:;-")
+                if len(name) >= 3 and name not in names:
+                    names.append(name)
+        if len(hits) >= 6:
+            break
+    return {"pages": hits, "sirens": sirens[:30], "noms": names[:30]}
+
+
 def analyze_pdf_text(pages: list[str]) -> dict:
     """Recherche les marqueurs dans le texte extrait (page par page)."""
     found: dict[str, list] = {k: [] for k in PATTERNS}
@@ -140,6 +185,7 @@ def analyze_pdf_text(pages: list[str]) -> dict:
         "caracteres": chars,
         "texte_exploitable": chars >= 300 and chars / max(len(pages), 1) >= 80,
         "marqueurs": {k: v for k, v in found.items() if v},
+        "participations": find_participations(pages),
     }
 
 

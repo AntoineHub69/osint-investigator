@@ -8,6 +8,7 @@ Parcours en largeur à partir d'une entreprise racine :
 avec profondeur configurable, plafond d'entités, déduplication par clé et
 traçabilité de chaque fait vers la SourceRecord qui l'a produit."""
 import asyncio
+import re
 import gc
 import logging
 import time
@@ -856,6 +857,104 @@ class Investigator:
                 break
         return started
 
+    async def scan_participations(self, companies: list[Entity], max_companies: int = 5):
+        """Lit les derniers comptes déposés (PDF, INPI) de chaque société et relève les filiales et participations
+        citées. Un SIREN cité, ou un nom identique à une société du registre, devient un lien « participation »."""
+        from .accounts_audit import extract_pdf_isolated
+
+        report = []
+        if not registry.inpi.is_configured():
+            self.logline("Participations : identifiants INPI non configurés, comptes déposés non lus "
+                         "(INPI_USERNAME et INPI_PASSWORD, compte gratuit sur data.inpi.fr)", "warning")
+            return [{"statut": "inpi_non_configure"}]
+        import hashlib
+        import os
+        import tempfile
+
+        for ent in companies[:max_companies]:
+            item = {"entity_id": ent.id, "siren": ent.siren, "societe": ent.label}
+            report.append(item)
+            res = await self.safe(f"INPI documents {ent.siren}", registry.inpi.attachments(ent.siren), timeout=STEP_TIMEOUT)
+            if not res:
+                item["statut"] = "indisponible"
+                continue
+            sid = self.record(res)
+            comptes = sorted([d for d in res.data["documents"] if d["kind"] == "comptes"],
+                             key=lambda d: d.get("date_cloture") or d.get("date") or "", reverse=True)
+            public = [d for d in comptes if not d.get("confidentiel")]
+            if not comptes:
+                item["statut"] = "aucun_compte"
+                continue
+            if not public:
+                item.update(statut="confidentiels", exercice=comptes[0].get("date_cloture"))
+                continue
+            doc = public[0]
+            item["exercice"] = doc.get("date_cloture")
+            fd, path = tempfile.mkstemp(suffix=".pdf")
+            os.close(fd)
+            try:
+                await registry.inpi.download_pdf(doc["url"], path)
+                with open(path, "rb") as f:
+                    sha = hashlib.file_digest(f, "sha256").hexdigest()
+                result = await asyncio.to_thread(extract_pdf_isolated, path)
+            except Exception as exc:
+                item["statut"] = "illisible"
+                self.logline(f"Participations {ent.label} : comptes illisibles ({type(exc).__name__})", "warning")
+                continue
+            finally:
+                if os.path.exists(path):
+                    os.unlink(path)
+            psid = self.record(ConnectorResult(
+                connector="inpi_rne", source_name="INPI – RNE (comptes déposés, PDF)", url=doc["url"],
+                public_url=f"https://data.inpi.fr/entreprises/{ent.siren}", status_code=200, sha256=sha, data=None,
+                payload={"date_cloture": doc.get("date_cloture"), "participations": result.get("participations")}))
+            if not result.get("texte_exploitable"):
+                item["statut"] = "scanne"  # document numérisé : texte non lisible sans OCR
+                continue
+            parts = result.get("participations") or {}
+            found = []
+            for siren in parts.get("sirens") or []:
+                if siren == ent.siren:
+                    continue
+                other = self.entities.get(company_key(siren))
+                label = other.label if other else None
+                if not other:
+                    r = await self.safe(f"Annuaire {siren}", registry.annuaire.get_company(siren), timeout=LINKED_STEP_TIMEOUT)
+                    if not r:
+                        continue
+                    label = r.data.get("nom_complet") or siren
+                    other, _ = self.upsert_entity("company", company_key(siren), label, ent.depth + 1, self.record(r), siren=siren)
+                if other:
+                    self.add_relation(ent, other, "participation", f"Citée dans les comptes {doc.get('date_cloture') or ''}".strip(),
+                                      psid, via="siren")
+                    found.append({"societe": label, "siren": siren, "via": "SIREN cité"})
+            for name in (parts.get("noms") or [])[:10]:
+                key = normalize(re.sub(r"\b(sas|sasu|sarl|eurl|sa|sci|snc|sc|societe|ste)\b", "", normalize(name))).strip()
+                if len(key) < 3 or any(key in normalize(f["societe"]) for f in found):
+                    continue
+                r = await self.safe(f"Recherche « {name} »", registry.annuaire.search(name, per_page=5), timeout=LINKED_STEP_TIMEOUT)
+                hit = None
+                for c in (r.data if r else []):
+                    cname = normalize(re.sub(r"(?i)\b(sas|sasu|sarl|eurl|sa|sci|snc|sc|societe|ste)\b", "", c.get("nom_raison_sociale") or c.get("nom_complet") or "")).strip()
+                    if cname == key and c.get("siren") != ent.siren:
+                        hit = c
+                        break
+                if not hit:
+                    found.append({"societe": name, "siren": None, "via": "nom cité, non rapproché du registre"})
+                    continue
+                other, _ = self.upsert_entity("company", company_key(hit["siren"]), hit.get("nom_complet") or name, ent.depth + 1,
+                                              self.record(r), siren=hit["siren"])
+                if other:
+                    self.add_relation(ent, other, "participation", f"Citée dans les comptes {doc.get('date_cloture') or ''}".strip(),
+                                      psid, via="nom")
+                    found.append({"societe": other.label, "siren": hit["siren"], "via": "nom identique au registre (à vérifier)"})
+            item.update(statut="lu", participations=found, pages=parts.get("pages") or [], source_id=psid)
+            self.logline(f"Comptes {doc.get('date_cloture')} de {ent.label} : "
+                         + (f"{len(found)} filiale(s) ou participation(s) citée(s)" if found else "aucune participation identifiable"))
+            gc.collect()
+        self.db.commit()
+        return report
+
     # ------------------------------------------------------------------ investigation sur une personne
     async def run_person(self):
         """Racine = personne physique. Mandats au RNE (via l'Annuaire), mandats passés publiés au BODACC,
@@ -962,7 +1061,14 @@ class Investigator:
         self.log_source_stats(started)
         self.set_progress(72)
 
-        # 4. Interdictions de gérer, faillites personnelles, sanctions AMF, gels des avoirs
+        # 4. Filiales et participations citées dans les comptes déposés de ses sociétés
+        own = [self.entities[company_key(x)] for x in confirmed if company_key(x) in self.entities]
+        own.sort(key=lambda e: (((e.data or {}).get("identite") or {}).get("etat_administratif") == "C",
+                                not str(((e.data or {}).get("identite") or {}).get("activite_principale") or "").startswith(("64", "70.10"))))
+        root.data = {**root.data, "participations": await self.scan_participations(own)}
+        self.db.commit()
+
+        # 5. Interdictions de gérer, faillites personnelles, sanctions AMF, gels des avoirs
         await self.complementary_checks(root)
         try:
             from .sanctions import screen

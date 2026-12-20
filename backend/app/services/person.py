@@ -33,6 +33,39 @@ def birth_label(birth: str | None) -> str | None:
     return birth[:4]
 
 
+_MOIS_NORM = {"janvier": 1, "janv": 1, "fevrier": 2, "fevr": 2, "fev": 2, "mars": 3, "avril": 4, "avr": 4, "mai": 5,
+              "juin": 6, "juillet": 7, "juil": 7, "aout": 8, "septembre": 9, "sept": 9, "sep": 9, "octobre": 10, "oct": 10,
+              "novembre": 11, "nov": 11, "decembre": 12, "dec": 12}
+
+
+def parse_birth(text: str | None) -> str | None:
+    """Saisie libre -> « AAAA-MM » ou « AAAA ». Accepte « juillet 1959 », « 07/1959 », « 7-1959 », « 1959-07 »,
+    « 12/07/1959 », « 1959 ». Lève ValueError si la saisie n'est pas reconnue."""
+    import re
+
+    t = normalize(text or "").strip()
+    if not t:
+        return None
+    m = re.fullmatch(r"(\d{4})[-/. ](\d{1,2})(?:[-/. ]\d{1,2})?", t)
+    if m:
+        y, mo = int(m.group(1)), int(m.group(2))
+    else:
+        m = re.fullmatch(r"(?:\d{1,2}[-/. ])?(\d{1,2})[-/. ](\d{4})", t)
+        if m:
+            mo, y = int(m.group(1)), int(m.group(2))
+        else:
+            m = re.fullmatch(r"(?:\d{1,2}(?:er)?\s+)?([a-z]+)\.?\s+(\d{4})", t)
+            if m and m.group(1) in _MOIS_NORM:
+                mo, y = _MOIS_NORM[m.group(1)], int(m.group(2))
+            elif re.fullmatch(r"\d{4}", t):
+                y, mo = int(t), None
+            else:
+                raise ValueError(text)
+    if not 1900 <= y <= 2030 or (mo is not None and not 1 <= mo <= 12):
+        raise ValueError(text)
+    return f"{y}-{mo:02d}" if mo else str(y)
+
+
 def same_person_name(dg: dict, nom: str, prenoms: str | None) -> bool:
     """Même nom et même premier prénom (sans accents ni casse)."""
     if normalize(dg.get("nom")) != normalize(nom):
@@ -166,7 +199,8 @@ def build_profile(db: Session, inv: Investigation, root: Entity) -> dict:
     return {"personne": {"nom": pdata.get("nom"), "prenoms": pdata.get("prenoms"), "date_de_naissance": birth,
                          "naissance": birth_label(birth)},
             "mandats": mandats, "stats": stats, "sanctions_bodacc": sanctions, "homonymie": homonymie,
-            "identites_homonymes": pdata.get("identites_homonymes") or []}
+            "identites_homonymes": pdata.get("identites_homonymes") or [],
+            "participations": pdata.get("participations") or []}
 
 
 def homonym_assessment(pdata: dict, mandats: list[dict]) -> dict:

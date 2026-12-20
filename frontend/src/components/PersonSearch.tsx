@@ -16,7 +16,7 @@ export default function PersonSearch({ depth, press }: { depth: number; press: b
   const router = useRouter();
   const [nom, setNom] = useState("");
   const [prenom, setPrenom] = useState("");
-  const [naissance, setNaissance] = useState(""); // AAAA-MM (champ « mois »)
+  const [naissance, setNaissance] = useState(""); // saisie libre : « juillet 1959 », « 07/1959 », « 1959 »
   const [ids, setIds] = useState<Identite[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [launching, setLaunching] = useState<string | null>(null);
@@ -28,7 +28,7 @@ export default function PersonSearch({ depth, press }: { depth: number; press: b
     try {
       const qs = new URLSearchParams({ nom: nom.trim() });
       if (prenom.trim()) qs.set("prenom", prenom.trim());
-      if (naissance) qs.set("date_naissance", naissance);
+      if (naissance.trim()) qs.set("date_naissance", naissance.trim());
       const res = await api<{ identites: Identite[] }>(`/api/persons/search?${qs}`);
       setIds(res.identites);
     } catch (x: any) {
@@ -65,7 +65,7 @@ export default function PersonSearch({ depth, press }: { depth: number; press: b
           <input className="input mt-1" value={prenom} onChange={(e) => setPrenom(e.target.value)} placeholder="Ex. : Christophe" />
         </label>
         <label className="text-xs text-slate-500">Né(e) en (facultatif)
-          <input type="month" className="input mt-1" value={naissance} onChange={(e) => setNaissance(e.target.value)} min="1900-01" max="2015-12" />
+          <input className="input mt-1" value={naissance} onChange={(e) => setNaissance(e.target.value)} placeholder="Ex. : juillet 1959 ou 07/1959" />
         </label>
         <button className="btn-primary h-10" disabled={loading || nom.trim().length < 2}>
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />} Rechercher

@@ -156,6 +156,8 @@ export default function PersonProfile({ profile, invId, press }: { profile: any;
         </p>
       </section>
 
+      <Participations items={profile.participations || []} invId={invId} />
+
       <section className="card p-5">
         <h2 className="mb-2 flex items-center gap-2 font-semibold"><ShieldAlert className="h-4 w-4 text-red-600" /> Interdictions de gérer et faillites personnelles</h2>
         {(profile.sanctions_bodacc || []).length ? (
@@ -180,5 +182,58 @@ export default function PersonProfile({ profile, invId, press }: { profile: any;
         <p className="mt-2 text-[11px] text-slate-400">Le fichier national des interdits de gérer n'est pas public : en cas de doute, interroger le greffe.</p>
       </section>
     </div>
+  );
+}
+
+const PART_STATUT: Record<string, string> = {
+  lu: "Comptes lus",
+  confidentiels: "Comptes déposés en confidentialité : non consultables",
+  aucun_compte: "Aucun compte déposé à l'INPI",
+  scanne: "Comptes numérisés (image) : texte illisible sans reconnaissance de caractères",
+  illisible: "Document illisible",
+  indisponible: "INPI indisponible au moment de la collecte",
+};
+
+/** Filiales et participations relevées dans les comptes déposés des sociétés de la personne. */
+function Participations({ items, invId }: { items: any[]; invId: string }) {
+  if (!items.length) return null;
+  if (items[0]?.statut === "inpi_non_configure") {
+    return (
+      <section className="card p-5 text-sm text-slate-600">
+        <h2 className="mb-1 font-semibold text-slate-900">Filiales et participations</h2>
+        Les comptes déposés n'ont pas pu être lus : l'accès gratuit à l'INPI n'est pas encore configuré sur le serveur.
+      </section>
+    );
+  }
+  return (
+    <section className="card p-5">
+      <h2 className="mb-1 font-semibold">Filiales et participations citées dans les comptes déposés</h2>
+      <p className="mb-3 text-xs text-slate-500">
+        Lecture automatique du dernier compte annuel public de chaque société (INPI). Un prêt ou un apport en compte courant n'y figure
+        que si l'annexe le détaille ; l'absence de résultat ne prouve pas l'absence de lien.
+      </p>
+      <ul className="space-y-3 text-sm">
+        {items.map((it: any) => (
+          <li key={it.siren} className="rounded-lg border border-slate-100 p-3">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <Link href={`/investigations/${invId}/entities/${it.entity_id}`} className="font-medium hover:underline">{it.societe}</Link>
+              <span className="text-xs text-slate-500">
+                {PART_STATUT[it.statut] || it.statut}{it.exercice ? ` · exercice clos le ${dateFr(it.exercice)}` : ""}
+              </span>
+              {it.source_id && <SourceRefs ids={[it.source_id]} invId={invId} />}
+            </div>
+            {it.statut === "lu" && (
+              (it.participations || []).length ? (
+                <ul className="mt-1 list-disc pl-5 text-xs text-slate-700">
+                  {it.participations.map((p: any, i: number) => (
+                    <li key={i}>{p.societe}{p.siren ? ` (SIREN ${p.siren})` : ""} <span className="text-slate-400">· {p.via}</span></li>
+                  ))}
+                </ul>
+              ) : <div className="mt-1 text-xs text-slate-500">Aucune filiale ni participation identifiable dans ce document.</div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

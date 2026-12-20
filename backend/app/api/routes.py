@@ -16,6 +16,8 @@ from ..services.http import HttpError
 from ..services.redflags import RULES_DOC
 
 router = APIRouter(prefix="/api")
+BIRTH_HELP = ("Date de naissance non reconnue. Écrivez par exemple « juillet 1959 », « 07/1959 » ou « 1959 », "
+              "ou laissez le champ vide.")
 SEV_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
 
@@ -134,11 +136,15 @@ async def quick_search(q: str = Query(min_length=2, max_length=200), page: int =
 
 @router.get("/persons/search")
 async def person_search(nom: str = Query(min_length=2, max_length=100), prenom: str | None = Query(default=None, max_length=100),
-                        date_naissance: str | None = Query(default=None, pattern=r"^\d{4}(-\d{2})?$")):
+                        date_naissance: str | None = Query(default=None, max_length=40)):
     """Identités correspondant à un nom (et prénom), regroupées par mois de naissance publié au RNE.
     Plusieurs identités = homonymes : l'utilisateur choisit la bonne avant de lancer l'investigation."""
-    from ..services.person import identities
+    from ..services.person import identities, parse_birth
 
+    try:
+        date_naissance = parse_birth(date_naissance)
+    except ValueError:
+        raise HTTPException(422, BIRTH_HELP)
     birth = date_naissance if date_naissance and len(date_naissance) == 7 else None
     try:
         res = await registry.annuaire.search_person_all(nom.strip(), (prenom or "").strip() or None, birth, max_pages=3)
@@ -189,9 +195,14 @@ async def create_investigation(body: InvestigationCreate, db: Session = Depends(
         person = body.options.get("person") or {}
         if len((person.get("nom") or "").strip()) < 2:
             raise HTTPException(422, "Nom de la personne obligatoire")
-        birth = (person.get("date_naissance") or "").strip()
-        if birth and not __import__("re").fullmatch(r"\d{4}-\d{2}", birth):
-            raise HTTPException(422, "Date de naissance attendue au format AAAA-MM")
+        from ..services.person import parse_birth
+
+        try:
+            birth = parse_birth(person.get("date_naissance"))
+        except ValueError:
+            raise HTTPException(422, BIRTH_HELP)
+        # Seul le mois et l'année permettent d'écarter les homonymes ; une année seule n'est pas retenue
+        body.options = {**body.options, "person": {**person, "date_naissance": birth if birth and len(birth) == 7 else None}}
     inv = Investigation(title=body.query, query=body.query.strip(), depth=body.depth, options=body.options, status="pending")
     db.add(inv)
     db.commit()

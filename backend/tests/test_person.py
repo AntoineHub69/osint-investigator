@@ -138,3 +138,70 @@ def test_person_search_endpoint():
     assert r.status_code == 200, r.text
     ids = r.json()["identites"]
     assert ids[0]["naissance"] == "juillet 1959" and ids[0]["nb_societes"] == 3
+
+
+def test_parse_birth_natural_inputs():
+    import pytest
+
+    from app.services.person import parse_birth
+
+    for txt in ("Juillet 1959", "juillet 1959", "juil. 1959", "07/1959", "7/1959", "1959-07", "12/07/1959", "07-1959", "1er juillet 1959"):
+        assert parse_birth(txt) == "1959-07", txt
+    assert parse_birth("1959") == "1959"
+    assert parse_birth("") is None and parse_birth(None) is None
+    for bad in ("hier", "13/1959", "juillet", "59"):
+        with pytest.raises(ValueError):
+            parse_birth(bad)
+
+
+def test_person_search_accepts_french_month():
+    from app.main import app
+
+    with respx.mock(assert_all_called=False) as router:
+        _mock(router)
+        client = TestClient(app)
+        ok = client.get("/api/persons/search", params={"nom": "Chabassol", "prenom": "Christophe", "date_naissance": "Juillet 1959"})
+        bad = client.get("/api/persons/search", params={"nom": "Chabassol", "date_naissance": "n'importe quoi"})
+    if ok.status_code == 401:
+        return
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["identites"][0]["naissance"] == "juillet 1959"
+    assert bad.status_code == 422 and "juillet 1959" in bad.json()["detail"]
+
+
+def test_participations_from_filed_accounts(monkeypatch):
+    """Comptes déposés d'une société de la personne citant une participation (SIREN) : lien « participation »."""
+    from app.connectors import registry
+    from app.connectors.base import ConnectorResult
+    from app.services import accounts_audit
+
+    assert accounts_audit.find_participations(
+        ["Tableau des filiales et participations\nSCI MATIALGO 820 648 632 10 %\nTotal 12 345 678"])["sirens"] == ["820648632"]
+
+    async def attachments(siren):
+        return ConnectorResult(connector="inpi_rne", source_name="INPI", url=f"https://x/{siren}", status_code=200, data={
+            "documents": [{"kind": "comptes", "date_cloture": "2023-12-31", "confidentiel": siren != "716580477",
+                           "url": f"https://x/{siren}.pdf"}], "bilans_saisis": []})
+
+    async def download_pdf(url, path, max_bytes=0):
+        open(path, "wb").write(b"%PDF")
+        return 4
+
+    monkeypatch.setattr(registry.inpi, "is_configured", lambda: True)
+    monkeypatch.setattr(registry.inpi, "attachments", attachments)
+    monkeypatch.setattr(registry.inpi, "download_pdf", download_pdf)
+    monkeypatch.setattr(accounts_audit, "extract_pdf_isolated", lambda path: {
+        "texte_exploitable": True, "participations": {"pages": [{"page": 9, "extrait": "filiales et participations"}],
+                                                      "sirens": ["812885879"], "noms": []}})
+    inv_id = _run({"mode": "person", "press": False,
+                   "person": {"nom": "Chabassol", "prenoms": "Christophe", "date_naissance": "1959-07"}})
+    with SessionLocal() as db:
+        inv = db.get(Investigation, inv_id)
+        assert inv.status == "done", inv.error
+        root = db.scalar(select(Entity).where(Entity.investigation_id == inv_id, Entity.is_root.is_(True)))
+        parts = {p["siren"]: p for p in root.data["profil_personne"]["participations"]}
+        assert parts["716580477"]["statut"] == "lu"
+        assert parts["716580477"]["participations"][0]["siren"] == "812885879"
+        assert parts["803586585"]["statut"] == "confidentiels"
+        rel = db.scalars(select(Relation).where(Relation.investigation_id == inv_id, Relation.kind == "participation")).all()
+        assert len(rel) == 1 and rel[0].source_ids
