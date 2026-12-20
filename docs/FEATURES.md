@@ -73,3 +73,12 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Texte des 2 derniers comptes publics (PDF, sans OCR) : rapport du CAC présent ou absent, réserves, refus de certifier, continuité d'exploitation, bloc de signature ou signature électronique, mentions de dons / mécénat / conventions réglementées / comptes courants d'associés
 - ✅ CAC absent alors que 2 des 3 seuils légaux sont dépassés (4 M€ de bilan, 8 M€ de CA, 50 salariés)
 - ⏳ OCR des documents numérisés (trop gourmand pour l'offre gratuite 512 Mo)
+
+
+## Pistes d'investigation (automatisées)
+1. ✅ Jugements de procédure collective du réseau (nature, tribunal, mandataires) et reprises d'actifs (plan de cession, vente de fonds) par une société liée — ⏳ copie des jugements : greffe
+2. ✅ Chronologie des nominations (BODACC + actes RNE), mandats courts, changements dans les 6 mois avant un jugement — ⏳ lecture des PV : manuelle
+3. ✅ Dépôt des comptes par exercice : public, confidentiel, publié au BODACC ou aucune trace — ⏳ injonction de déposer : greffe
+4. ✅ Parcours des dirigeants : mandats, sociétés cessées ou éphémères, procédures, sanctions personnelles publiées au BODACC (faillite personnelle, interdiction de gérer) — ⏳ fichier des interdits de gérer : non public
+5. ✅ BFR et dettes fiscales et sociales depuis les comptes saisis INPI — ⏳ privilèges Trésor/URSSAF : greffe (payant)
+6. ✅ Marchés publics (DECP, titulaire principal) — ⏳ sanctions AMF/ACPR, gels des avoirs : liens directs

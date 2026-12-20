@@ -38,6 +38,29 @@ class BodaccConnector(Connector):
     limits = "API Opendatasoft : 100 enregistrements par page, 10 000 par requête. Quotas anonymes par IP."
     categories = ("juridique", "procedures", "gouvernance")
 
+    async def personal_sanctions(self, nom: str, prenom: str | None) -> ConnectorResult:
+        """Jugements de faillite personnelle ou d'interdiction de gérer publiés au nom d'une personne.
+        Le BODACC ne publie pas la date de naissance : homonymie possible, résultat à vérifier."""
+        from ..services.qualify import normalize
+
+        nom_q = (nom or "").replace('"', "").strip()
+        pre = normalize((prenom or "").split()[0]) if prenom else ""
+        target = f"{nom_q},*"  # prénom filtré ensuite, sans accents ni casse
+        where = (f'commercant like "{target}" and (search(jugement, "interdiction de gérer") '
+                 'or search(jugement, "faillite personnelle") or search(jugement, "interdiction de diriger"))')
+        res, payload = await get_json(BASE, params={"where": where, "order_by": "dateparution desc", "limit": 50,
+                                                     "select": "id,commercant,dateparution,tribunal,jugement,url_complete"})
+        out = []
+        for r in payload.get("results", []):
+            j = _loads(r.get("jugement")) or {}
+            prenoms_pub = normalize((r.get("commercant") or "").partition(",")[2])
+            if pre and pre not in prenoms_pub.split():
+                continue
+            out.append({"date": r.get("dateparution"), "personne": r.get("commercant"), "tribunal": r.get("tribunal"),
+                        "nature": j.get("nature"), "complement": (j.get("complementJugement") or "")[:600],
+                        "url": r.get("url_complete")})
+        return ConnectorResult.from_http(self, res, out, payload={"where": where, "total": payload.get("total_count")})
+
     async def announcements(self, siren: str, max_records: int = 500, familles: tuple[str, ...] | None = None) -> ConnectorResult:
         records: list[dict] = []
         offset, first_res = 0, None
@@ -158,6 +181,7 @@ def parse_announcement(r: dict) -> dict:
         "depot": depot or None,
         "date_cloture_comptes": depot.get("dateCloture"),
         "precedent_exploitant": precedent or None,
+        "registre": sorted({x.replace(" ", "") for x in (r.get("registre") or []) if len(x.replace(" ", "")) == 9}),
         "url": r.get("url_complete"),
     }
 

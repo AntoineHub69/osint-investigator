@@ -2,6 +2,7 @@
 from .annuaire import AnnuaireConnector
 from .base import Connector
 from .bodacc import BodaccConnector
+from .decp import DecpConnector
 from .inpi import InpiRneConnector
 from .insee import InseeSireneConnector
 from .judilibre import JudilibreConnector
@@ -17,8 +18,9 @@ inpi = InpiRneConnector()
 gdelt = GdeltPressConnector()
 judilibre = JudilibreConnector()
 pappers = PappersConnector()
+decp = DecpConnector()
 
-ALL: list[Connector] = [annuaire, bodacc, ratios, insee, inpi, gdelt, judilibre, pappers]
+ALL: list[Connector] = [annuaire, bodacc, ratios, decp, insee, inpi, gdelt, judilibre, pappers]
 
 # Sources identifiées mais pas encore intégrées (statut transparent dans l'interface).
 PLANNED = [

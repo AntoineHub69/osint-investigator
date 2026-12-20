@@ -25,6 +25,10 @@ CODES_NORMAL = {
     "HE": "charges_exc_gestion", "HF": "charges_exc_capital", "HH": "charges_exceptionnelles",
     "HI": "resultat_exceptionnel", "HN": "resultat_net", "DA": "capital_social", "DL": "capitaux_propres",
     "EE": "total_bilan", "GW": "resultat_courant",
+    # Besoin en fonds de roulement et dettes (bilan 2050-2051)
+    "BL": "stock_matieres", "BN": "stock_encours_biens", "BP": "stock_encours_services", "BR": "stock_produits",
+    "BT": "stock_marchandises", "BX": "creances_clients", "BZ": "autres_creances", "CF": "disponibilites",
+    "DU": "emprunts_bancaires", "DX": "dettes_fournisseurs", "DY": "dettes_fiscales_sociales", "EA": "autres_dettes",
 }
 CODES_SIMPLIFIE = {"232": "total_produits_exploitation", "290": "produits_exceptionnels",
                    "300": "charges_exceptionnelles", "310": "resultat_net", "120": "capital_social",
@@ -202,3 +206,25 @@ if __name__ == "__main__":
     import sys
 
     print(json.dumps(extract_pdf(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 80), ensure_ascii=False))
+
+
+def bfr_series(saisis: list[dict]) -> list[dict]:
+    """Série du BFR d'exploitation et des dettes fiscales et sociales à partir des comptes saisis (liasse normale)."""
+    out = []
+    for b in sorted(saisis, key=lambda x: x.get("date_cloture") or ""):
+        p = b.get("postes") or {}
+        if b.get("type_bilan") not in ("C", None) or "dettes_fiscales_sociales" not in p:
+            continue
+        stocks = sum(p.get(k) or 0 for k in ("stock_matieres", "stock_encours_biens", "stock_encours_services",
+                                             "stock_produits", "stock_marchandises"))
+        actif = stocks + (p.get("creances_clients") or 0) + (p.get("autres_creances") or 0)
+        passif = (p.get("dettes_fournisseurs") or 0) + (p.get("dettes_fiscales_sociales") or 0) + (p.get("autres_dettes") or 0)
+        ca = p.get("chiffre_affaires")
+        out.append({
+            "exercice": b.get("date_cloture"), "bfr": actif - passif, "stocks": stocks,
+            "creances_clients": p.get("creances_clients"), "dettes_fournisseurs": p.get("dettes_fournisseurs"),
+            "dettes_fiscales_sociales": p.get("dettes_fiscales_sociales"), "chiffre_affaires": ca,
+            "bfr_jours_ca": round((actif - passif) / ca * 365) if ca else None,
+            "dfs_pct_ca": round(p["dettes_fiscales_sociales"] / ca * 100, 1) if ca else None,
+        })
+    return out

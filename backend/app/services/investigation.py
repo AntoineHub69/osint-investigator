@@ -77,6 +77,42 @@ class Investigator:
         self.db.commit()
         log.info("[%s] %s", self.inv.id[:8], message)
 
+    async def complementary_checks(self, root: Entity):
+        """Vérifications ciblées : marchés publics (DECP) et sanctions personnelles des dirigeants (BODACC)."""
+        res = await self.safe("Marchés publics (DECP)", registry.decp.marches(root.siren), timeout=60)
+        if res:
+            sid = self.record(res)
+            root.data = {**root.data, "decp": {**res.data, "source_id": sid}}
+            if res.data["total"]:
+                self.logline(f"Marchés publics : {res.data['total']} marché(s) attribué(s) en tant que titulaire")
+        # Dirigeants personnes physiques de la racine en priorité, puis des sociétés liées (12 au plus)
+        rels = list(self.db.scalars(select(Relation).where(Relation.investigation_id == self.inv.id,
+                                                           Relation.kind.in_(("dirigeant", "ancien_dirigeant")))))
+        by_id = {e.id: e for e in self.entities.values()}
+        persons = sorted({r.source_id for r in rels if by_id.get(r.source_id) and by_id[r.source_id].kind == "person"},
+                         key=lambda pid: (not any(r.source_id == pid and r.target_id == root.id for r in rels), by_id[pid].label))[:12]
+        found = []
+        for pid in persons:
+            p = by_id[pid]
+            d = p.data or {}
+            if not d.get("nom"):
+                continue
+            res = await self.safe(f"Sanctions BODACC {p.label}", registry.bodacc.personal_sanctions(d.get("nom"), d.get("prenoms")),
+                                  timeout=LINKED_STEP_TIMEOUT, breaker=True)
+            if res and res.data:
+                sid = self.record(res)
+                companies = [by_id[r.target_id].label for r in rels if r.source_id == pid and r.target_id in by_id]
+                hits = []
+                for h in res.data:
+                    txt = normalize(h.get("complement"))
+                    match = [c for c in companies if normalize(c) and normalize(c) in txt]
+                    hits.append({**h, "societe_citee_liee": match})
+                p.data = {**d, "sanctions_bodacc": {"resultats": hits, "source_id": sid}}
+                found.append(p.label)
+        if found:
+            self.logline(f"Sanctions personnelles publiées au BODACC à vérifier (homonymie possible) : {', '.join(found)}", "warning")
+        self.db.flush()
+
     def log_source_stats(self, started: float):
         parts = [f"{src} {v['n']} appel(s), {v['s'] / max(v['n'], 1):.1f} s en moyenne"
                  + (f", {v['err']} échec(s)" if v["err"] else "")
@@ -379,7 +415,7 @@ class Investigator:
                     ent, when, f"bodacc_{a['famille']}", f"{a['famille_lib']} – {ent.label}", a.get("descriptif"),
                     a.get("url"), sid, bodacc_id=a.get("id"), tribunal=a.get("tribunal"),
                     administration=a.get("administration"), date_cloture=a.get("date_cloture_comptes"),
-                    jugement=a.get("jugement"),
+                    jugement=a.get("jugement"), registre=a.get("registre"), precedent_exploitant=a.get("precedent_exploitant"),
                 )
                 self.db.add(Document(
                     investigation_id=self.inv.id, entity_id=ent.id, kind="bodacc",
@@ -508,6 +544,9 @@ class Investigator:
             other, created = self.upsert_entity("company", company_key(siren), company.get("nom_complet") or siren, depth + 1, sid, siren=siren)
             if not other:
                 break
+            if not (other.data or {}).get("identite"):  # profil minimal, même si la société n'est pas développée
+                other.data = {**(other.data or {}), "profil_mandat": {
+                    k: company.get(k) for k in ("date_creation", "etat_administratif", "date_fermeture", "nom_complet")}}
             self.add_relation(person, other, "dirigeant", role, sid)
             found += 1
             if created and depth + 1 <= self.max_depth:
@@ -834,6 +873,7 @@ class Investigator:
         self.db.commit()
         self.log_source_stats(started)
         self.set_progress(72)
+        await self.complementary_checks(root)
 
         await self.press_and_judicial(root)
         self.set_progress(85)

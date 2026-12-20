@@ -341,7 +341,10 @@ def source_detail(inv_id: str, source_id: str, db: Session = Depends(get_db)):
 @router.get("/investigations/{inv_id}/hypotheses")
 def hypotheses(inv_id: str, db: Session = Depends(get_db)):
     inv = get_inv(db, inv_id)
-    return {"hypotheses": ai.deterministic_hypotheses(ai.build_context(db, inv)), "engine": "règles"}
+    from ..services.leads import build_leads
+
+    return {"hypotheses": ai.deterministic_hypotheses(ai.build_context(db, inv)), "pistes": build_leads(db, inv),
+            "engine": "règles"}
 
 
 @router.post("/investigations/{inv_id}/ask")

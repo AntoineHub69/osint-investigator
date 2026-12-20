@@ -139,6 +139,7 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         "docs_registre": [d for d in docs if d.kind in ("acte", "comptes")],
         "qualif": QUALIF,
         "hypotheses": ai.deterministic_hypotheses(ctx),
+        "pistes": __import__("app.services.leads", fromlist=["build_leads"]).build_leads(db, inv),
         "sources": sources,
         "ref": ref,
         "graph_svg": graph_svg(ents, rels),

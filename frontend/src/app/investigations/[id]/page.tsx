@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2, Square } from "lucide-react";
 import { api, fetcher, API_URL, withKey, dateFr, SEVERITY, REL_LABEL } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
+import LeadsPanel from "@/components/LeadsPanel";
 import { useAction } from "@/lib/useAction";
 import NonDiffusible from "@/components/NonDiffusible";
 import GraphView from "@/components/GraphView";
@@ -176,10 +177,12 @@ function InvestigationPage({ id }: { id: string }) {
               </div>
               <div className="space-y-6">
                 <AskPanel invId={id} />
-                <section className="card p-5">
-                  <h2 className="mb-2 font-semibold">Hypothèses d'investigation</h2>
-                  <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-700">{(hyp?.hypotheses || []).map((h: string, i: number) => <li key={i}>{h}</li>)}</ol>
-                </section>
+                {hyp?.pistes ? <LeadsPanel pistes={hyp.pistes} /> : (
+                  <section className="card p-5">
+                    <h2 className="mb-2 font-semibold">Hypothèses d'investigation</h2>
+                    <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-700">{(hyp?.hypotheses || []).map((h: string, i: number) => <li key={i}>{h}</li>)}</ol>
+                  </section>
+                )}
                 <section className="card p-5">
                   <h2 className="mb-2 font-semibold">BODACC</h2>
                   <ul className="divide-y divide-slate-100 text-sm">

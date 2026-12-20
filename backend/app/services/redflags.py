@@ -49,6 +49,10 @@ RULES_DOC = {
     "COMPTES_CONFIDENTIELS": "Comptes ou rapport du CAC déposés sous option de confidentialité.",
     "DEPOT_TARDIF": "Comptes déposés plus de 8 mois après la clôture (délai légal : 7 mois).",
     "EXERCICE_ATYPIQUE": "Durée d'exercice différente de 12 mois.",
+    "SANCTION_DIRIGEANT": "Jugement de faillite personnelle ou d'interdiction de gérer publié au BODACC au nom d'un dirigeant.",
+    "REPRISE_ACTIFS_SOCIETE_LIEE": "Fonds ou actifs repris (plan de cession, vente de fonds) par une société du même réseau.",
+    "NOMINATIONS_AVANT_PROCEDURE": "Changement de dirigeants dans les 6 mois précédant une procédure collective.",
+    "DETTES_FISCALES_SOCIALES": "Dettes fiscales et sociales en forte hausse ou élevées au regard du chiffre d'affaires.",
 }
 
 
@@ -332,6 +336,7 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
 
     if root:
         audit_accounts(fb, root, relations, [f for f in fins if f.entity_id == root.id])
+        leads_flags(fb, db, inv, root)
 
     for f in fb.items:
         db.add(f)
@@ -468,3 +473,40 @@ def audit_accounts(fb: FlagBuilder, root: Entity, relations: list[Relation], fin
                    "Mentions relevées dans les comptes déposés. Elles peuvent être licites (mécénat) : vérifier montants, "
                    "bénéficiaires et lien éventuel avec les dirigeants (conventions réglementées).",
                    root, ev("dons", 6) + ev("conventions", 2), src)
+
+
+def leads_flags(fb: FlagBuilder, db: Session, inv: Investigation, root: Entity):
+    """Signaux issus des pistes d'investigation automatisées (voir services/leads.py)."""
+    from .leads import Context, directors_track_record, nominations_timeline, procedures_and_takeovers, working_capital
+
+    c = Context(db, inv)
+    p = procedures_and_takeovers(c)
+    linked = [r for r in p.get("reprises", []) if r.get("societe_liee")]
+    if linked:
+        fb.add("REPRISE_ACTIFS_SOCIETE_LIEE", "juridique", "high", 0.7,
+               f"Reprise d'actifs par une société du réseau ({len(linked)})",
+               "Le BODACC mentionne une reprise (plan de cession ou vente de fonds) au profit d'une société présente "
+               "dans le réseau de l'entreprise. Schéma à examiner : reprise des actifs sans les dettes par les mêmes intérêts.",
+               root, linked[:10], root.source_ids)
+    n = nominations_timeline(c)
+    before = [x for x in n["constats"] if "précédant le jugement" in x["texte"]]
+    if before:
+        fb.add("NOMINATIONS_AVANT_PROCEDURE", "gouvernance", "medium", 0.6, "Changement de dirigeants peu avant une procédure collective",
+               "Un changement de dirigeants intervenu dans les 6 mois précédant un jugement peut traduire une mise en place "
+               "de dirigeant de paille ou un départ anticipé. À expliquer.", root, before, root.source_ids)
+    d = directors_track_record(c)
+    for item in d.get("dirigeants", []):
+        for s_ in item.get("sanctions") or []:
+            strong = bool(s_.get("societe_citee_liee"))
+            fb.add("SANCTION_DIRIGEANT", "gouvernance", "critical" if strong else "medium", 0.85 if strong else 0.35,
+                   f"{s_.get('nature') or 'Sanction personnelle'} publiée au nom de {item['personne']}",
+                   ("Le jugement cite une société du réseau : identité très probable." if strong else
+                    "Correspondance sur le nom et le prénom seulement (le BODACC ne publie pas la date de naissance) : "
+                    "homonymie possible, à vérifier avant toute conclusion."),
+                   root, [{k: s_.get(k) for k in ("date", "personne", "nature", "tribunal", "url", "complement")}], root.source_ids)
+    w = working_capital(c)
+    if any(x.get("alerte") and "fiscales" in x["texte"] for x in w["constats"]):
+        fb.add("DETTES_FISCALES_SOCIALES", "financier", "medium", 0.6, "Dettes fiscales et sociales préoccupantes",
+               " ; ".join(x["texte"] for x in w["constats"] if "fiscales" in x["texte"])
+               + ". Des dettes fiscales et sociales qui s'accumulent peuvent donner lieu à des inscriptions de privilèges.",
+               root, w["series"][-3:], [(root.data or {}).get("comptes_inpi", {}).get("source_id")])

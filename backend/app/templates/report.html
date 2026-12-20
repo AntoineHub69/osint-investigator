@@ -179,8 +179,14 @@
   {% endfor %}
 </table>
 
-<h2>9. Hypothèses d'investigation</h2>
-<ol>{% for h in hypotheses %}<li>{{ h }}</li>{% endfor %}</ol>
+<h2>9. Pistes d'investigation</h2>
+{% set lib = {"alerte": "À creuser", "rien_signale": "Rien de signalé", "partiel": "Données partielles", "manuel": "Vérification manuelle"} %}
+{% for p in pistes %}
+<h3>{{ loop.index }}. {{ p.titre }} — {{ lib.get(p.statut, p.statut) }}</h3>
+<p class="small">{{ p.resume }}</p>
+{% if p.constats %}<ul>{% for c in p.constats[:12] %}<li{% if c.alerte %} style="color:#991b1b"{% endif %}>{{ c.texte }}{% if c.url %} <span class="small">({{ c.url }})</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if p.a_faire %}<p class="small"><b>Reste à vérifier :</b> {{ p.a_faire|join(" ") }}</p>{% endif %}
+{% endfor %}
 
 <h2>10. Documents et vérifications complémentaires</h2>
 {% if docs_registre %}<table><tr><th>Date</th><th>Document (INPI)</th></tr>
