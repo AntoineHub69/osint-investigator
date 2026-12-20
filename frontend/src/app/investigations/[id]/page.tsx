@@ -12,6 +12,7 @@ import NonDiffusible from "@/components/NonDiffusible";
 import GraphView from "@/components/GraphView";
 import FinancialPanel from "@/components/FinancialPanel";
 import SectorPanel from "@/components/SectorPanel";
+import PersonProfile from "@/components/PersonProfile";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
 const BODACC_LIB: Record<string, string> = {
@@ -63,6 +64,11 @@ function InvestigationPage({ id }: { id: string }) {
   if (!inv) return <div className="p-8 text-slate-500">Chargement…</div>;
   const root = inv.root;
   const ident = root?.data?.identite || {};
+  const isPerson = root?.kind === "person";
+  const profile = root?.data?.profil_personne;
+  const tabs = isPerson
+    ? TABS.filter(([k]) => k !== "finances").map(([k, l]) => [k, k === "personnes" ? "Codirigeants" : k === "societes" ? "Sociétés" : k === "synthese" ? "Fiche personne" : l] as const)
+    : TABS;
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -76,6 +82,11 @@ function InvestigationPage({ id }: { id: string }) {
               <span className="text-xs text-amber-700">Connexion à l'API interrompue, nouvelle tentative…</span>
             )}
             {inv.root_siren && <span>SIREN {inv.root_siren}</span>}
+            {isPerson && (
+              <span className="badge bg-blue-50 text-blue-700">
+                Personne{root?.data?.date_de_naissance ? ` · né(e) en ${profile?.personne?.naissance || root.data.date_de_naissance}` : " · date de naissance non précisée"}
+              </span>
+            )}
             <span>· profondeur {inv.depth}</span>
             <span>· lancée le {dateFr(inv.created_at)}</span>
             {ident.non_diffusible && <span className="badge bg-amber-100 text-amber-800">Non diffusible</span>}
@@ -152,7 +163,7 @@ function InvestigationPage({ id }: { id: string }) {
           </section>
 
           <nav className="flex gap-1 overflow-x-auto border-b border-slate-200">
-            {TABS.map(([k, label]) => (
+            {tabs.map(([k, label]) => (
               <button key={k} onClick={() => setTab(k)}
                 className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm ${tab === k ? "border-slate-900 font-medium text-slate-900" : "border-transparent text-slate-500 hover:text-slate-800"}`}>
                 {label}{k === "redflags" && flags ? ` (${flags.length})` : ""}
@@ -162,8 +173,13 @@ function InvestigationPage({ id }: { id: string }) {
 
           {tab === "synthese" && (
             <div className="grid gap-6 lg:grid-cols-3">
+              {isPerson && (
+                <div className="lg:col-span-3">
+                  <PersonProfile profile={profile} invId={id} press={inv.options?.press !== false} />
+                </div>
+              )}
               <div className="space-y-6 lg:col-span-2">
-                <NonDiffusible data={root?.data} />
+                {!isPerson && <NonDiffusible data={root?.data} />}
                 <section className="card p-5">
                   <div className="mb-2 flex items-center justify-between">
                     <h2 className="font-semibold">Synthèse exécutive</h2>
@@ -171,7 +187,7 @@ function InvestigationPage({ id }: { id: string }) {
                   </div>
                   <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{inv.summary}</div>
                 </section>
-                <section className="card p-5">
+                {!isPerson && <section className="card p-5">
                   <h2 className="mb-3 font-semibold">Identité</h2>
                   <KV rows={[
                     ["Dénomination", ident.non_diffusible ? `${root?.label} (non diffusible au répertoire)` : ident.nom_complet], ["SIREN", ident.siren], ["Forme juridique (code)", ident.nature_juridique],
@@ -181,7 +197,7 @@ function InvestigationPage({ id }: { id: string }) {
                     ["Siège", root?.data?.siege?.adresse], ["TVA", Array.isArray(ident.tva) ? ident.tva.join(", ") : ident.tva],
                   ]} />
                   <div className="mt-2 text-xs text-slate-500">Source : Annuaire des entreprises <SourceRefs ids={root?.source_ids} invId={id} /></div>
-                </section>
+                </section>}
                 <section className="space-y-3">
                   <h2 className="font-semibold">Principaux signaux</h2>
                   {(flags || []).slice(0, 4).map((f) => <RedFlagCard key={f.id} f={f} invId={id} />)}
@@ -196,7 +212,7 @@ function InvestigationPage({ id }: { id: string }) {
                     <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-700">{(hyp?.hypotheses || []).map((h: string, i: number) => <li key={i}>{h}</li>)}</ol>
                   </section>
                 )}
-                <section className="card p-5">
+                {!isPerson && <section className="card p-5">
                   <h2 className="mb-2 font-semibold">BODACC</h2>
                   <ul className="divide-y divide-slate-100 text-sm">
                     {Object.entries(root?.data?.bodacc?.familles || {}).map(([k, v]) => (
@@ -204,7 +220,7 @@ function InvestigationPage({ id }: { id: string }) {
                     ))}
                   </ul>
                   <div className="mt-2 text-xs text-slate-500">Dépôts des comptes (clôtures) : {(root?.data?.bodacc?.depots_comptes || []).slice(-6).join(", ") || "aucun"}</div>
-                </section>
+                </section>}
               </div>
             </div>
           )}

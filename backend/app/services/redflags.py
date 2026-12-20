@@ -54,6 +54,7 @@ RULES_DOC = {
     "NOMINATIONS_AVANT_PROCEDURE": "Changement de dirigeants dans les 6 mois précédant une procédure collective.",
     "GEL_AVOIRS": "Société ou personne du réseau inscrite au registre national des gels des avoirs (DG Trésor).",
     "SANCTION_AMF": "Société ou personne du réseau visée par une décision de la Commission des sanctions de l'AMF ou une transaction homologuée.",
+    "SOCIETES_EPHEMERES_DIRIGEANT": "Personne ayant dirigé au moins 2 sociétés fermées moins de 3 ans après leur création.",
     "DETTES_FISCALES_SOCIALES": "Dettes fiscales et sociales en forte hausse ou élevées au regard du chiffre d'affaires.",
 }
 
@@ -274,19 +275,38 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
     for pid, rels in person_companies.items():
         person = by_id[pid]
         n = len({r.target_id for r in rels})
+        # Racine « personne » sans date de naissance : mandats possiblement mélangés entre homonymes
+        unsure = person.is_root and not (person.data or {}).get("date_de_naissance")
+        k = 0.5 if unsure else 1.0
+        note = " Date de naissance non précisée : des homonymes peuvent être comptés." if unsure else ""
         if n >= 8:
-            fb.add("MULTI_MANDATS", "reseau", "medium" if n < 20 else "high", 0.7, f"{person.label} : {n} mandats identifiés",
-                   "Nombre élevé de mandats sociaux (identifiés par nom, prénom et mois de naissance).", person,
+            fb.add("MULTI_MANDATS", "reseau", "medium" if n < 20 else "high", 0.7 * k, f"{person.label} : {n} mandats identifiés",
+                   "Nombre élevé de mandats sociaux (identifiés par nom, prénom et mois de naissance)." + note, person,
                    [{"societe": by_id[r.target_id].label, "siren": by_id[r.target_id].siren, "role": r.role} for r in rels[:30]],
                    [s for r in rels for s in r.source_ids])
         bad = [by_id[r.target_id] for r in rels if r.target_id in failing or
                ((by_id[r.target_id].data or {}).get("identite") or {}).get("etat_administratif") == "C"]
         bad_proc = [b for b in bad if b.id in failing]
         if len(bad_proc) >= 2:
-            fb.add("SOCIETES_DEFAILLANTES_DIRIGEANT", "reseau", "high", 0.8,
+            fb.add("SOCIETES_DEFAILLANTES_DIRIGEANT", "reseau", "high", 0.8 * k,
                    f"{person.label} : {len(bad_proc)} sociétés en procédure collective",
-                   "Le dirigeant est ou a été lié à plusieurs sociétés ayant fait l'objet d'une procédure collective.",
+                   "Le dirigeant est ou a été lié à plusieurs sociétés ayant fait l'objet d'une procédure collective." + note,
                    person, [{"societe": b.label, "siren": b.siren} for b in bad_proc], [s for b in bad_proc for s in b.source_ids])
+        ephemeral = []
+        for tid in {r.target_id for r in rels}:
+            c = by_id[tid]
+            ci = (c.data or {}).get("identite") or (c.data or {}).get("profil_mandat") or {}
+            c0, c1 = _d(ci.get("date_creation")), _d(ci.get("date_fermeture"))
+            if ci.get("etat_administratif") == "C" and c0 and c1 and 0 <= (c1 - c0).days < 3 * 365:
+                ephemeral.append({"societe": c.label, "siren": c.siren, "creation": str(c0), "fermeture": str(c1),
+                                  "duree_mois": round((c1 - c0).days / 30.4), "_src": c.source_ids or []})
+        if len(ephemeral) >= 2:
+            fb.add("SOCIETES_EPHEMERES_DIRIGEANT", "reseau", "high" if len(ephemeral) >= 4 else "medium", 0.7 * k,
+                   f"{person.label} : {len(ephemeral)} sociétés de courte durée (moins de 3 ans)",
+                   "Création puis fermeture rapide de plusieurs sociétés : schéma parfois associé aux sociétés éphémères "
+                   "(dettes fiscales et sociales laissées impayées). Peut aussi s'expliquer par des projets abandonnés." + note,
+                   person, [{k: v for k, v in x.items() if k != "_src"} for x in sorted(ephemeral, key=lambda x: x["creation"])],
+                   [s for x in ephemeral for s in x["_src"]])
 
     if root:
         shared = (root.data or {}).get("adresse_partagee") or {}
@@ -358,8 +378,9 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
                    ent, [{"titre": d.title, "url": d.url, "date": str(d.date), "decision_pdf": (d.data or {}).get("pdf")}],
                    [d.source_id])
 
-    if root:
+    if root and root.kind == "company":
         audit_accounts(fb, root, relations, [f for f in fins if f.entity_id == root.id])
+    if root:
         leads_flags(fb, db, inv, root)
 
     for f in fb.items:
@@ -528,6 +549,8 @@ def leads_flags(fb: FlagBuilder, db: Session, inv: Investigation, root: Entity):
                     "Correspondance sur le nom et le prénom seulement (le BODACC ne publie pas la date de naissance) : "
                     "homonymie possible, à vérifier avant toute conclusion."),
                    root, [{k: s_.get(k) for k in ("date", "personne", "nature", "tribunal", "url", "complement")}], root.source_ids)
+    if root.kind != "company":
+        return
     w = working_capital(c)
     if any(x.get("alerte") and "fiscales" in x["texte"] for x in w["constats"]):
         fb.add("DETTES_FISCALES_SOCIALES", "financier", "medium", 0.6, "Dettes fiscales et sociales préoccupantes",

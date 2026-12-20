@@ -14,8 +14,8 @@ export default function Dashboard() {
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-teal-600">Intelligence économique · OSINT · Audit</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">Lancer une investigation</h1>
         <p className="mt-2 max-w-2xl text-slate-600">
-          Saisissez un SIREN ou une dénomination : identité légale, dirigeants et mandats, sociétés liées, annonces BODACC,
-          comptes publics, presse et signaux d'alerte sont collectés et croisés automatiquement.
+          Saisissez un SIREN, une dénomination ou le nom d'une personne : identité légale, dirigeants et mandats, sociétés liées,
+          annonces BODACC, comptes publics, presse et signaux d'alerte sont collectés et croisés automatiquement.
         </p>
         <div className="mt-6">
           <SearchLauncher large />

@@ -91,13 +91,62 @@ def build_context(db: Session, inv: Investigation, max_items: int = 40) -> dict:
         ][:15],
         "decisions": [{"titre": d.title, "qualification": d.qualification} for d in docs if d.kind == "decision"][:10],
     }
+    if root and root.kind == "person":
+        prof = (root.data or {}).get("profil_personne") or {}
+        ctx["entreprise"] = None
+        ctx["personne"] = {
+            "nom": root.label, "naissance": (prof.get("personne") or {}).get("naissance"),
+            "homonymie": prof.get("homonymie"), "statistiques": prof.get("stats"),
+            "mandats": [{k: m.get(k) for k in ("denomination", "siren", "fonctions", "statut_mandat", "etat_administratif",
+                                                "date_creation", "date_fermeture", "courte_duree", "procedure_collective",
+                                                "identite_confirmee", "sources")} for m in (prof.get("mandats") or [])][:max_items],
+            "sanctions_bodacc": prof.get("sanctions_bodacc"),
+        }
     return ctx
 
 
 SEVERITY_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
 
+def person_summary(ctx: dict) -> str:
+    p = ctx["personne"]
+    st = p.get("statistiques") or {}
+    flags = ctx.get("red_flags") or []
+    lines = [f"{p['nom']}" + (f", né(e) en {p['naissance']}" if p.get("naissance") else " (date de naissance non précisée)")
+             + f" : {st.get('mandats', 0)} mandat(s) identifié(s), dont {st.get('en_cours', 0)} en cours et {st.get('passes', 0)} "
+             f"passé(s). {st.get('confirmes', 0)} sont confirmés par le registre national des entreprises"
+             + (f" ; {st.get('a_confirmer')} proviennent uniquement d'annonces BODACC et restent à confirmer." if st.get("a_confirmer") else ".")]
+    risk = []
+    if st.get("societes_fermees"):
+        risk.append(f"{st['societes_fermees']} société(s) fermée(s)")
+    if st.get("courte_duree"):
+        risk.append(f"{st['courte_duree']} de courte durée (moins de 3 ans)")
+    if st.get("procedures_collectives"):
+        risk.append(f"{st['procedures_collectives']} ayant fait l'objet d'une procédure collective")
+    if risk:
+        lines.append("Parmi ses sociétés : " + ", ".join(risk) + ".")
+    sanctions = p.get("sanctions_bodacc") or []
+    if sanctions:
+        lines.append(f"{len(sanctions)} jugement(s) d'interdiction de gérer ou de faillite personnelle publié(s) au BODACC à ce nom"
+                     " ; le BODACC ne publie pas la date de naissance : identité à confirmer en lisant le jugement.")
+    else:
+        lines.append("Aucune interdiction de gérer ni faillite personnelle publiée au BODACC à ce nom.")
+    if (p.get("homonymie") or {}).get("texte"):
+        lines.append("Homonymie : " + p["homonymie"]["texte"])
+    if flags:
+        counts = Counter(f["gravite"] for f in flags)
+        lines.append(f"{len(flags)} signal(aux) d'alerte : "
+                     + ", ".join(f"{v} {SEVERITY_FR[k]}" for k, v in sorted(counts.items(), key=lambda kv: -SEVERITY_ORDER[kv[0]]))
+                     + ". Principaux : " + "; ".join(f["titre"] for f in flags[:4]) + ".")
+    else:
+        lines.append("Aucun signal d'alerte n'a été détecté par les règles automatiques sur les sources consultées.")
+    lines.append("Synthèse générée automatiquement à partir des seules données collectées ; à valider par l'analyste.")
+    return "\n\n".join(lines)
+
+
 def deterministic_summary(ctx: dict) -> str:
+    if ctx.get("personne"):
+        return person_summary(ctx)
     ident = ctx.get("entreprise") or {}
     flags = ctx.get("red_flags") or []
     fins = ctx.get("finances") or []

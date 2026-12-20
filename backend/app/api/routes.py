@@ -132,6 +132,25 @@ async def quick_search(q: str = Query(min_length=2, max_length=200), page: int =
     }
 
 
+@router.get("/persons/search")
+async def person_search(nom: str = Query(min_length=2, max_length=100), prenom: str | None = Query(default=None, max_length=100),
+                        date_naissance: str | None = Query(default=None, pattern=r"^\d{4}(-\d{2})?$")):
+    """Identités correspondant à un nom (et prénom), regroupées par mois de naissance publié au RNE.
+    Plusieurs identités = homonymes : l'utilisateur choisit la bonne avant de lancer l'investigation."""
+    from ..services.person import identities
+
+    birth = date_naissance if date_naissance and len(date_naissance) == 7 else None
+    try:
+        res = await registry.annuaire.search_person_all(nom.strip(), (prenom or "").strip() or None, birth, max_pages=3)
+    except HttpError as exc:
+        raise HTTPException(502, f"Annuaire des entreprises indisponible : {exc}")
+    groups = identities(res.data, nom.strip(), (prenom or "").strip() or None)
+    if date_naissance and len(date_naissance) == 4:  # année seule : filtre sur l'année
+        groups = [g for g in groups if (g["date_de_naissance"] or "").startswith(date_naissance)]
+    return {"identites": groups, "total_societes": len(res.data),
+            "source": {"name": "Registre national des entreprises (INPI), via l'API Recherche d'entreprises", "url": res.url}}
+
+
 @router.get("/stats")
 def stats(db: Session = Depends(get_db)):
     invs = list(db.scalars(select(Investigation).order_by(Investigation.created_at.desc())))
@@ -166,6 +185,13 @@ def list_investigations(db: Session = Depends(get_db)):
 
 @router.post("/investigations", status_code=201)
 async def create_investigation(body: InvestigationCreate, db: Session = Depends(get_db)):
+    if body.options.get("mode") == "person":
+        person = body.options.get("person") or {}
+        if len((person.get("nom") or "").strip()) < 2:
+            raise HTTPException(422, "Nom de la personne obligatoire")
+        birth = (person.get("date_naissance") or "").strip()
+        if birth and not __import__("re").fullmatch(r"\d{4}-\d{2}", birth):
+            raise HTTPException(422, "Date de naissance attendue au format AAAA-MM")
     inv = Investigation(title=body.query, query=body.query.strip(), depth=body.depth, options=body.options, status="pending")
     db.add(inv)
     db.commit()

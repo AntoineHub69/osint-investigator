@@ -80,7 +80,7 @@ def procedures_and_takeovers(c: Context) -> dict:
                 continue
             prec = (ev.data or {}).get("precedent_exploitant") or {}
             num = normalize(str(prec)).replace(" ", "")
-            if c.root.siren not in num:
+            if not c.root.siren or c.root.siren not in num:
                 continue
             for siren in (ev.data or {}).get("registre") or []:
                 if siren == c.root.siren:
@@ -229,6 +229,8 @@ def directors_track_record(c: Context) -> dict:
         return {"id": "dirigeants", "titre": "Parcours des dirigeants", "statut": "partiel", "resume": "", "constats": [], "a_faire": []}
     dir_ids = {r.source_id for r in c.rels if r.target_id == root.id and r.kind in ("dirigeant", "ancien_dirigeant")
                and c.by_id.get(r.source_id) and c.by_id[r.source_id].kind == "person"}
+    if root.kind == "person":
+        dir_ids = {root.id}
     for pid in dir_ids:
         p = c.by_id[pid]
         comps = [c.by_id[r.target_id] for r in c.rels if r.source_id == pid and r.kind in ("dirigeant", "ancien_dirigeant")
@@ -356,6 +358,9 @@ def other_sources(c: Context) -> dict:
                     "Sanctions de l'ACPR (banque, assurance) : consultation manuelle pour l'instant.",
                     "Les groupements sont couverts par le BOAMP (recherche par nom : vérifier qu'il s'agit bien de la même société)."],
         "liens": [
+            {"label": "Recherche de la personne (Annuaire des entreprises)",
+             "url": f"https://annuaire-entreprises.data.gouv.fr/rechercher?q={(root.label if root else '')}"},
+        ] if root and root.kind == "person" else [
             {"label": "Fiche RNE (actes et comptes)", "url": f"https://data.inpi.fr/entreprises/{siren}"},
             {"label": "Annuaire des entreprises", "url": f"https://annuaire-entreprises.data.gouv.fr/entreprise/{siren}"},
             {"label": "Marchés publics (DECP)", "url": f"https://data.economie.gouv.fr/explore/dataset/decp-v3-marches-valides/table/?q={siren}"},
@@ -369,5 +374,7 @@ def other_sources(c: Context) -> dict:
 
 def build_leads(db: Session, inv: Investigation) -> list[dict]:
     c = Context(db, inv)
+    if c.root and c.root.kind == "person":
+        return [directors_track_record(c), procedures_and_takeovers(c), other_sources(c)]
     return [procedures_and_takeovers(c), nominations_timeline(c), accounts_filing(c), directors_track_record(c),
             working_capital(c), other_sources(c)]

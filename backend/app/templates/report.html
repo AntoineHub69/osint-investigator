@@ -50,7 +50,12 @@
 <section class="cover">
   <div class="kicker">Rapport d'investigation OSINT &amp; audit financier</div>
   <h1>{{ root.label if root else inv.title }}</h1>
+  {% if root and root.kind == 'person' %}
+  {% set pp = (root.data or {}).get('profil_personne') or {} %}
+  <div style="font-size:12pt">Personne physique{% if (pp.personne or {}).naissance %} · née en {{ pp.personne.naissance }}{% else %} · date de naissance non précisée{% endif %}</div>
+  {% else %}
   <div style="font-size:12pt">SIREN {{ inv.root_siren }} · {{ ident.nature_juridique or '' }}</div>
+  {% endif %}
   <div class="meta">
     Investigation : {{ inv.query }} — profondeur {{ inv.depth }}<br>
     Données collectées le {{ inv.finished_at.strftime('%d/%m/%Y %H:%M') if inv.finished_at else '?' }} UTC · rapport généré le {{ generated_at }}<br>
@@ -72,6 +77,41 @@
 <div class="summary">{{ inv.summary or 'Synthèse non disponible.' }}</div>
 <p class="muted small">Moteur de synthèse : {{ inv.summary_engine or 'n.c.' }}</p>
 
+{% if root and root.kind == 'person' %}
+{% set pp = (root.data or {}).get('profil_personne') or {} %}
+{% set st = pp.stats or {} %}
+<h2>2. Fiche personne et mandats</h2>
+<div class="flag" style="border-left-color:{{ '#dc2626' if (pp.homonymie or {}).niveau == 'eleve' else '#d97706' }}">
+  <b>Homonymie.</b> {{ (pp.homonymie or {}).texte }}
+  {% for o in (pp.homonymie or {}).autres_identites or [] %}<br>Autre identité : {{ o.label }}{% if o.naissance %}, né(e) en {{ o.naissance }}{% endif %} ({{ o.nb_societes }} société(s){% if o.communes %}, {{ o.communes|join(', ') }}{% endif %}){% endfor %}
+</div>
+<div class="grid">
+  <div class="stat"><b>{{ st.mandats or 0 }}</b>mandats ({{ st.en_cours or 0 }} en cours)</div>
+  <div class="stat"><b>{{ st.societes_fermees or 0 }}</b>sociétés fermées</div>
+  <div class="stat"><b>{{ st.courte_duree or 0 }}</b>de moins de 3 ans</div>
+  <div class="stat"><b>{{ st.procedures_collectives or 0 }}</b>en procédure collective</div>
+</div>
+<table>
+  <thead><tr><th>Société</th><th>Fonction</th><th>Mandat</th><th>Société</th><th>Création → fermeture</th><th>Alertes</th><th>Source</th></tr></thead>
+  {% for m in pp.mandats or [] %}
+  <tr>
+    <td>{{ m.denomination }}<br><span class="muted small">SIREN {{ m.siren }}</span></td>
+    <td class="small">{{ m.fonctions|join(', ') }}</td>
+    <td class="small">{{ m.statut_mandat }}{% if m.periode %}<br><span class="muted">BODACC {{ m.periode.premiere_mention }} → {{ m.periode.derniere_mention }}</span>{% endif %}</td>
+    <td class="small">{{ 'Active' if m.etat_administratif == 'A' else ('Fermée' if m.etat_administratif == 'C' else 'n.c.') }}</td>
+    <td class="small">{{ m.date_creation or '?' }}{% if m.date_fermeture %} → {{ m.date_fermeture }}{% endif %}</td>
+    <td class="small">{% if m.procedure_collective %}<b class="bad">Procédure collective</b> {% for pr in m.procedures[-2:] %}({{ pr.date }}){% endfor %} {% endif %}{% if m.courte_duree %}<b>Courte durée</b>{% endif %}</td>
+    <td class="small">{{ m.sources|join(', ') }}{% if m.a_confirmer %}<br><span class="muted">à confirmer</span>{% endif %} {{ refs(m.source_ids) }}</td>
+  </tr>
+  {% endfor %}
+</table>
+<h3>Interdictions de gérer et faillites personnelles (BODACC)</h3>
+{% if pp.sanctions_bodacc %}
+{% for s in pp.sanctions_bodacc %}<div class="flag high"><b>{{ s.nature }}</b> – {{ s.date }} – {{ s.tribunal }} – « {{ s.personne }} »<div class="small">{{ s.complement }}</div>
+<div class="small muted">{% if s.societe_citee_liee %}Cite {{ s.societe_citee_liee|join(', ') }} : identité très probable.{% else %}Le BODACC ne publie pas la date de naissance : homonymie possible.{% endif %} {{ s.url }}</div></div>{% endfor %}
+{% else %}<p>Aucun jugement d'interdiction de gérer ni de faillite personnelle publié au BODACC à ce nom.</p>{% endif %}
+<p class="small muted">Le fichier national des interdits de gérer n'est pas public : en cas de doute, interroger le greffe.</p>
+{% else %}
 <h2>2. Identité de l'entreprise</h2>
 {% if ident.non_diffusible %}
 <div class="flag" style="border-left-color:#d97706">
@@ -94,6 +134,8 @@
   <tr><td>Siège</td><td>{{ siege.adresse or ('non diffusible' if ident.non_diffusible else 'n.c.') }}</td></tr>
   <tr><td>Établissements</td><td>{{ ident.nombre_etablissements_ouverts }} ouvert(s) / {{ ident.nombre_etablissements }} au total</td></tr>
 </table>
+
+{% endif %}
 
 <h2>3. Signaux d'alerte (red flags)</h2>
 {% if not flags %}<p>Aucun signal détecté par les règles automatiques sur les sources consultées.</p>{% endif %}
