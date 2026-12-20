@@ -123,6 +123,22 @@ class Investigator:
             self.logline(f"Sanctions personnelles publiées au BODACC à vérifier (homonymie possible) : {', '.join(found)}", "warning")
         self.db.flush()
 
+    async def h2a_check(self, root: Entity):
+        """Décisions de sanction de la H2A (ex-H3C) : personne enquêtée, dirigeants et commissaires aux comptes."""
+        try:
+            from .h2a import screen as h2a_screen
+            res = await h2a_screen(self, root)
+            n = len(res["correspondances"])
+            if res["statut"] != "ok":
+                self.logline("H2A : site inaccessible, liens de recherche préremplis fournis dans l'onglet Auditeurs (H2A)", "warning")
+            else:
+                self.logline(f"H2A : {len(res['cibles'])} nom(s) recherché(s) dont {res['cac_identifies']} commissaire(s) aux comptes, "
+                             f"{n} décision(s) citant un de ces noms (la H2A ne sanctionne que les commissaires aux comptes)",
+                             "warning" if n else "info")
+        except Exception as exc:  # ne doit jamais faire échouer l'investigation
+            self.db.rollback()
+            self.logline(f"Recherche H2A impossible ({type(exc).__name__}: {exc})", "error")
+
     def log_source_stats(self, started: float):
         parts = [f"{src} {v['n']} appel(s), {v['s'] / max(v['n'], 1):.1f} s en moyenne"
                  + (f", {v['err']} échec(s)" if v["err"] else "")
@@ -1250,6 +1266,7 @@ class Investigator:
         except Exception as exc:
             self.db.rollback()
             self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
+        await self.h2a_check(root)
         await self.press_and_judicial(root)
         self.set_progress(85)
 
@@ -1319,6 +1336,7 @@ class Investigator:
         except Exception as exc:  # le criblage ne doit jamais faire échouer l'investigation
             self.db.rollback()
             self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
+        await self.h2a_check(root)
         try:
             from .benchmark import benchmark_entity
             bench = await asyncio.wait_for(benchmark_entity(self.db, root), 90)

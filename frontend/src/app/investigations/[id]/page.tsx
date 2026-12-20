@@ -14,6 +14,7 @@ import FinancialPanel from "@/components/FinancialPanel";
 import SectorPanel from "@/components/SectorPanel";
 import PersonProfile from "@/components/PersonProfile";
 import PressPanel from "@/components/PressPanel";
+import H2aPanel from "@/components/H2aPanel";
 import ActsPanel from "@/components/ActsPanel";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
@@ -26,7 +27,7 @@ const BODACC_LIB: Record<string, string> = {
 const TABS = [
   ["synthese", "Synthèse"], ["redflags", "Red flags"], ["carto", "Cartographie"], ["finances", "Finances"],
   ["personnes", "Dirigeants"], ["societes", "Sociétés liées"], ["timeline", "Chronologie"],
-  ["presse", "Presse et web"], ["actes", "Actes"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
+  ["presse", "Presse et web"], ["h2a", "Auditeurs (H2A)"], ["actes", "Actes"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
 ] as const;
 
 export default function Page({ params }: { params: Promise<{ id: string }> }) {
@@ -247,6 +248,7 @@ function InvestigationPage({ id }: { id: string }) {
           {tab === "societes" && graph && <EntityList graph={graph} kind="company" invId={id} />}
           {tab === "timeline" && <div className="card p-6">{timeline ? <Timeline events={timeline} invId={id} /> : "Chargement…"}</div>}
           {tab === "presse" && <PressPanel data={press} invId={id} />}
+          {tab === "h2a" && <H2aPanel data={root?.data?.h2a} invId={id} />}
           {tab === "actes" && <ActsPanel lecture={root?.data?.lecture_actes} invId={id} />}
           {tab === "documents" && (docs ? <DocumentsTable docs={docs} invId={id} onChange={() => { mutateDocs(); mutate(); }} /> : <p>Chargement…</p>)}
           {tab === "sources" && <SourcesTable sources={sources || []} invId={id} />}
