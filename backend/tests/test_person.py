@@ -167,3 +167,41 @@ def test_person_search_accepts_french_month():
     assert ok.status_code == 200, ok.text
     assert ok.json()["identites"][0]["naissance"] == "juillet 1959"
     assert bad.status_code == 422 and "juillet 1959" in bad.json()["detail"]
+
+
+def test_participations_from_filed_accounts(monkeypatch):
+    """Comptes déposés d'une société de la personne citant une participation (SIREN) : lien « participation »."""
+    from app.connectors import registry
+    from app.connectors.base import ConnectorResult
+    from app.services import accounts_audit
+
+    assert accounts_audit.find_participations(
+        ["Tableau des filiales et participations\nSCI MATIALGO 820 648 632 10 %\nTotal 12 345 678"])["sirens"] == ["820648632"]
+
+    async def attachments(siren):
+        return ConnectorResult(connector="inpi_rne", source_name="INPI", url=f"https://x/{siren}", status_code=200, data={
+            "documents": [{"kind": "comptes", "date_cloture": "2023-12-31", "confidentiel": siren != "716580477",
+                           "url": f"https://x/{siren}.pdf"}], "bilans_saisis": []})
+
+    async def download_pdf(url, path, max_bytes=0):
+        open(path, "wb").write(b"%PDF")
+        return 4
+
+    monkeypatch.setattr(registry.inpi, "is_configured", lambda: True)
+    monkeypatch.setattr(registry.inpi, "attachments", attachments)
+    monkeypatch.setattr(registry.inpi, "download_pdf", download_pdf)
+    monkeypatch.setattr(accounts_audit, "extract_pdf_isolated", lambda path: {
+        "texte_exploitable": True, "participations": {"pages": [{"page": 9, "extrait": "filiales et participations"}],
+                                                      "sirens": ["812885879"], "noms": []}})
+    inv_id = _run({"mode": "person", "press": False,
+                   "person": {"nom": "Chabassol", "prenoms": "Christophe", "date_naissance": "1959-07"}})
+    with SessionLocal() as db:
+        inv = db.get(Investigation, inv_id)
+        assert inv.status == "done", inv.error
+        root = db.scalar(select(Entity).where(Entity.investigation_id == inv_id, Entity.is_root.is_(True)))
+        parts = {p["siren"]: p for p in root.data["profil_personne"]["participations"]}
+        assert parts["716580477"]["statut"] == "lu"
+        assert parts["716580477"]["participations"][0]["siren"] == "812885879"
+        assert parts["803586585"]["statut"] == "confidentiels"
+        rel = db.scalars(select(Relation).where(Relation.investigation_id == inv_id, Relation.kind == "participation")).all()
+        assert len(rel) == 1 and rel[0].source_ids

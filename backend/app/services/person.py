@@ -199,7 +199,8 @@ def build_profile(db: Session, inv: Investigation, root: Entity) -> dict:
     return {"personne": {"nom": pdata.get("nom"), "prenoms": pdata.get("prenoms"), "date_de_naissance": birth,
                          "naissance": birth_label(birth)},
             "mandats": mandats, "stats": stats, "sanctions_bodacc": sanctions, "homonymie": homonymie,
-            "identites_homonymes": pdata.get("identites_homonymes") or []}
+            "identites_homonymes": pdata.get("identites_homonymes") or [],
+            "participations": pdata.get("participations") or []}
 
 
 def homonym_assessment(pdata: dict, mandats: list[dict]) -> dict:
