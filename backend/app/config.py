@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     rate_ai_per_hour: int = 20
     max_entities: int = 250
     enable_press: bool = True
+    # Référentiels croisés avec les dirigeants : élus (data.gouv.fr) et représentants d'intérêts (HATVP).
+    # Chargés en base au démarrage s'ils sont vides ou anciens (plus de 30 jours), puis chaque mois.
+    referentials_autoload: bool = True
+    # Conseillers municipaux sans fonction (environ 450 000 lignes) : désactivé par défaut pour ménager une base gratuite
+    elus_all_municipal_councillors: bool = False
     # Lecture des actes et comptes numérisés (OCR Tesseract) : budget par investigation
     ocr_enabled: bool = True
     ocr_budget_min: int = 10          # durée maximale cumulée de lecture des PDF par investigation

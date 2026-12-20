@@ -28,6 +28,7 @@ from ..models import Document, Entity, Event, Financial, Investigation, RedFlag,
 from .http import HttpError
 from .normalize import (
     TRANCHES_EFFECTIFS, address_signature, clean, is_masked, to_float, company_key, parse_bodacc_person, person_key, person_label, split_prenoms,
+    latest_finances, mandate_profile,
 )
 from . import press_search
 from .press_search import PressTarget
@@ -556,8 +557,7 @@ class Investigator:
             if not other:
                 break
             if not (other.data or {}).get("identite"):  # profil minimal, même si la société n'est pas développée
-                other.data = {**(other.data or {}), "profil_mandat": {
-                    k: company.get(k) for k in ("date_creation", "etat_administratif", "date_fermeture", "nom_complet")}}
+                other.data = {**(other.data or {}), "profil_mandat": mandate_profile(company)}
             self.add_relation(person, other, "dirigeant", role, sid)
             found += 1
             if created and depth + 1 <= self.max_depth:
@@ -566,35 +566,77 @@ class Investigator:
         person.data = {**data, "nb_mandats_trouves": found}
         self.logline(f"{person.label} : {found} mandat(s) identifié(s)")
 
-    async def shared_address(self, root: Entity):
+    async def shared_address(self, root: Entity, max_pages: int = 4):
+        """Sociétés dont le siège est à la même adresse que la cible.
+
+        Les sociétés d'une même adresse sont géocodées au même point : la recherche se fait dans un rayon de 10 m,
+        puis l'adresse normalisée doit être identique. Deux lectures de l'adresse :
+        - domiciliataire présent (NAF 82.11Z) ou plusieurs centaines de sociétés au même point : domiciliation
+          commerciale, banale en soi ;
+        - sinon, ou en plus : sociétés voisines qui partagent un dirigeant avec la cible, ou un dirigeant du même nom
+          de famille (montage familial ou groupe d'intérêts communs possible)."""
         siege = (root.data or {}).get("siege") or {}
         lat, lon, adresse = to_float(siege.get("latitude")), to_float(siege.get("longitude")), clean(siege.get("adresse"))
         if lat is None or lon is None or not adresse:
             self.logline("Adresses partagées : coordonnées du siège indisponibles ou non diffusibles, recherche ignorée")
             return
-        res = await self.safe("Adresses partagées", registry.annuaire.near_point(lat, lon, 0.05))
+        res = await self.safe("Adresses partagées", registry.annuaire.near_point(lat, lon, 0.01))
         if not res:
             return
         sid = self.record(res)
+        companies = list(res.data)
+        n_point = (res.payload or {}).get("total_results") or len(companies)
+        pages = min((res.payload or {}).get("total_pages") or 1, max_pages)
+        for page in range(2, pages + 1):
+            more = await self.safe(f"Adresses partagées (page {page})", registry.annuaire.near_point(lat, lon, 0.01, page=page),
+                                   timeout=LINKED_STEP_TIMEOUT)
+            if not more:
+                break
+            companies.extend(more.data)
         sig = address_signature(adresse)
         matches = []
-        for company in res.data:
-            s = company.get("siege") or {}
-            if company.get("siren") == root.siren or is_masked(s.get("adresse")) or address_signature(s.get("adresse")) != sig:
+        for company in companies:
+            s_ = company.get("siege") or {}
+            if company.get("siren") == root.siren or is_masked(s_.get("adresse")) or address_signature(s_.get("adresse")) != sig:
                 continue
             matches.append(company)
-        total = len(matches)
-        for company in matches[:40]:
+        domiciliataires = [c for c in companies if (c.get("activite_principale") or "").startswith("82.11")
+                           and address_signature((c.get("siege") or {}).get("adresse")) == sig]
+        links = address_director_links((root.data or {}).get("dirigeants_source") or [], matches)
+        complete = len(companies) >= n_point
+        total = len(matches) if complete else max(len(matches), round(n_point * len(matches) / max(len(companies), 1)))
+        by_siren = {l["siren"]: l for l in links}
+        ordered = sorted(matches, key=lambda c: c.get("siren") not in by_siren)
+        for company in ordered[:40]:
             other, _ = self.upsert_entity("company", company_key(company["siren"]), company.get("nom_complet") or company["siren"],
                                           root.depth + 1, sid, siren=company["siren"])
             if other:
-                other.data = {**(other.data or {}), "identite": other.data.get("identite") if other.data else None,
-                              "etat_administratif": company.get("etat_administratif"),
-                              "date_creation": company.get("date_creation")}
-                self.add_relation(root, other, "adresse_partagee", adresse, sid)
-        root.data = {**root.data, "adresse_partagee": {"adresse": adresse, "nombre_societes": total,
-                                                         "page_complete": res.payload.get("total_results")}}
-        self.logline(f"Adresse du siège partagée avec {total} autre(s) société(s) (rayon 50 m, adresse identique)")
+                if not (other.data or {}).get("identite"):
+                    other.data = {**(other.data or {}), "profil_mandat": mandate_profile(company)}
+                link = by_siren.get(company["siren"])
+                self.add_relation(root, other, "adresse_partagee", adresse, sid,
+                                  **({"motif": link["motif"], "personnes": link["personnes"]} if link else {}))
+        root.data = {**root.data, "adresse_partagee": {
+            "adresse": adresse, "nombre_societes": total, "estimation": not complete, "lues": len(companies),
+            "societes_au_point": n_point,
+            "domiciliataire": [{"siren": c["siren"], "nom": c.get("nom_complet")} for c in domiciliataires[:3]],
+            "centre_de_domiciliation": bool(domiciliataires) or n_point >= 300,
+            "liens_dirigeants": links[:30],
+        }}
+        self.logline(f"Adresse du siège partagée avec {'environ ' if not complete else ''}{total} autre(s) société(s)"
+                     + (" ; domiciliataire identifié" if domiciliataires else " ; plusieurs centaines de sociétés au même point"
+                        if n_point >= 300 else "")
+                     + (f" ; {len(links)} partagent un dirigeant ou un nom de famille avec la cible" if links else ""))
+
+    def public_roles(self, root: Entity):
+        """Élus et représentants d'intérêts parmi les personnes et sociétés de l'investigation (référentiels en base)."""
+        from . import public_roles
+
+        try:
+            public_roles.log_summary(self, public_roles.screen(self, root))
+        except Exception as exc:  # ne doit jamais faire échouer l'investigation
+            self.db.rollback()
+            self.logline(f"Croisement élus / représentants d'intérêts impossible ({type(exc).__name__}: {exc})", "error")
 
     async def press_and_judicial(self, root: Entity):
         if root.kind == "person":
@@ -1175,8 +1217,7 @@ class Investigator:
             other, created = self.upsert_entity("company", company_key(siren), company.get("nom_complet") or siren, 1, sid, siren=siren)
             if not other:
                 break
-            other.data = {**(other.data or {}), "profil_mandat": {
-                k: company.get(k) for k in ("date_creation", "etat_administratif", "date_fermeture", "nom_complet")}}
+            other.data = {**(other.data or {}), "profil_mandat": mandate_profile(company)}
             self.add_relation(root, other, "dirigeant", match.get("qualite") or "Dirigeant", sid,
                               identite_confirmee=bool(birth), naissance_registre=(match.get("date_de_naissance") or "")[:7] or None)
             confirmed.add(siren)
@@ -1250,6 +1291,7 @@ class Investigator:
         except Exception as exc:
             self.db.rollback()
             self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
+        self.public_roles(root)
         await self.press_and_judicial(root)
         self.set_progress(85)
 
@@ -1319,6 +1361,7 @@ class Investigator:
         except Exception as exc:  # le criblage ne doit jamais faire échouer l'investigation
             self.db.rollback()
             self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
+        self.public_roles(root)
         try:
             from .benchmark import benchmark_entity
             bench = await asyncio.wait_for(benchmark_entity(self.db, root), 90)
@@ -1351,6 +1394,46 @@ class Investigator:
         inv.finished_at = datetime.now(timezone.utc)
         self.logline("Investigation terminée")
         self.db.commit()
+
+
+def _person_parts(dg: dict) -> tuple[str, str]:
+    return normalize(dg.get("nom") or ""), (normalize(dg.get("prenoms") or "").split() or [""])[0]
+
+
+def address_director_links(root_dirigeants: list[dict], neighbours: list[dict]) -> list[dict]:
+    """Sociétés voisines (même adresse) qui partagent avec la cible un dirigeant (personne : nom, prénom et, quand il est
+    publié des deux côtés, mois de naissance ; personne morale : SIREN), ou un dirigeant du même nom de famille.
+    Les commissaires aux comptes sont ignorés : un même cabinet audite des centaines de sociétés."""
+    def is_cac(dg):
+        return "commissaire" in normalize(dg.get("qualite") or "")
+
+    people = [(dg, *_person_parts(dg)) for dg in root_dirigeants
+              if dg.get("type_dirigeant") == "personne physique" and dg.get("nom") and not is_cac(dg)]
+    pms = {dg.get("siren") for dg in root_dirigeants if dg.get("type_dirigeant") == "personne morale" and dg.get("siren") and not is_cac(dg)}
+    out = []
+    for c in neighbours:
+        same, family = [], []
+        for dg in c.get("dirigeants") or []:
+            if is_cac(dg):
+                continue
+            if dg.get("type_dirigeant") == "personne morale":
+                if dg.get("siren") in pms:
+                    same.append(dg.get("denomination") or dg.get("siren"))
+                continue
+            nom, prenom = _person_parts(dg)
+            for rdg, rnom, rprenom in people:
+                if not nom or nom != rnom:
+                    continue
+                b1, b2 = (rdg.get("date_de_naissance") or "")[:7], (dg.get("date_de_naissance") or "")[:7]
+                if prenom == rprenom and (not b1 or not b2 or b1 == b2):
+                    same.append(person_label(dg.get("nom"), dg.get("prenoms")))
+                else:
+                    family.append(person_label(dg.get("nom"), dg.get("prenoms")))
+        if same or family:
+            out.append({"siren": c.get("siren"), "nom": c.get("nom_complet"), "motif": "dirigeant_commun" if same else "meme_nom",
+                        "personnes": sorted(set(same or family))[:6],
+                        "activite_principale": c.get("activite_principale"), "etat_administratif": c.get("etat_administratif")})
+    return sorted(out, key=lambda x: x["motif"] != "dirigeant_commun")
 
 
 def _count(items) -> dict:

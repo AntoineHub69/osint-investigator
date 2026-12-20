@@ -29,8 +29,11 @@ CODES_NORMAL = {
     "BL": "stock_matieres", "BN": "stock_encours_biens", "BP": "stock_encours_services", "BR": "stock_produits",
     "BT": "stock_marchandises", "BX": "creances_clients", "BZ": "autres_creances", "CF": "disponibilites",
     "DU": "emprunts_bancaires", "DX": "dettes_fournisseurs", "DY": "dettes_fiscales_sociales", "EA": "autres_dettes",
+    # Argent public, distributions et financements d'associés
+    "FO": "subventions_exploitation", "DJ": "subventions_investissement", "DK": "provisions_reglementees",
+    "DB": "primes_emission", "DV": "dettes_financieres_diverses", "GJ": "produits_participations",
 }
-CODES_SIMPLIFIE = {"232": "total_produits_exploitation", "290": "produits_exceptionnels",
+CODES_SIMPLIFIE = {"232": "total_produits_exploitation", "226": "subventions_exploitation", "290": "produits_exceptionnels",
                    "300": "charges_exceptionnelles", "310": "resultat_net", "120": "capital_social",
                    "142": "capitaux_propres", "180": "total_bilan"}
 # Colonne de l'exercice N selon la page (doc. INPI API comptes annuels v4)
@@ -274,3 +277,67 @@ def bfr_series(saisis: list[dict]) -> list[dict]:
             "dfs_pct_ca": round(p["dettes_fiscales_sociales"] / ca * 100, 1) if ca else None,
         })
     return out
+
+
+def _by_year(saisis: list[dict]) -> list[dict]:
+    """Un bilan par date de clôture (le dépôt le plus récent l'emporte), dans l'ordre chronologique."""
+    best: dict[str, dict] = {}
+    for b in saisis or []:
+        k = b.get("date_cloture")
+        if k and (k not in best or (b.get("date_depot") or "") >= (best[k].get("date_depot") or "")):
+            best[k] = b
+    return [best[k] for k in sorted(best)]
+
+
+def _cp_hors_subventions(p: dict):
+    """Capitaux propres hors subventions d'investissement et provisions réglementées, qui varient sans distribution."""
+    if p.get("capitaux_propres") is None:
+        return None
+    return p["capitaux_propres"] - (p.get("subventions_investissement") or 0) - (p.get("provisions_reglementees") or 0)
+
+
+def flows_series(saisis: list[dict]) -> list[dict]:
+    """Argent public reçu, distributions estimées et financements d'associés, exercice par exercice.
+
+    Distribution estimée de l'exercice N = capitaux propres N-1 + résultat N − capitaux propres N (hors subventions
+    d'investissement et provisions réglementées). C'est le montant sorti des capitaux propres sans passer par le
+    résultat : dividendes le plus souvent, mais aussi réduction de capital ou imputation de pertes antérieures.
+    L'estimation n'est donnée que si les deux exercices se suivent et durent 12 mois ; une variation du capital
+    ou des primes la rend indicative (apport ou réduction de capital simultanés)."""
+    rows, prev = [], None
+    for b in _by_year(saisis):
+        p = b.get("postes") or {}
+        ca = p.get("chiffre_affaires") or p.get("total_produits_exploitation")
+        tb = p.get("total_bilan")
+        row = {
+            "exercice": b.get("date_cloture"), "type_bilan": b.get("type_bilan"), "chiffre_affaires": ca,
+            "resultat_net": p.get("resultat_net"), "capitaux_propres": p.get("capitaux_propres"), "total_bilan": tb,
+            "subventions_exploitation": p.get("subventions_exploitation"),
+            "subventions_pct_ca": round(p["subventions_exploitation"] / ca * 100, 1) if p.get("subventions_exploitation") and ca else None,
+            "subventions_investissement": p.get("subventions_investissement"),
+            "dettes_financieres_diverses": p.get("dettes_financieres_diverses"),
+            "dfd_pct_bilan": round(p["dettes_financieres_diverses"] / tb * 100, 1) if p.get("dettes_financieres_diverses") and tb else None,
+            "produits_participations": p.get("produits_participations"),
+            "distribution_estimee": None, "distribution_indicative": False, "resultat_precedent": None,
+        }
+        if prev is not None:
+            pp = prev.get("postes") or {}
+            cp0, cp1, rn = _cp_hors_subventions(pp), _cp_hors_subventions(p), p.get("resultat_net")
+            consecutive = _years_apart(prev.get("date_cloture"), b.get("date_cloture")) == 1
+            normal = (b.get("duree_mois") in (None, 12)) and (prev.get("duree_mois") in (None, 12))
+            if None not in (cp0, cp1, rn) and consecutive and normal:
+                dist = cp0 + rn - cp1
+                row["distribution_estimee"] = round(dist) if dist > 0 else 0
+                row["resultat_precedent"] = pp.get("resultat_net")
+                moved = any(abs((p.get(k) or 0) - (pp.get(k) or 0)) > 1 for k in ("capital_social", "primes_emission"))
+                row["distribution_indicative"] = moved
+        rows.append(row)
+        prev = b
+    return rows
+
+
+def _years_apart(a: str | None, b: str | None) -> int | None:
+    try:
+        return int(str(b)[:4]) - int(str(a)[:4])
+    except (TypeError, ValueError):
+        return None

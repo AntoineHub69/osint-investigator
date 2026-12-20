@@ -9,7 +9,9 @@ const STATUT: Record<string, [string, string]> = {
   manuel: ["Vérification manuelle", "bg-slate-200 text-slate-700"],
 };
 
-/** Les six pistes d'investigation : ce que la plateforme a vérifié, et ce qui reste à faire à la main. */
+const eur = (v: number | null | undefined) => (v == null ? "–" : `${Math.round(v).toLocaleString("fr-FR")} €`);
+
+/** Les pistes d'investigation : ce que la plateforme a vérifié, et ce qui reste à faire à la main. */
 export default function LeadsPanel({ pistes }: { pistes: any[] }) {
   const [open, setOpen] = useState<string | null>(pistes.find((p) => p.statut === "alerte")?.id ?? null);
   return (
@@ -48,6 +50,31 @@ export default function LeadsPanel({ pistes }: { pistes: any[] }) {
                       ))}
                     </ul>
                   </details>
+                )}
+                {p.flux?.length > 0 && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead><tr className="text-left text-slate-500">
+                        <th className="py-1 pr-2">Exercice</th><th className="pr-2 text-right">Subventions</th><th className="pr-2 text-right">% CA</th>
+                        <th className="pr-2 text-right">Dividendes estimés</th><th className="pr-2 text-right">Résultat N-1</th>
+                        <th className="pr-2 text-right">Dettes fin. diverses</th><th className="text-right">% bilan</th>
+                      </tr></thead>
+                      <tbody>
+                        {p.flux.map((x: any) => (
+                          <tr key={x.exercice} className="border-t border-slate-100">
+                            <td className="py-1 pr-2">{x.exercice}</td>
+                            <td className="pr-2 text-right">{eur(x.subventions_exploitation)}</td>
+                            <td className="pr-2 text-right">{x.subventions_pct_ca ?? "–"}</td>
+                            <td className="pr-2 text-right">{eur(x.distribution_estimee)}{x.distribution_indicative ? "*" : ""}</td>
+                            <td className="pr-2 text-right">{eur(x.resultat_precedent)}</td>
+                            <td className="pr-2 text-right">{eur(x.dettes_financieres_diverses)}</td>
+                            <td className="text-right">{x.dfd_pct_bilan ?? "–"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p className="mt-1 text-[11px] text-slate-400">Dividendes estimés = capitaux propres N-1 + résultat N − capitaux propres N. * capital modifié la même année : estimation indicative.</p>
+                  </div>
                 )}
                 {p.a_faire?.length > 0 && (
                   <div className="rounded-md bg-slate-50 p-2 text-xs text-slate-600">

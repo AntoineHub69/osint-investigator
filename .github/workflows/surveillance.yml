@@ -21,3 +21,5 @@ jobs:
           # réveil du service (jusqu'à ~1 min sur l'offre gratuite)
           for i in 1 2 3 4 5 6; do curl -fsS --max-time 60 "$API/api/health" && break || sleep 20; done
           curl -fsS --max-time 600 -X POST -H "x-api-key: $KEY" "$API/api/watches/run"
+          # Référentiels croisés avec les dirigeants (élus, représentants d'intérêts) : rechargés s'ils ont plus de 30 jours
+          curl -fsS --max-time 60 -X POST -H "x-api-key: $KEY" "$API/api/referentiels/refresh" || true

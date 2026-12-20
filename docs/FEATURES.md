@@ -16,12 +16,12 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Annuaire des entreprises · ✅ BODACC · ✅ Ratios INPI/BCE · ✅ GDELT presse · ✅ Google Actualités (presse française, plusieurs années)
 - 🟡 INSEE Sirene · 🟡 INPI RNE · 🟡 Judilibre · ✅ architecture d'extension (Pappers prêt, désactivé)
 - ✅ AMF (sanctions et transactions) · ✅ Registre national des gels des avoirs · ✅ DECP (marchés publics)
-- ✅ BOAMP (avis d'attribution) · ❌ ACPR (site fermé aux accès automatisés : lien direct) · 🟡 BALO (compte PISTE) · ⏳ Légifrance · ⏳ HATVP · ❌ Bénéficiaires effectifs (accès réservé par la loi)
+- ✅ BOAMP (avis d'attribution) · ❌ ACPR (site fermé aux accès automatisés : lien direct) · 🟡 BALO (compte PISTE) · ⏳ Légifrance · ✅ HATVP (répertoire des représentants d'intérêts) · ✅ Répertoire national des élus · ❌ Bénéficiaires effectifs (accès réservé par la loi)
 
 ## C. Investigation en cascade
 - ✅ Mandats des dirigeants (nom + prénom + mois de naissance, contrôle d'homonymie)
 - ✅ Holdings et sociétés liées via dirigeants personnes morales
-- ✅ Adresses partagées (géographique + adresse normalisée)
+- ✅ Adresses partagées : sociétés géocodées au même point (10 m) et adresse normalisée identique (compléments « bureau », « chez » ignorés) ; domiciliataire (NAF 82.11Z) ou centre de domiciliation repéré ; sociétés voisines ayant un dirigeant commun ou du même nom de famille
 - ✅ Gouvernance dans le temps, procédures collectives (y compris sociétés liées)
 - ✅ Profondeur configurable (0-3), plafond d'entités, déduplication, journal, traçabilité SHA-256
 - ✅ Collecte parallèle (4 simultanées, quotas par hôte respectés), progression et journal par société
@@ -118,3 +118,22 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Alertes : changement de dirigeants (arrivées et départs), cessation, procédure collective, conciliation, radiation, nouvelle annonce BODACC
 - ✅ Vérification quotidienne par GitHub Actions (gratuit, compatible avec la mise en veille de Render) et à la demande
 - 🟡 E-mails d'alerte : serveur SMTP à configurer (Brevo gratuit)
+
+
+## Conflits d'intérêts et financements (décembre 2026)
+- ✅ Élus : Répertoire national des élus (ministère de l'Intérieur, data.gouv.fr) chargé en base au démarrage puis chaque mois ;
+  chaque personne de l'investigation est rapprochée sur nom + premier prénom + mois de naissance (même certitude que les mandats sociaux).
+  Règles `ELU_DIRIGEANT` (information si seuls des organismes publics ou associatifs) et `ELU_MARCHES_PUBLICS` (marchés DECP/BOAMP
+  attribués par un acheteur du territoire de l'élu)
+- ✅ Représentants d'intérêts : répertoire de la HATVP (vues fusionnées ; copie data.gouv.fr si le site de la HATVP est indisponible) :
+  sociétés inscrites et sociétés clientes déclarées (SIREN), dirigeants et collaborateurs (nom et prénom seulement : homonymie possible).
+  Règles `REPRESENTANT_INTERETS` et `ELU_ET_LOBBYISTE_ASSOCIES` (un élu et un représentant d'intérêts dirigent la même société)
+- ✅ Page Sources : état des deux référentiels et bouton « Recharger » ; rechargement quotidien si plus de 30 jours (GitHub Actions)
+- ✅ Liasse INPI : subventions d'exploitation et d'investissement, emprunts et dettes financières divers (comptes courants d'associés),
+  produits de participations, dividendes estimés (capitaux propres N-1 + résultat N − capitaux propres N). Piste « Argent public, dividendes
+  et financements des associés » ; règles `SUBVENTIONS_ELEVEES`, `DISTRIBUTION_SUPERIEURE_RESULTAT`, `FINANCEMENT_ASSOCIES_ELEVE`
+- ✅ `CONSEIL_UNIPERSONNEL` : SASU ou EURL de conseil (NAF 70.22Z, 70.21Z, 73.20Z, 74.90B) sans salarié, CA d'au moins 150 000 €,
+  création moins de 6 mois avant ou après un scrutin signalée
+- ✅ Fiche personne : CA, résultat, effectif et NAF de chaque société ; filtre « Sans activité apparente » (CA < 10 000 €, aucun salarié) ;
+  encart « Fonctions publiques et influence »
+- ⏳ Subventions nominatives des collectivités (SCDL), aides à la presse, propriétaires des médias, veille sectorielle des procédures collectives

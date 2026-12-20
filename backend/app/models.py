@@ -216,3 +216,64 @@ class Alert(Base):
     url: Mapped[str | None] = mapped_column(Text)
     read: Mapped[bool] = mapped_column(default=False)
     emailed: Mapped[bool] = mapped_column(default=False)
+
+
+class Referential(Base):
+    """État de chargement d'un référentiel public chargé en base (élus, représentants d'intérêts)."""
+    __tablename__ = "referentials"
+
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    loaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rows: Mapped[int] = mapped_column(Integer, default=0)
+    source_url: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="vide")  # vide | chargement | ok | erreur
+    error: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[dict] = mapped_column(JSONType, default=dict)
+
+
+class Elected(Base):
+    """Mandat électif en cours (Répertoire national des élus, ministère de l'Intérieur). La clé de rapprochement
+    est nom + premier prénom + mois de naissance, comme pour les dirigeants du RNE."""
+    __tablename__ = "elected_officials"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    match_key: Mapped[str] = mapped_column(String(160), index=True)
+    nom: Mapped[str] = mapped_column(String(120))
+    prenom: Mapped[str] = mapped_column(String(120))
+    date_naissance: Mapped[str | None] = mapped_column(String(10))
+    mandat: Mapped[str] = mapped_column(String(80))
+    fonction: Mapped[str | None] = mapped_column(String(200))
+    territoire: Mapped[str | None] = mapped_column(String(200))
+    code_territoire: Mapped[str | None] = mapped_column(String(20))
+    debut_mandat: Mapped[str | None] = mapped_column(String(10))
+    profession: Mapped[str | None] = mapped_column(String(120))
+
+
+class Lobbyist(Base):
+    """Organisation inscrite au répertoire des représentants d'intérêts (HATVP), ou société déclarée comme cliente
+    par une organisation inscrite (client_de renseigné)."""
+    __tablename__ = "lobbyists"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    siren: Mapped[str | None] = mapped_column(String(9), index=True)
+    name_key: Mapped[str] = mapped_column(String(200), index=True)
+    denomination: Mapped[str] = mapped_column(String(300))
+    categorie: Mapped[str | None] = mapped_column(String(200))
+    hatvp_id: Mapped[str | None] = mapped_column(String(40))
+    client_de: Mapped[str | None] = mapped_column(String(300))  # société cliente déclarée par ce représentant d'intérêts
+
+
+class LobbyistPerson(Base):
+    """Dirigeant ou collaborateur déclaré d'un représentant d'intérêts (HATVP). Sans date de naissance publiée :
+    tout rapprochement avec une personne reste une piste (homonymie possible)."""
+    __tablename__ = "lobbyist_people"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    match_key: Mapped[str] = mapped_column(String(160), index=True)
+    nom: Mapped[str] = mapped_column(String(120))
+    prenom: Mapped[str] = mapped_column(String(120))
+    role: Mapped[str] = mapped_column(String(20))  # dirigeant | collaborateur
+    fonction: Mapped[str | None] = mapped_column(String(200))
+    organisation: Mapped[str] = mapped_column(String(300))
+    siren: Mapped[str | None] = mapped_column(String(9))
+    hatvp_id: Mapped[str | None] = mapped_column(String(40))

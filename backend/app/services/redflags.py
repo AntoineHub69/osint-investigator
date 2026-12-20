@@ -27,7 +27,13 @@ RULES_DOC = {
     "TRANSFERTS_SIEGE": "Au moins 2 transferts de siège en 36 mois.",
     "MULTI_MANDATS": "Dirigeant cumulant un nombre élevé de mandats.",
     "SOCIETES_DEFAILLANTES_DIRIGEANT": "Dirigeant lié à plusieurs sociétés en procédure collective ou radiées.",
-    "ADRESSE_DOMICILIATION": "Siège partagé avec de nombreuses sociétés (domiciliation de masse possible).",
+    "ADRESSE_DOMICILIATION": "Siège chez un domiciliataire, ou partagé avec au moins 5 sociétés sans domiciliataire identifié.",
+    "ADRESSE_COMMUNE_DIRIGEANTS": "Sociétés à la même adresse que la cible ayant un dirigeant commun ou du même nom de famille.",
+    "ELU_DIRIGEANT": "Dirigeant du réseau titulaire d'un mandat électif en cours (nom, prénom et mois de naissance).",
+    "ELU_MARCHES_PUBLICS": "Élu dirigeant d'une société titulaire de marchés publics passés par un acheteur de son territoire.",
+    "REPRESENTANT_INTERETS": "Société du réseau inscrite au répertoire des représentants d'intérêts (HATVP).",
+    "ELU_ET_LOBBYISTE_ASSOCIES": "Un élu et un représentant d'intérêts (ou son dirigeant ou collaborateur) dirigent la même société.",
+    "CONSEIL_UNIPERSONNEL": "SASU ou EURL de conseil sans salarié affichant un chiffre d'affaires élevé (création près d'un scrutin signalée).",
     "STRUCTURE_COMPLEXE": "Chaîne de personnes morales dirigeantes (holding de holding) ou détention circulaire.",
     "DEGRADATION_CA": "Baisse du chiffre d'affaires supérieure à 30 % sur un exercice.",
     "PERTES_RECURRENTES": "Résultat net négatif sur au moins 2 exercices consécutifs.",
@@ -56,6 +62,9 @@ RULES_DOC = {
     "SANCTION_AMF": "Société ou personne du réseau visée par une décision de la Commission des sanctions de l'AMF ou une transaction homologuée.",
     "SOCIETES_EPHEMERES_DIRIGEANT": "Personne ayant dirigé au moins 2 sociétés fermées moins de 3 ans après leur création.",
     "DETTES_FISCALES_SOCIALES": "Dettes fiscales et sociales en forte hausse ou élevées au regard du chiffre d'affaires.",
+    "SUBVENTIONS_ELEVEES": "Subventions d'exploitation reçues (liasse) d'au moins 50 000 € et 10 % du chiffre d'affaires.",
+    "DISTRIBUTION_SUPERIEURE_RESULTAT": "Sortie de capitaux propres (dividendes estimés) supérieure au bénéfice de l'exercice précédent, ou pendant des pertes.",
+    "FINANCEMENT_ASSOCIES_ELEVE": "Emprunts et dettes financières divers (comptes courants d'associés notamment) supérieurs à 30 % du bilan.",
 }
 
 
@@ -309,13 +318,9 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
                    [s for x in ephemeral for s in x["_src"]])
 
     if root:
-        shared = (root.data or {}).get("adresse_partagee") or {}
-        n = shared.get("nombre_societes") or 0
-        if n >= 10:
-            fb.add("ADRESSE_DOMICILIATION", "reseau", "medium" if n < 50 else "high", 0.7,
-                   f"Siège partagé avec {n} autres sociétés",
-                   f"Adresse : {shared.get('adresse')}. Indice d'une domiciliation collective ; légal en soi, mais à croiser avec l'activité réelle.",
-                   root, [shared], [s for r in relations if r.kind == "adresse_partagee" for s in r.source_ids])
+        address_flags(fb, root, relations)
+    consulting_flags(fb, entities, relations)
+    public_role_flags(fb, root, entities, relations)
 
     # Structure complexe : chaînes de personnes morales dirigeantes
     pm_edges = defaultdict(list)
@@ -397,6 +402,207 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
 
 
 # ---------------------------------------------------------------- audit des comptes déposés (INPI)
+# Scrutins nationaux et locaux (premier tour) : repères pour les sociétés créées juste avant ou après une élection
+ELECTIONS = [("2012-04-22", "présidentielle"), ("2012-06-10", "législatives"), ("2014-03-23", "municipales"),
+             ("2014-05-25", "européennes"), ("2015-03-22", "départementales"), ("2015-12-06", "régionales"),
+             ("2017-04-23", "présidentielle"), ("2017-06-11", "législatives"), ("2019-05-26", "européennes"),
+             ("2020-03-15", "municipales"), ("2021-06-20", "régionales et départementales"), ("2022-04-10", "présidentielle"),
+             ("2022-06-12", "législatives"), ("2024-06-09", "européennes"), ("2024-06-30", "législatives"),
+             ("2026-03-15", "municipales")]
+NAF_CONSEIL = {"70.22Z": "conseil pour les affaires et la gestion", "70.21Z": "conseil en relations publiques",
+               "73.20Z": "études de marché et sondages", "74.90B": "activités spécialisées, scientifiques et techniques diverses"}
+UNIPERSONNEL = {"5720": "SASU", "5498": "EURL"}
+
+
+def near_election(created: date | None, months: int = 6) -> dict | None:
+    if not created:
+        return None
+    best = None
+    for d, label in ELECTIONS:
+        e = date.fromisoformat(d)
+        delta = round((created - e).days / 30.4)
+        if abs(delta) <= months and (best is None or abs(delta) < abs(best["ecart_mois"])):
+            best = {"scrutin": label, "date": d, "ecart_mois": delta}
+    return best
+
+
+def consulting_flags(fb: FlagBuilder, ents: list[Entity], relations: list[Relation]):
+    """Société unipersonnelle de conseil sans salarié au chiffre d'affaires élevé : schéma à vérifier (pantouflage,
+    rémunération déguisée, financement politique), qui peut aussi être un consultant indépendant très demandé."""
+    from .normalize import latest_finances
+
+    # Sociétés du réseau seulement : la cible et les sociétés reliées par un dirigeant ou une participation,
+    # pas les simples voisines d'adresse
+    network = {x for r in relations if r.kind != "adresse_partagee" for x in (r.source_id, r.target_id)}
+    for e in ents:
+        if e.kind != "company" or not (e.is_root or e.id in network):
+            continue
+        data = e.data or {}
+        ident = data.get("identite") or data.get("profil_mandat") or {}
+        forme = UNIPERSONNEL.get(str(ident.get("nature_juridique") or ""))
+        naf = ident.get("activite_principale")
+        if not forme or naf not in NAF_CONSEIL or ident.get("tranche_effectif_salarie") not in (None, "", "NN", "00"):
+            continue
+        fin = latest_finances(data.get("finances_resume")) or (data.get("profil_mandat") or {}).get("finances") or {}
+        ca = fin.get("ca")
+        if not ca or ca < 150_000:
+            continue
+        created = _d(ident.get("date_creation"))
+        elec = near_election(created)
+        young = created and fin.get("annee") and fin["annee"] - created.year <= 2
+        severity = "medium" if ca >= 500_000 or elec or young else "low"
+        detail = (f"{forme} ({NAF_CONSEIL[naf]}, NAF {naf}) sans salarié déclaré, chiffre d'affaires de {_fmt(ca)} en {fin.get('annee')}"
+                  + (f", créée le {created}" if created else "") + ".")
+        if elec:
+            when = "avant" if elec["ecart_mois"] < 0 else "après"
+            detail += f" Création {abs(elec['ecart_mois'])} mois {when} les {elec['scrutin']} du {elec['date']}."
+        detail += (" Le chiffre d'affaires d'une société sans salarié rémunère essentiellement son dirigeant : identifier les "
+                   "clients (marchés publics, annexes des comptes, presse) et le parcours du dirigeant (fonctions publiques, mandats).")
+        fb.add("CONSEIL_UNIPERSONNEL", "conflit_interets", severity, 0.5, f"{e.label} : société de conseil unipersonnelle à {_fmt(ca)} de CA",
+               detail, e, [{"forme": forme, "naf": naf, "ca": ca, "annee": fin.get("annee"), "date_creation": str(created) if created else None,
+                            "scrutin_proche": elec}], e.source_ids)
+
+
+MANDATE_RANK = {"Député": 0, "Sénateur": 1, "Député européen": 2, "Maire": 3, "Conseiller régional": 4,
+                "Conseiller départemental": 5, "Membre d'une assemblée de collectivité": 6, "Conseiller communautaire": 7,
+                "Conseiller d'arrondissement": 8, "Conseiller municipal": 9}
+
+
+def _territory_words(m: dict) -> list[str]:
+    """Noms de territoire comparables à un nom d'acheteur public (« Commune de Lyon », « Département du Rhône »)."""
+    import re as _re
+
+    t = (m.get("territoire") or "").split(" (")[0]
+    core = normalize(t)
+    core = _re.sub(r"\b(cc|ca|cu|communaute de communes|communaute d agglomeration|metropole)\b", " ", core.replace("'", " "))
+    core = _re.sub(r"\s+", " ", core.replace("-", " ")).strip()
+    return [core] if len(core) >= 4 else []
+
+
+def public_role_flags(fb: FlagBuilder, root: Entity | None, ents: list[Entity], relations: list[Relation]):
+    by_id = {e.id: e for e in ents}
+    directors = defaultdict(list)  # société -> dirigeants (personnes et personnes morales)
+    for r in relations:
+        if r.kind in ("dirigeant", "dirigeant_pm", "ancien_dirigeant") and r.source_id in by_id and r.target_id in by_id:
+            directors[r.target_id].append((by_id[r.source_id], r))
+    elected = {e.id: e for e in ents if e.kind == "person" and (e.data or {}).get("mandats_electifs")}
+
+    buyers = []
+    if root is not None and root.kind == "company":
+        rd = root.data or {}
+        buyers = [(m.get("acheteur_nom") or "", m) for m in ((rd.get("decp") or {}).get("marches") or [])]
+        buyers += [(a.get("acheteur") or "", a) for a in ((rd.get("boamp") or {}).get("avis") or [])]
+
+    for pid, p in elected.items():
+        mandats = sorted(p.data["mandats_electifs"], key=lambda m: MANDATE_RANK.get(m["mandat"], 50))
+        societes = [by_id[r.target_id] for r in relations if r.source_id == pid and r.kind in ("dirigeant", "ancien_dirigeant")
+                    and r.target_id in by_id]
+        labels = "; ".join(f"{m['mandat']}" + (f" ({m['fonction']})" if m.get("fonction") and m["mandat"] != "Maire" else "")
+                           + (f" – {m['territoire']}" if m.get("territoire") else "") for m in mandats[:4])
+        private = [x for x in societes if not _public_body(x)]
+        fb.add("ELU_DIRIGEANT", "conflit_interets", "medium" if private else "info", 0.85,
+               f"{p.label} : mandat électif en cours ({mandats[0]['mandat']})",
+               f"{labels}. Rapprochement sur le nom, le premier prénom et le mois de naissance publiés au RNE (Répertoire national "
+               f"des élus, ministère de l'Intérieur). Mandats sociaux dans le réseau : {', '.join(s.label for s in societes[:6]) or 'aucun'}. "
+               + ("Ces mandats concernent des organismes publics ou associatifs, souvent exercés au titre du mandat électif. "
+                  if societes and not private else "")
+               + "Un mandat électif n'interdit pas d'être dirigeant : vérifier les déclarations d'intérêts (HATVP) et les décisions "
+               "prises par la collectivité au profit de ces sociétés.",
+               p, [{k: m.get(k) for k in ("mandat", "fonction", "territoire", "debut_mandat", "date_naissance")} for m in mandats[:6]],
+               p.source_ids)
+        if root is not None and any(x.id == root.id for x in private) and buyers:
+            hits = []
+            for m in mandats:
+                for w in _territory_words(m):
+                    for name, b in buyers:
+                        if f" {w} " in f" {normalize(name).replace('-', ' ')} ":
+                            hits.append({"mandat": mandate_text(m), "acheteur": name, "objet": (b.get("objet") or "")[:160],
+                                         "date": b.get("datenotification") or b.get("date"), "montant": b.get("montant"), "url": b.get("url")})
+            if hits:
+                fb.add("ELU_MARCHES_PUBLICS", "conflit_interets", "high", 0.6,
+                       f"Marchés publics d'un acheteur du territoire de {p.label}",
+                       f"{p.label} dirige la société et détient un mandat sur un territoire dont un acheteur lui a attribué un ou "
+                       "plusieurs marchés (rapprochement sur le nom du territoire). À vérifier : participation de l'élu à la "
+                       "décision (prise illégale d'intérêts, art. 432-12 du code pénal), déport, déclaration d'intérêts.",
+                       root, hits[:10], [*p.source_ids, *root.source_ids])
+
+    for e in ents:
+        if e.kind == "company" and (e.data or {}).get("hatvp"):
+            h = e.data["hatvp"]
+            if h.get("client_de"):
+                fb.add("REPRESENTANT_INTERETS", "conflit_interets", "info", 0.9, f"{e.label} : cliente de représentant(s) d'intérêts",
+                       f"Déclarée comme cliente au répertoire de la HATVP par : {', '.join(h.get('clients_de') or [h['client_de']])}. "
+                       "Elle fait donc mener des actions d'influence auprès de responsables publics pour son compte.", e, [h], e.source_ids)
+            else:
+                fb.add("REPRESENTANT_INTERETS", "conflit_interets", "info", 0.95, f"{e.label} : représentant d'intérêts inscrit à la HATVP",
+                       "Société inscrite au répertoire des représentants d'intérêts" + (f" ({h['categorie']})" if h.get("categorie") else "")
+                       + " : elle déclare des actions d'influence auprès de responsables publics. Le détail de ses activités déclarées "
+                       "figure sur le site de la HATVP.", e, [h], e.source_ids)
+
+    for cid, ds in directors.items():
+        company = by_id[cid]
+        elus = [p for p, _ in ds if p.id in elected]
+        lobby = [(x, "société inscrite") for x, _ in ds if x.kind == "company" and (x.data or {}).get("hatvp")
+                 and not x.data["hatvp"].get("client_de")]
+        lobby += [(x, f"{(x.data['hatvp_personnes'][0]['role'])} de {x.data['hatvp_personnes'][0]['organisation']}")
+                  for x, _ in ds if x.kind == "person" and (x.data or {}).get("hatvp_personnes") and x.id not in {p.id for p in elus}]
+        if (company.data or {}).get("hatvp") and not company.data["hatvp"].get("client_de"):
+            lobby.append((company, "la société elle-même est inscrite"))
+        if elus and lobby:
+            certain = any(x.kind == "company" for x, _ in lobby)  # société inscrite : rapprochement par SIREN
+            fb.add("ELU_ET_LOBBYISTE_ASSOCIES", "conflit_interets", "high" if certain else "medium", 0.7 if certain else 0.35,
+                   f"{company.label} : un élu et un représentant d'intérêts à la même table",
+                   f"Élu(s) : {', '.join(p.label for p in elus)}. Représentant(s) d'intérêts : "
+                   + ", ".join(f"{x.label} ({why})" for x, why in lobby[:4])
+                   + ". Une personne rapprochée de la HATVP l'est sur son seul nom (pas de date de naissance publiée) : "
+                   "confirmer l'identité avant toute conclusion.",
+                   company, [{"elus": [p.label for p in elus], "representants": [x.label for x, _ in lobby]}],
+                   [s for p in elus for s in (p.source_ids or [])] + [s for x, _ in lobby for s in (x.source_ids or [])])
+
+
+def _public_body(e: Entity) -> bool:
+    """Personne morale de droit public (4xxx, 7xxx), association ou fondation (9xxx), société publique locale ou
+    société d'économie mixte (reconnue à sa dénomination)."""
+    ident = (e.data or {}).get("identite") or (e.data or {}).get("profil_mandat") or {}
+    nj = str(ident.get("nature_juridique") or "")
+    name = f" {normalize(e.label)} "
+    return nj[:1] in ("4", "7", "9") or any(k in name for k in (" spl ", " sem ", " spla ", "societe publique locale", "economie mixte"))
+
+
+def mandate_text(m: dict) -> str:
+    return m["mandat"] + (f" – {m['territoire']}" if m.get("territoire") else "")
+
+
+def address_flags(fb: FlagBuilder, root: Entity, relations: list[Relation]):
+    shared = (root.data or {}).get("adresse_partagee") or {}
+    n = shared.get("nombre_societes") or 0
+    srcs = [s for r in relations if r.kind == "adresse_partagee" for s in r.source_ids] or root.source_ids
+    approx = "environ " if shared.get("estimation") else ""
+    if shared.get("centre_de_domiciliation"):
+        dom = shared.get("domiciliataire") or []
+        fb.add("ADRESSE_DOMICILIATION", "reseau", "low", 0.8, f"Siège chez un domiciliataire ({approx}{n} sociétés à l'adresse)",
+               f"Adresse : {shared.get('adresse')}. "
+               + (f"Domiciliataire identifié : {dom[0]['nom']} (SIREN {dom[0]['siren']}). " if dom else
+                  f"{shared.get('societes_au_point')} sociétés recensées au même point : centre de domiciliation probable. ")
+               + "Légal en soi ; vérifier que la société dispose de locaux ou d'une activité réelle.", root, [shared], srcs)
+    elif n >= 5:
+        fb.add("ADRESSE_DOMICILIATION", "reseau", "high" if n >= 20 else "medium", 0.7,
+               f"Siège partagé avec {approx}{n} sociétés, sans domiciliataire identifié",
+               f"Adresse : {shared.get('adresse')}. Aucune société de domiciliation (NAF 82.11Z) à cette adresse : regroupement "
+               "à expliquer (groupe, cabinet, montage familial, domiciliation chez un particulier).", root, [shared], srcs)
+    links = shared.get("liens_dirigeants") or []
+    common = [l for l in links if l["motif"] == "dirigeant_commun"]
+    family = [l for l in links if l["motif"] == "meme_nom"]
+    if common or family:
+        fb.add("ADRESSE_COMMUNE_DIRIGEANTS", "reseau", "medium" if common else "low", 0.75 if common else 0.4,
+               f"{len(common) + len(family)} société(s) à la même adresse liée(s) par les dirigeants"
+               + (f" ({len(common)} dirigeant commun)" if common else " (même nom de famille)"),
+               "Sociétés domiciliées à la même adresse que la cible et dirigées par la même personne, la même société, ou par "
+               "une personne du même nom de famille. Indice d'un groupe d'intérêts communs ou d'un montage familial"
+               + ("" if common else " ; un nom de famille courant peut être une coïncidence") + ".",
+               root, links[:20], srcs)
+
+
 def _has_cac(root: Entity, relations: list[Relation]) -> bool:
     import json
 
@@ -479,6 +685,8 @@ def audit_accounts(fb: FlagBuilder, root: Entity, relations: list[Relation], fin
                    root, [{"exercice": b.get("date_cloture"), "charges_exc_gestion": he, "chiffre_affaires": base_ca,
                            "resultat_exceptionnel": p.get("resultat_exceptionnel")}], [sid_inpi])
 
+    flows_flags(fb, root, saisis, audits, sid_inpi)
+
     # Analyse du texte des PDF déposés
     for a in audits:
         mk = a.get("marqueurs") or {}
@@ -518,6 +726,60 @@ def audit_accounts(fb: FlagBuilder, root: Entity, relations: list[Relation], fin
                    "Mentions relevées dans les comptes déposés. Elles peuvent être licites (mécénat) : vérifier montants, "
                    "bénéficiaires et lien éventuel avec les dirigeants (conventions réglementées).",
                    root, ev("dons", 6) + ev("conventions", 2), src)
+
+
+def flows_flags(fb: FlagBuilder, root: Entity, saisis: list[dict], audits: list[dict], sid_inpi):
+    """Argent public reçu, distributions et dépendance aux financements d'associés (liasse INPI)."""
+    from .accounts_audit import flows_series
+
+    rows = flows_series(saisis)[-4:]
+    for r in rows[-3:]:
+        sub, ca = r.get("subventions_exploitation"), r.get("chiffre_affaires")
+        if sub and sub >= 50_000 and (not ca or sub >= 0.10 * ca):
+            pct = r.get("subventions_pct_ca")
+            fb.add("SUBVENTIONS_ELEVEES", "argent_public", "medium" if (pct or 100) >= 30 else "low", 0.8,
+                   f"Subventions d'exploitation : {_fmt(sub)} (exercice {r['exercice']})",
+                   "Poste FO de la liasse (subventions reçues de l'État, des collectivités ou d'organismes publics)"
+                   + (f", soit {pct} % du chiffre d'affaires" if pct is not None else "")
+                   + ". Le financeur n'est pas nommé dans la liasse : l'annexe des comptes, les délibérations des "
+                   "collectivités et les fichiers d'aides publiques permettent de l'identifier.",
+                   root, [{k: r.get(k) for k in ("exercice", "subventions_exploitation", "chiffre_affaires", "subventions_pct_ca",
+                                                  "subventions_investissement")}], [sid_inpi])
+    for r in rows:
+        dist, prev, rn = r.get("distribution_estimee"), r.get("resultat_precedent"), r.get("resultat_net")
+        if not dist or dist < 50_000:
+            continue
+        reasons = []
+        if prev is not None and prev <= 0:
+            reasons.append(f"l'exercice précédent était en perte ({_fmt(prev)})")
+        elif prev is not None and dist > 1.1 * prev:
+            reasons.append(f"elle dépasse le bénéfice de l'exercice précédent ({_fmt(prev)})")
+        if rn is not None and rn < 0:
+            reasons.append(f"l'exercice est lui-même en perte ({_fmt(rn)})")
+        if not reasons:
+            continue
+        fb.add("DISTRIBUTION_SUPERIEURE_RESULTAT", "financier", "high" if rn is not None and rn < 0 else "medium",
+               0.35 if r.get("distribution_indicative") else 0.55,
+               f"Sortie de capitaux propres d'environ {_fmt(dist)} (exercice {r['exercice']})",
+               "Estimation : capitaux propres de l'exercice précédent + résultat − capitaux propres de l'exercice. Ce montant "
+               "correspond le plus souvent à des dividendes ; " + " ; ".join(reasons) + "."
+               + (" Le capital ou les primes ont varié la même année : estimation seulement indicative." if r.get("distribution_indicative") else "")
+               + " À confirmer dans le procès-verbal d'approbation des comptes (affectation du résultat) déposé au greffe.",
+               root, [{k: r.get(k) for k in ("exercice", "distribution_estimee", "resultat_precedent", "resultat_net", "capitaux_propres")}],
+               [sid_inpi])
+    if rows:
+        r = rows[-1]
+        dfd, pct = r.get("dettes_financieres_diverses"), r.get("dfd_pct_bilan")
+        if dfd and dfd >= 100_000 and pct is not None and pct >= 30:
+            cca = [{"exercice": a.get("date_cloture"), "page": x["page"], "extrait": x["extrait"], "url": a.get("url")}
+                   for a in audits for x in (a.get("marqueurs") or {}).get("comptes_courants", [])[:2]]
+            fb.add("FINANCEMENT_ASSOCIES_ELEVE", "financier", "high" if pct >= 50 else "medium", 0.6,
+                   f"Emprunts et dettes financières divers : {_fmt(dfd)}, {pct} % du bilan ({r['exercice']})",
+                   "Poste DV de la liasse, où figurent notamment les comptes courants d'associés : la société dépend des "
+                   "avances de ses associés ou de son groupe. L'annexe (dettes envers les entreprises liées, parties liées) "
+                   "peut nommer le prêteur." + (" Mention des comptes courants relevée dans les comptes déposés." if cca else ""),
+                   root, [{k: r.get(k) for k in ("exercice", "dettes_financieres_diverses", "total_bilan", "dfd_pct_bilan")}] + cca,
+                   [sid_inpi, *(a.get("source_id") for a in audits if (a.get("marqueurs") or {}).get("comptes_courants"))])
 
 
 def leads_flags(fb: FlagBuilder, db: Session, inv: Investigation, root: Entity):
