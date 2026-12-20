@@ -1,6 +1,7 @@
 """Registre des connecteurs disponibles."""
 from .annuaire import AnnuaireConnector
 from .base import Connector
+from .boamp import BoampConnector
 from .bodacc import BodaccConnector
 from .decp import DecpConnector
 from .inpi import InpiRneConnector
@@ -22,17 +23,16 @@ pappers = PappersConnector()
 decp = DecpConnector()
 amf = AmfSanctionsConnector()
 gels = GelsAvoirsConnector()
+boamp = BoampConnector()
 
-ALL: list[Connector] = [annuaire, bodacc, ratios, decp, amf, gels, insee, inpi, gdelt, judilibre, pappers]
+ALL: list[Connector] = [annuaire, bodacc, ratios, decp, boamp, amf, gels, insee, inpi, gdelt, judilibre, pappers]
 
 # Sources identifiées mais pas encore intégrées (statut transparent dans l'interface).
 PLANNED = [
     {"id": "legifrance", "name": "Légifrance (PISTE)", "access": "compte_gratuit",
      "status": "prévu", "homepage": "https://piste.gouv.fr"},
     {"id": "acpr", "name": "ACPR – décisions de la Commission des sanctions", "access": "libre",
-     "status": "prévu", "homepage": "https://acpr.banque-france.fr"},
-    {"id": "boamp", "name": "BOAMP – avis de marchés et d'attribution (DILA)", "access": "libre",
-     "status": "prévu", "homepage": "https://www.boamp.fr"},
+     "status": "consultation manuelle (site protégé contre les accès automatisés)", "homepage": "https://acpr.banque-france.fr"},
     {"id": "balo", "name": "BALO – annonces légales des sociétés cotées (DILA, PISTE)", "access": "compte_gratuit",
      "status": "prévu", "homepage": "https://www.journal-officiel.gouv.fr/balo/"},
     {"id": "rbe", "name": "Registre des bénéficiaires effectifs (INPI)", "access": "restreint",
