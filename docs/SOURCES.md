@@ -8,6 +8,7 @@ Statut au 13/12/2026. « Testé en réel » = appelé avec succès depuis l'envi
 | BODACC (DILA, Opendatasoft) | Libre | Gratuit | Créations, modifications (dirigeants, siège, CAC), dépôts des comptes, procédures collectives, ventes, radiations | Intégré, testé en réel |
 | Ratios financiers INPI/BCE (data.economie.gouv.fr) | Libre | Gratuit | CA, marge brute, EBE, EBIT, résultat net, endettement, autonomie financière, BFR, délais | Intégré, testé en réel |
 | GDELT DOC 2.0 (presse en ligne) | Libre | Gratuit | Articles de presse (mentions médiatiques) | Intégré, testé en réel (API lente) |
+| Google Actualités (flux RSS de recherche) | Libre | Gratuit | Presse française sur plusieurs années : titre, média, date, lien | Intégré, testé en réel le 20/12/2026 |
 | INSEE API Sirene | **Compte gratuit** – [portail-api.insee.fr](https://portail-api.insee.fr) | Gratuit | Historique des périodes de l'unité légale, tous les établissements | Intégré, en attente de clé |
 | INPI RNE | **Compte gratuit** – [data.inpi.fr](https://data.inpi.fr) | Gratuit | Composition détaillée, actes et comptes annuels PDF | Intégré, en attente de compte |
 | Judilibre (Cour de cassation, PISTE) | **Compte gratuit** – [piste.gouv.fr](https://piste.gouv.fr) | Gratuit | Décisions de justice publiques | Intégré, en attente de compte |
@@ -34,7 +35,9 @@ Statut au 13/12/2026. « Testé en réel » = appelé avec succès depuis l'envi
 - **Comptes annuels** : les comptes déposés sous option de confidentialité n'apparaissent pas dans le jeu
   ouvert INPI/BCE. Capitaux propres, trésorerie et dette en montant absolu ne sont pas publiés en open data
   (approchés par les ratios) : ils sont lisibles dans les PDF INPI.
-- **GDELT** : 1 requête / 5 s, couverture glissante, titres seulement : ce sont des mentions, pas des preuves.
+- **GDELT** : 1 requête / 5 s, couverture glissante (environ 3 mois), titres seulement : ce sont des mentions, pas des preuves.
+- **Google Actualités (RSS)** : 100 articles max par requête, pas de quota publié (1 requête / 1,5 s ici). Le flux ne donne que le titre, le média, la date et un lien de redirection Google ; les guillemets ne sont pas appliqués strictement, d'où le contrôle d'homonymie sur le titre. Conditions Google : flux réservé à un usage personnel et non commercial. Pour un usage commercial, le désactiver (`ENABLE_PRESS=false` coupe toute la presse) ou le remplacer par une API sous licence.
+- **Moteurs web généralistes** (Google, Bing, DuckDuckGo) : aucun n'offre d'accès automatisé gratuit et autorisé. L'onglet « Presse et web » fournit des liens de recherche préremplis (nom + société, SIREN, LinkedIn) à ouvrir manuellement.
 - **Google Actualités RSS** : écarté, ses conditions interdisent l'usage autre que personnel.
 - **INSEE Sirene** : 30 requêtes/min.
 - **Judilibre** : décisions pseudonymisées pour les personnes physiques (recherche pertinente pour les sociétés).

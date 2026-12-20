@@ -86,8 +86,10 @@ def build_context(db: Session, inv: Investigation, max_items: int = 40) -> dict:
         ][:max_items],
         "bodacc": (root.data or {}).get("bodacc") if root else None,
         "presse": [
-            {"titre": d.title, "date": str(d.date), "qualification": d.qualification, "homonymie": d.homonym_risk}
-            for d in docs if d.kind == "presse"
+            {"titre": d.title, "media": d.publisher, "date": str(d.date), "qualification": d.qualification,
+             "homonymie": d.homonym_risk, "pertinence": (d.data or {}).get("score")}
+            for d in sorted((d for d in docs if d.kind == "presse" and d.homonym_risk != "eleve"),
+                            key=lambda d: -((d.data or {}).get("score") or 0))
         ][:15],
         "decisions": [{"titre": d.title, "qualification": d.qualification} for d in docs if d.kind == "decision"][:10],
     }

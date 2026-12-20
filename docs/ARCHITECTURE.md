@@ -46,7 +46,7 @@ Les tables sont créées au démarrage (`init_db`). Le type JSON bascule automat
    - dirigeant personne morale → société liée (holding, associée), développée au niveau suivant ;
    - les commissaires aux comptes sont reliés mais jamais développés.
 5. **Déduplication** par clé d'entité, relations uniques (source, cible, type, qualité).
-6. **Presse et justice** : GDELT (entreprise + 3 principaux dirigeants), Judilibre (si compte PISTE).
+6. **Presse et justice** (`services/press_search.py`) : Google Actualités et GDELT sur l'entreprise, son SIREN et ses 3 principaux dirigeants (requêtes seules et croisées « dirigeant + société »), ou sur la personne étudiée et ses sociétés ; fusion, score de pertinence et risque d'homonymie fondé sur le titre. Judilibre si compte PISTE.
 7. **Red flags**, score de risque par entité, **synthèse** (IA ou règles).
 
 Les investigations s'exécutent en tâche asynchrone dans le processus API (adapté aux offres gratuites,

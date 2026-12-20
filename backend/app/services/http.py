@@ -25,6 +25,7 @@ HOST_MIN_INTERVAL = {
     "data.economie.gouv.fr": 0.1,
     "api.insee.fr": 2.1,  # 30 req/min sur le plan public
     "api.gdeltproject.org": 5.5,  # 1 requête / 5 s
+    "news.google.com": 1.5,  # pas de quota publié : rythme prudent
     "registre-national-entreprises.inpi.fr": 0.5,
     "api.piste.gouv.fr": 0.3,
 }

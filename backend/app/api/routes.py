@@ -389,6 +389,28 @@ def documents(inv_id: str, kind: str | None = None, db: Session = Depends(get_db
     return [{**doc_out(d), "entity_label": ents.get(d.entity_id)} for d in db.scalars(q.order_by(Document.date.desc().nulls_last()))]
 
 
+@router.get("/investigations/{inv_id}/press")
+def press(inv_id: str, db: Session = Depends(get_db)):
+    """Presse et web par cible : articles classés par pertinence et séparés selon le risque d'homonymie."""
+    get_inv(db, inv_id)
+    ents = {e.id: e for e in db.scalars(select(Entity).where(Entity.investigation_id == inv_id))}
+    docs = list(db.scalars(select(Document).where(Document.investigation_id == inv_id, Document.kind == "presse")))
+    targets: dict[str, dict] = {}
+    for e in ents.values():
+        if (e.data or {}).get("recherches_web"):
+            targets[e.id] = {"entity_id": e.id, "label": e.label, "kind": e.kind, "is_root": e.is_root,
+                             "recherches_web": e.data["recherches_web"], "faible": [], "moyen": [], "eleve": []}
+    for d in docs:
+        e = ents.get(d.entity_id)
+        t = targets.setdefault(d.entity_id, {"entity_id": d.entity_id, "label": e.label if e else "?", "kind": e.kind if e else None,
+                                             "is_root": bool(e and e.is_root), "recherches_web": [], "faible": [], "moyen": [], "eleve": []})
+        t[d.homonym_risk if d.homonym_risk in ("faible", "moyen", "eleve") else "eleve"].append(doc_out(d))
+    for t in targets.values():
+        for k in ("faible", "moyen", "eleve"):
+            t[k].sort(key=lambda d: ((d["data"] or {}).get("score", 0), str(d["date"] or "")), reverse=True)
+    out = sorted(targets.values(), key=lambda t: (not t["is_root"], t["kind"] != "company", t["label"]))
+    return {"cibles": out, "total": len(docs)}
+
 def inpi_document(db: Session, inv_id: str, doc_id: str) -> Document:
     from ..connectors.inpi import BASE as INPI_BASE
 
