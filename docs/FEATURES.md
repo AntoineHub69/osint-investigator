@@ -15,7 +15,8 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 ## B. Connecteurs
 - ✅ Annuaire des entreprises · ✅ BODACC · ✅ Ratios INPI/BCE · ✅ GDELT presse
 - 🟡 INSEE Sirene · 🟡 INPI RNE · 🟡 Judilibre · ✅ architecture d'extension (Pappers prêt, désactivé)
-- ⏳ Gels des avoirs · ⏳ Légifrance · ⏳ AMF · ⏳ HATVP · ⏳ DECP (marchés publics)
+- ✅ AMF (sanctions et transactions) · ✅ Registre national des gels des avoirs · ✅ DECP (marchés publics)
+- ⏳ ACPR · ⏳ BOAMP · 🟡 BALO (compte PISTE) · ⏳ Légifrance · ⏳ HATVP · ❌ Bénéficiaires effectifs (accès réservé par la loi)
 
 ## C. Investigation en cascade
 - ✅ Mandats des dirigeants (nom + prénom + mois de naissance, contrôle d'homonymie)
@@ -35,6 +36,9 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ 5 derniers exercices : CA, marge brute, EBE, EBIT, résultat net, marges, endettement, autonomie financière,
   liquidité, BFR, délais clients/fournisseurs, CAF, effectifs, CA par salarié, TCAM
 - ✅ Comparaison pluriannuelle, graphiques, bilans sociaux / consolidés non mélangés, détection de doublons de source
+- ✅ Tendances pluriannuelles : sens de chaque indicateur (hausse/baisse continue ou irrégulière), lecture favorable/défavorable
+- ✅ Comparaison sectorielle : sociétés actives de même NAF et de taille voisine (Annuaire), derniers comptes publics (ratios INPI/BCE),
+  CA entre 1/5 et 5 fois celui de la cible ; médiane, quartiles et position pour 10 ratios ; minimum 8 comparables
 - 🟡 Montants absolus de capitaux propres / trésorerie / dette (PDF INPI)
 
 ## E. Cartographie
@@ -56,7 +60,10 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Repli déterministe sans IA (synthèse + hypothèses d'investigation)
 
 ## I. Rapport PDF
-- ✅ 10 sections + annexe de traçabilité (URL, date, SHA-256), cartographie vectorielle
+- ✅ 10 sections + annexe de traçabilité (URL, date, SHA-256)
+- ✅ Cartographie sur une page paysage : disposition par forces, 90 entités (les plus proches, risquées et connectées), sociétés cessées, légende complète
+- ✅ Pistes détaillées : tous les constats datés avec liens, reprises, chronologie de gouvernance, parcours des dirigeants, BFR et dettes fiscales, reste à vérifier, accès directs
+- ✅ Sanctions et gels des avoirs, tendances pluriannuelles et comparaison sectorielle
 
 ## Interface
 - ✅ Tableau de bord, recherche centrale, gestion des investigations, fiches entreprise et personne,
@@ -81,4 +88,19 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 3. ✅ Dépôt des comptes par exercice : public, confidentiel, publié au BODACC ou aucune trace — ⏳ injonction de déposer : greffe
 4. ✅ Parcours des dirigeants : mandats, sociétés cessées ou éphémères, procédures, sanctions personnelles publiées au BODACC (faillite personnelle, interdiction de gérer) — ⏳ fichier des interdits de gérer : non public
 5. ✅ BFR et dettes fiscales et sociales depuis les comptes saisis INPI — ⏳ privilèges Trésor/URSSAF : greffe (payant)
-6. ✅ Marchés publics (DECP, titulaire principal) — ⏳ sanctions AMF/ACPR, gels des avoirs : liens directs
+6. ✅ Marchés publics (DECP, titulaire principal) — ✅ sanctions AMF et gels des avoirs criblés automatiquement · ⏳ ACPR
+
+
+## Sanctions (criblage automatique)
+- ✅ Liste complète des décisions de la Commission des sanctions de l'AMF et des transactions homologuées, croisée avec
+  la cible, les sociétés liées et les dirigeants ; décision PDF en lien ; homonymie « faible » si la dénomination exacte
+  est citée, « moyenne » pour un nom plus long (filiale) ou une personne (l'AMF ne publie pas la date de naissance)
+- ✅ Registre national des gels des avoirs (DG Trésor, open data) : correspondance exacte du nom, puis contrôle du prénom
+  et du mois de naissance ; une date divergente écarte l'homonyme
+- ✅ Red flags `SANCTION_AMF` et `GEL_AVOIRS`, documents « sanction » dans la bibliothèque
+
+## Comparaison de deux investigations
+- ✅ Page « Comparer » : sociétés communes (SIREN), personnes communes (nom + prénom + mois de naissance),
+  homonymes possibles (date manquante d'un côté), adresses de siège communes
+- ✅ Pour chaque lien, chemin le plus court vers chacune des deux cibles (la « passerelle » entre les réseaux)
+- ✅ Commissaires aux comptes communs signalés comme liens faibles

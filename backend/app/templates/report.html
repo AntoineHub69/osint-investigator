@@ -7,6 +7,15 @@
   @page { size: A4; margin: 18mm 16mm 20mm 16mm;
     @bottom-left { content: "OSINT Investigator – Confidentiel"; font-size: 8pt; color: #64748b; }
     @bottom-right { content: "Page " counter(page) " / " counter(pages); font-size: 8pt; color: #64748b; } }
+  @page carto { size: A4 landscape; margin: 12mm 12mm 16mm 12mm;
+    @bottom-left { content: "OSINT Investigator – Confidentiel"; font-size: 8pt; color: #64748b; }
+    @bottom-right { content: "Page " counter(page) " / " counter(pages); font-size: 8pt; color: #64748b; } }
+  .carto { page: carto; page-break-before: always; page-break-after: always; }
+  .carto svg { width: 100%; height: auto; }
+  .piste { border: 1px solid #e2e8f0; padding: 6pt 8pt; margin: 8pt 0; }
+  .piste.alerte { border-left: 4px solid #dc2626; } .piste.rien_signale { border-left: 4px solid #059669; }
+  .piste.partiel { border-left: 4px solid #d97706; } .piste.manuel { border-left: 4px solid #64748b; }
+  .good { color: #047857; } .bad { color: #b91c1c; }
   @page :first { @bottom-left { content: none; } @bottom-right { content: none; } }
   body { font-family: "DejaVu Sans", Helvetica, Arial, sans-serif; font-size: 9.5pt; color: #0f172a; line-height: 1.45; }
   h1 { font-size: 24pt; margin: 0 0 6pt; }
@@ -121,13 +130,39 @@
   {% endfor %}
 </table>
 <p class="small muted">Capitaux propres, trésorerie et dette en montant absolu : {{ fin.disponibilite.capitaux_propres }}</p>
+{% if fin.tendances %}<h3>Tendances sur la période</h3>
+<table><tr><th>Indicateur</th><th>Période</th><th>Évolution</th><th class="num">Début</th><th class="num">Fin</th><th>Lecture</th></tr>
+{% for t in fin.tendances %}<tr><td>{{ t.libelle }}</td><td>{{ t.periode }}</td><td>{{ t.sens }} ({{ t.hausses }} hausse(s), {{ t.baisses }} baisse(s))</td>
+  <td class="num">{{ (t.de|eur) if fin.unites.get(t.indicateur) == 'eur' else (t.de|round(1)) }}</td>
+  <td class="num">{{ (t.a|eur) if fin.unites.get(t.indicateur) == 'eur' else (t.a|round(1)) }}</td>
+  <td class="{{ 'good' if t.favorable == true else ('bad' if t.favorable == false else 'muted') }}">{{ 'favorable' if t.favorable == true else ('défavorable' if t.favorable == false else '—') }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% if benchmark %}<h3>Comparaison avec le secteur</h3>
+<p class="small">Code NAF {{ benchmark.naf }} : {{ benchmark.societes_du_secteur }} sociétés actives de taille voisine, {{ benchmark.societes_interrogees }} interrogées,
+  {{ benchmark.comptes_trouves }} avec des comptes publics, <b>{{ benchmark.echantillon }} retenues</b>{% if benchmark.filtre_ca %} ({{ benchmark.filtre_ca }}){% endif %}.
+  Exercice de la cible : {{ benchmark.exercice_cible }}. <span class="ref">{{ refs([benchmark.source_id]) }}</span></p>
+{% if benchmark.suffisant %}
+<table><tr><th>Ratio</th><th class="num">Entreprise</th><th class="num">1er quartile</th><th class="num">Médiane</th><th class="num">3e quartile</th><th>Position</th></tr>
+{% for k, r in benchmark.ratios.items() %}<tr><td>{{ r.libelle }}</td><td class="num"><b>{{ r.valeur|round(1) if r.valeur is not none else 'n.c.' }}</b></td>
+  <td class="num">{{ r.q1|round(1) }}</td><td class="num">{{ r.mediane|round(1) }}</td><td class="num">{{ r.q3|round(1) }}</td>
+  <td class="{{ 'bad' if 'défavorable' in (r.position or '') else ('good' if 'favorable' in (r.position or '') else '') }}">{{ r.position or 'n.c.' }}</td></tr>{% endfor %}
+</table>
+<p class="small muted">Unités : % pour les marges et la structure, jours pour le BFR et les délais. Calcul sur les derniers comptes publics de chaque société comparable.</p>
+{% else %}<p class="small" style="color:#92400e">{{ benchmark.avertissement }}</p>{% endif %}
+{% endif %}
 {% else %}
 <p>Aucun compte annuel public disponible dans le jeu ouvert INPI/BCE (comptes confidentiels, non déposés, ou entreprise non soumise).</p>
 {% endif %}
 
+<section class="carto">
 <h2>5. Cartographie des relations</h2>
 <div>{{ graph_svg|safe }}</div>
-<p class="legend"><span>■ société</span><span>● personne</span><span style="color:#dc2626">■ score de risque ≥ 30</span><span style="color:#7c3aed">— dirigeant PM</span><span style="color:#b45309">- - adresse partagée</span><span style="color:#9ca3af">- - ancien dirigeant</span></p>
+<p class="legend"><span style="color:#0f172a">■ entreprise cible</span><span style="color:#0d9488">■ société active</span><span style="color:#94a3b8">■ société cessée</span>
+  <span style="color:#2563eb">● personne</span><span style="color:#dc2626">■● score de risque ≥ 30</span>
+  <span style="color:#64748b">— dirigeant</span><span style="color:#7c3aed">— dirigeant personne morale</span><span style="color:#9ca3af">- - ancien dirigeant</span>
+  <span style="color:#b45309">·· adresse partagée</span><span style="color:#94a3b8">·· commissaire aux comptes</span></p>
+<p class="small muted">{{ graph_shown }} entités affichées sur {{ graph_total }} (les plus proches de la cible, puis les plus risquées et les plus connectées). La cartographie interactive complète est disponible dans l'application.</p>
+</section>
 <h3>Sociétés liées</h3>
 <table>
   <tr><th>Société</th><th>SIREN</th><th>Niveau</th><th>État</th><th class="num">Score</th><th>Lien</th></tr>
@@ -160,7 +195,13 @@
 <table><tr><th>Date</th><th>Composition publiée</th></tr>
 {% for g in gouvernance[-25:]|reverse %}<tr><td>{{ g.date }}</td><td class="small">{% for r in g.roles %}{{ r.role }} : {{ r.nom }}{% if not loop.last %} ; {% endif %}{% endfor %}</td></tr>{% endfor %}
 </table>{% endif %}
-{% if docs_judiciaires %}<h3>Décisions de justice et sanctions</h3>
+{% if sanctions %}<h3>Sanctions et gels des avoirs</h3>
+<p class="small muted">Criblage automatique des listes officielles (AMF, registre national des gels des avoirs). Homonymie « moyen » : la correspondance repose sur le nom seul et doit être confirmée en lisant la décision.</p>
+<table><tr><th>Date</th><th>Mesure</th><th>Nature et sanction</th><th>Homonymie</th></tr>
+{% for d in sanctions %}<tr><td>{{ d.date or '' }}</td><td><a href="{{ d.url }}">{{ d.title }}</a><br><span class="small muted">{{ d.publisher }}</span> <span class="ref">{{ refs([d.source_id]) }}</span></td>
+  <td class="small">{{ qualif.get(d.qualification, d.qualification) }} — {{ (d.excerpt or '')[:300] }}</td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% if docs_judiciaires %}<h3>Décisions de justice</h3>
 <table><tr><th>Date</th><th>Décision</th><th>Qualification</th><th>Homonymie</th></tr>
 {% for d in docs_judiciaires %}<tr><td>{{ d.date }}</td><td><a href="{{ d.url }}">{{ d.title }}</a></td><td>{{ qualif.get(d.qualification, d.qualification) }}</td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}
 </table>{% endif %}
@@ -182,10 +223,25 @@
 <h2>9. Pistes d'investigation</h2>
 {% set lib = {"alerte": "À creuser", "rien_signale": "Rien de signalé", "partiel": "Données partielles", "manuel": "Vérification manuelle"} %}
 {% for p in pistes %}
+<div class="piste {{ p.statut }}">
 <h3>{{ loop.index }}. {{ p.titre }} — {{ lib.get(p.statut, p.statut) }}</h3>
 <p class="small">{{ p.resume }}</p>
-{% if p.constats %}<ul>{% for c in p.constats[:12] %}<li{% if c.alerte %} style="color:#991b1b"{% endif %}>{{ c.texte }}{% if c.url %} <span class="small">({{ c.url }})</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
-{% if p.a_faire %}<p class="small"><b>Reste à vérifier :</b> {{ p.a_faire|join(" ") }}</p>{% endif %}
+{% if p.constats %}<ul>{% for c in p.constats[:40] %}<li{% if c.alerte %} style="color:#991b1b"{% endif %}>{% if c.date %}{{ c.date }} – {% endif %}{{ c.texte }}{% if c.url %} <span class="small">(<a href="{{ c.url }}">source</a>)</span>{% endif %}</li>{% endfor %}</ul>
+{% if p.constats|length > 40 %}<p class="small muted">… {{ p.constats|length - 40 }} autre(s) constat(s) dans l'application.</p>{% endif %}{% endif %}
+{% if p.reprises %}<table><tr><th>Date</th><th>Repreneur</th><th>Voie</th><th>Société du réseau</th></tr>
+{% for r in p.reprises %}<tr><td>{{ r.date or '' }}</td><td>{{ r.repreneur }}</td><td>{{ r.via }}</td><td>{{ r.societe_liee or 'non établi' }}</td></tr>{% endfor %}</table>{% endif %}
+{% if p.chronologie %}<table><tr><th style="width:14%">Date</th><th style="width:16%">Source</th><th>Gouvernance</th></tr>
+{% for t in p.chronologie[-25:] %}<tr><td>{{ t.date or '' }}</td><td class="small">{{ t.source }}</td><td class="small">{{ t.texte }}</td></tr>{% endfor %}</table>{% endif %}
+{% if p.dirigeants %}<table><tr><th>Dirigeant</th><th class="num">Mandats</th><th class="num">Sociétés cessées</th><th>Éphémères (&lt; 3 ans)</th><th>En procédure</th><th class="num">Sanctions BODACC</th></tr>
+{% for d in p.dirigeants %}<tr><td>{{ d.personne }}</td><td class="num">{{ d.mandats }}</td><td class="num">{{ d.cessees }}</td>
+  <td class="small">{{ (d.ephemeres or [])|join(', ') }}</td><td class="small">{{ (d.procedures or [])|join(', ') }}</td>
+  <td class="num">{{ (d.sanctions or [])|length }}</td></tr>{% endfor %}</table>{% endif %}
+{% if p.series %}<table><tr><th>Exercice</th><th class="num">Chiffre d'affaires</th><th class="num">BFR</th><th class="num">BFR (j de CA)</th><th class="num">Dettes fiscales et sociales</th><th class="num">% du CA</th></tr>
+{% for x in p.series %}<tr><td>{{ x.exercice }}</td><td class="num">{{ x.chiffre_affaires|eur }}</td><td class="num">{{ x.bfr|eur }}</td><td class="num">{{ x.bfr_jours_ca if x.bfr_jours_ca is not none else 'n.c.' }}</td>
+  <td class="num">{{ x.dettes_fiscales_sociales|eur }}</td><td class="num">{{ x.dfs_pct_ca|pct }}</td></tr>{% endfor %}</table>{% endif %}
+{% if p.a_faire %}<p class="small"><b>Reste à vérifier :</b></p><ul class="small">{% for a in p.a_faire %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
+{% if p.liens %}<p class="small"><b>Accès directs :</b> {% for l in p.liens %}<a href="{{ l.url }}">{{ l.label }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+</div>
 {% endfor %}
 
 <h2>10. Documents et vérifications complémentaires</h2>
@@ -195,7 +251,7 @@
   <li>Extrait Kbis et statuts à jour (greffe / RNE).</li>
   <li>Comptes annuels complets et rapports du commissaire aux comptes (INPI, compte gratuit).</li>
   <li>Registre des bénéficiaires effectifs : accès réservé aux personnes justifiant d'un intérêt légitime.</li>
-  <li>Listes de sanctions : registre national des gels (DG Trésor), sanctions AMF/ACPR, interdictions de gérer (FNIG, accès restreint).</li>
+  <li>Sanctions : AMF et gels des avoirs criblés automatiquement (voir section 7) ; ACPR et interdictions de gérer (FNIG, accès restreint) à vérifier manuellement.</li>
   <li>Vérification d'identité des personnes citées (homonymes) avant toute conclusion.</li>
 </ul>
 

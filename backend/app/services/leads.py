@@ -319,14 +319,28 @@ def other_sources(c: Context) -> dict:
                                  + (f" – {m['montant']:,.0f} €".replace(",", " ") if m.get("montant") else "")})
         else:
             constats.append({"texte": "Aucun marché public trouvé en tant que titulaire principal (DECP)"})
+    sanctions = [d for d in c.docs if d.kind == "sanction"]
+    screened = any("Sanctions :" in (l.get("msg") or "") for l in (c.inv.log or []))
+    for d in sorted(sanctions, key=lambda d: (d.homonym_risk != "faible", str(d.date or "")), reverse=False)[:20]:
+        ent = c.by_id.get(d.entity_id)
+        constats.append({"texte": f"{d.title} ({d.publisher}) visant {ent.label if ent else '?'}"
+                         + (f" — {d.excerpt[:160]}" if d.excerpt else "")
+                         + (" — homonymie possible, à vérifier" if d.homonym_risk != "faible" else ""),
+                         "url": d.url, "date": str(d.date) if d.date else None, "alerte": True})
+    if screened and not sanctions:
+        constats.append({"texte": "Aucune correspondance dans les sanctions AMF ni dans le registre des gels des avoirs "
+                         "(entreprise, sociétés liées et dirigeants criblés automatiquement)"})
+    statut = "alerte" if sanctions else ("rien_signale" if decp or screened else "partiel")
     return {
         "id": "sources", "titre": "Sources complémentaires : marchés publics, sanctions, gels des avoirs",
-        "statut": "rien_signale" if decp else "partiel",
-        "resume": "Marchés publics vérifiés automatiquement (DECP) ; sanctions AMF/ACPR et gels des avoirs à consulter",
+        "statut": statut,
+        "resume": ("Marchés publics (DECP), sanctions AMF et gels des avoirs vérifiés automatiquement"
+                   if screened else "Marchés publics vérifiés automatiquement (DECP) ; sanctions et gels des avoirs à consulter"),
         "constats": constats,
-        "a_faire": ["Consulter les décisions de la Commission des sanctions de l'AMF et les sanctions de l'ACPR au nom de "
-                    "l'entreprise et de ses dirigeants.",
-                    "Vérifier le registre national des gels des avoirs (DG Trésor) pour l'entreprise et ses dirigeants.",
+        "a_faire": [("Lire les décisions citées pour confirmer l'identité des personnes visées." if sanctions else
+                     "Relancer l'investigation pour cribler automatiquement les sanctions AMF et les gels des avoirs." if not screened else
+                     "Aucune action : criblage automatique sans résultat."),
+                    "Sanctions de l'ACPR (banque, assurance) : consultation manuelle pour l'instant.",
                     "Les co-titulaires de marchés en groupement ne sont pas couverts par la recherche DECP automatique."],
         "liens": [
             {"label": "Fiche RNE (actes et comptes)", "url": f"https://data.inpi.fr/entreprises/{siren}"},

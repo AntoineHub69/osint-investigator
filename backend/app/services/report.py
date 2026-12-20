@@ -24,6 +24,7 @@ QUALIF = {
     "condamnation_definitive": "Condamnation définitive", "decision_definitive": "Décision définitive",
     "procedure_en_cours": "Procédure en cours", "decision_publiee": "Décision publiée",
     "mention_mediatique": "Mention médiatique", "information": "Information", "procedure_collective": "Procédure collective",
+    "sanction_administrative": "Sanction AMF", "transaction_homologuee": "Transaction AMF", "gel_avoirs": "Gel des avoirs",
 }
 REL_LABEL = {"dirigeant": "Dirigeant", "dirigeant_pm": "Dirigeant personne morale", "ancien_dirigeant": "Ancien dirigeant",
              "adresse_partagee": "Adresse partagée", "commissaire_aux_comptes": "Commissaire aux comptes", "actionnaire": "Actionnaire", "beneficiaire_effectif": "Bénéficiaire effectif"}
@@ -43,42 +44,103 @@ env.filters["eur"] = _eur
 env.filters["pct"] = _pct
 
 
-def graph_svg(ents: list[Entity], rels: list[Relation], width=700, height=520) -> str:
-    """Disposition radiale simple : racine au centre, niveaux en anneaux."""
+def _esc(t: str) -> str:
+    return (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def select_graph_nodes(ents: list[Entity], rels: list[Relation], limit: int = 90) -> list[Entity]:
+    """Nœuds affichés : la cible, puis par ordre de proximité, de risque et de nombre de liens."""
+    degree = defaultdict(int)
+    for r in rels:
+        degree[r.source_id] += 1
+        degree[r.target_id] += 1
+    ranked = sorted(ents, key=lambda e: (not e.is_root, e.depth, -(e.risk_score or 0), -degree[e.id]))
+    return ranked[:limit]
+
+
+def force_layout(node_ids: list[str], edges: list[tuple[str, str]], root_id: str | None, width: float, height: float,
+                 iterations: int = 220) -> dict[str, tuple[float, float]]:
+    """Disposition par forces (Fruchterman-Reingold), déterministe : positions initiales en spirale,
+    cible fixée au centre. Assez rapide pour une centaine de nœuds sans dépendance supplémentaire."""
+    n = len(node_ids)
+    if not n:
+        return {}
+    k = math.sqrt(width * height / n) * 0.75
+    pos = {}
+    for i, nid in enumerate(node_ids):
+        a, r = i * 2.39996, 18 * math.sqrt(i + 1)
+        pos[nid] = [width / 2 + r * math.cos(a), height / 2 + r * math.sin(a)]
+    if root_id in pos:
+        pos[root_id] = [width / 2, height / 2]
+    temp = width / 8
+    for _ in range(iterations):
+        disp = {nid: [0.0, 0.0] for nid in node_ids}
+        for i, a in enumerate(node_ids):
+            ax, ay = pos[a]
+            for b in node_ids[i + 1:]:
+                dx, dy = ax - pos[b][0], ay - pos[b][1]
+                d2 = dx * dx + dy * dy or 0.01
+                f = k * k / d2
+                disp[a][0] += dx * f
+                disp[a][1] += dy * f
+                disp[b][0] -= dx * f
+                disp[b][1] -= dy * f
+        for a, b in edges:
+            dx, dy = pos[a][0] - pos[b][0], pos[a][1] - pos[b][1]
+            d = math.sqrt(dx * dx + dy * dy) or 0.01
+            f = d / k
+            disp[a][0] -= dx * f
+            disp[a][1] -= dy * f
+            disp[b][0] += dx * f
+            disp[b][1] += dy * f
+        for nid in node_ids:
+            if nid == root_id:
+                continue
+            # gravité vers le centre : évite que les nœuds isolés s'entassent sur les bords
+            gx, gy = pos[nid][0] - width / 2, pos[nid][1] - height / 2
+            disp[nid][0] -= gx * 0.9 * k / (width / 2)
+            disp[nid][1] -= gy * 0.9 * k / (height / 2) * 1.6
+            dx, dy = disp[nid]
+            d = math.sqrt(dx * dx + dy * dy) or 0.01
+            step = min(d, temp)
+            x = pos[nid][0] + dx / d * step
+            y = pos[nid][1] + dy / d * step
+            pos[nid] = [min(width - 60, max(60, x)), min(height - 25, max(20, y))]
+        temp = max(temp * 0.97, 1.0)
+    return {nid: (p[0], p[1]) for nid, p in pos.items()}
+
+
+EDGE_STYLE = {"dirigeant": ("#64748b", ""), "dirigeant_pm": ("#7c3aed", ""), "ancien_dirigeant": ("#9ca3af", "4,3"),
+              "adresse_partagee": ("#b45309", "2,3"), "commissaire_aux_comptes": ("#cbd5e1", "1,3")}
+
+
+def graph_svg(ents: list[Entity], rels: list[Relation], width=1000, height=540, limit: int = 90) -> str:
+    """Cartographie vectorielle du réseau (page paysage du rapport)."""
     root = next((e for e in ents if e.is_root), None)
     if not root:
         return ""
-    show = [e for e in ents if e.depth <= 1][:60]
+    show = select_graph_nodes(ents, rels, limit)
     ids = {e.id for e in show}
-    by_depth = defaultdict(list)
-    for e in show:
-        by_depth[0 if e.is_root else (1 if e.kind == "person" and e.depth == 0 else 2)].append(e)
-    pos = {root.id: (width / 2, height / 2)}
-    radii = {1: 140, 2: 235}
-    for ring in (1, 2):
-        items = [e for e in by_depth[ring] if e.id != root.id]
-        for i, e in enumerate(items):
-            a = 2 * math.pi * i / max(len(items), 1) + (0.3 if ring == 2 else 0)
-            pos[e.id] = (width / 2 + radii[ring] * math.cos(a), height / 2 + radii[ring] * 0.85 * math.sin(a))
+    edges = [r for r in rels if r.source_id in ids and r.target_id in ids and r.source_id != r.target_id]
+    pos = force_layout([e.id for e in show], [(r.source_id, r.target_id) for r in edges], root.id, width, height)
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">']
-    for r in rels:
-        if r.source_id in pos and r.target_id in pos and r.source_id in ids and r.target_id in ids:
-            (x1, y1), (x2, y2) = pos[r.source_id], pos[r.target_id]
-            color = {"adresse_partagee": "#b45309", "ancien_dirigeant": "#9ca3af", "dirigeant_pm": "#7c3aed"}.get(r.kind, "#64748b")
-            dash = ' stroke-dasharray="4,3"' if r.kind in ("ancien_dirigeant", "adresse_partagee") else ""
-            parts.append(f'<line x1="{x1:.0f}" y1="{y1:.0f}" x2="{x2:.0f}" y2="{y2:.0f}" stroke="{color}" stroke-width="1"{dash}/>')
+    for r in edges:
+        (x1, y1), (x2, y2) = pos[r.source_id], pos[r.target_id]
+        color, dash = EDGE_STYLE.get(r.kind, ("#64748b", ""))
+        parts.append(f'<line x1="{x1:.0f}" y1="{y1:.0f}" x2="{x2:.0f}" y2="{y2:.0f}" stroke="{color}" stroke-width="0.8"'
+                     + (f' stroke-dasharray="{dash}"' if dash else "") + "/>")
     for e in show:
-        if e.id not in pos:
-            continue
         x, y = pos[e.id]
-        fill = "#0f172a" if e.is_root else ("#2563eb" if e.kind == "person" else "#0d9488")
-        if e.risk_score and e.risk_score >= 30:
+        ceased = ((e.data or {}).get("identite") or {}).get("etat_administratif") == "C" or (e.data or {}).get("etat_administratif") == "C"
+        fill = "#0f172a" if e.is_root else ("#2563eb" if e.kind == "person" else ("#94a3b8" if ceased else "#0d9488"))
+        if (e.risk_score or 0) >= 30:
             fill = "#dc2626"
-        r = 11 if e.is_root else 7
+        r = 12 if e.is_root else (6 if e.depth >= 2 else 8)
         shape = (f'<rect x="{x - r:.0f}" y="{y - r:.0f}" width="{2 * r}" height="{2 * r}" rx="2" fill="{fill}"/>'
                  if e.kind == "company" else f'<circle cx="{x:.0f}" cy="{y:.0f}" r="{r}" fill="{fill}"/>')
-        label = (e.label or "")[:26].replace("&", "&amp;").replace("<", "&lt;")
-        parts.append(shape + f'<text x="{x:.0f}" y="{y + r + 10:.0f}" font-size="8" text-anchor="middle" fill="#111827">{label}</text>')
+        label = _esc((e.label or "")[:30])
+        weight = ' font-weight="bold"' if e.is_root else ""
+        parts.append(shape + f'<text x="{x:.0f}" y="{y + r + 8:.0f}" font-size="7" text-anchor="middle" fill="#111827"{weight}>{label}</text>')
     parts.append("</svg>")
     return "".join(parts)
 
@@ -135,7 +197,7 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         "bodacc": (root.data or {}).get("bodacc", {}) if root else {},
         "gouvernance": (root.data or {}).get("gouvernance", []) if root else [],
         "docs_press": [d for d in docs if d.kind == "presse"][:40],
-        "docs_judiciaires": [d for d in docs if d.kind in ("decision", "sanction")],
+        "docs_judiciaires": [d for d in docs if d.kind == "decision"],
         "docs_registre": [d for d in docs if d.kind in ("acte", "comptes")],
         "qualif": QUALIF,
         "hypotheses": ai.deterministic_hypotheses(ctx),
@@ -143,6 +205,10 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         "sources": sources,
         "ref": ref,
         "graph_svg": graph_svg(ents, rels),
+        "graph_shown": min(len(ents), 90),
+        "graph_total": len(ents),
+        "benchmark": (root.data or {}).get("benchmark") if root else None,
+        "sanctions": sorted((d for d in docs if d.kind == "sanction"), key=lambda d: (d.homonym_risk != "faible", str(d.date or "")))[:30],
         "generated_at": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"),
         "counts": {"companies": sum(1 for e in ents if e.kind == "company"), "persons": sum(1 for e in ents if e.kind == "person"),
                    "relations": len(rels), "sources": len(sources)},

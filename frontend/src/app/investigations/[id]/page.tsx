@@ -3,7 +3,7 @@ import { Fragment, Suspense, use, useCallback, useMemo, useState, useEffect } fr
 import useSWR from "swr";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2, Square } from "lucide-react";
+import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2, Square, GitCompare } from "lucide-react";
 import { api, fetcher, API_URL, withKey, dateFr, SEVERITY, REL_LABEL } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
 import LeadsPanel from "@/components/LeadsPanel";
@@ -11,6 +11,7 @@ import { useAction } from "@/lib/useAction";
 import NonDiffusible from "@/components/NonDiffusible";
 import GraphView from "@/components/GraphView";
 import FinancialPanel from "@/components/FinancialPanel";
+import SectorPanel from "@/components/SectorPanel";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
 const BODACC_LIB: Record<string, string> = {
@@ -51,7 +52,7 @@ function InvestigationPage({ id }: { id: string }) {
   const key = (p: string) => (done ? `/api/investigations/${id}/${p}` : null);
   const { data: flags } = useSWR<any[]>(key("redflags"), fetcher);
   const { data: graph } = useSWR<any>(tab === "carto" || tab === "personnes" || tab === "societes" ? key("graph") : null, fetcher);
-  const { data: fin } = useSWR<any>(tab === "finances" || tab === "synthese" ? key("financials") : null, fetcher);
+  const { data: fin, mutate: mutateFin } = useSWR<any>(tab === "finances" || tab === "synthese" ? key("financials") : null, fetcher);
   const { data: timeline } = useSWR<any[]>(tab === "timeline" ? key("timeline") : null, fetcher);
   const { data: docs } = useSWR<any[]>(tab === "documents" ? key("documents") : null, fetcher);
   const { data: sources } = useSWR<any[]>(tab === "sources" ? key("sources") : null, fetcher);
@@ -93,6 +94,9 @@ function InvestigationPage({ id }: { id: string }) {
             onClick={run(async () => { await api(`/api/investigations/${id}/rerun`, { method: "POST" }); await mutate(); })}>
             <RotateCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} /> {busy ? "Relance…" : "Relancer"}
           </button>
+          <Link className={`btn-ghost ${done ? "" : "pointer-events-none opacity-50"}`} href={`/comparer?a=${id}`}>
+            <GitCompare className="h-4 w-4" /> Comparer
+          </Link>
           <a className={`btn-primary ${done ? "" : "pointer-events-none opacity-50"}`} href={withKey(`${API_URL}/api/investigations/${id}/report.pdf`)}>
             <FileDown className="h-4 w-4" /> Rapport PDF
           </a>
@@ -204,7 +208,12 @@ function InvestigationPage({ id }: { id: string }) {
           )}
 
           {tab === "carto" && (graph ? <GraphView graph={graph} onSelect={onSelect} /> : <p>Chargement du graphe…</p>)}
-          {tab === "finances" && <FinancialPanel analysis={fin?.analysis} />}
+          {tab === "finances" && (
+            <div className="space-y-6">
+              <FinancialPanel analysis={fin?.analysis} />
+              {fin?.analysis?.series?.length > 0 && <SectorPanel invId={id} benchmark={fin?.benchmark} onDone={() => mutateFin()} />}
+            </div>
+          )}
           {tab === "personnes" && graph && <EntityList graph={graph} kind="person" invId={id} />}
           {tab === "societes" && graph && <EntityList graph={graph} kind="company" invId={id} />}
           {tab === "timeline" && <div className="card p-6">{timeline ? <Timeline events={timeline} invId={id} /> : "Chargement…"}</div>}

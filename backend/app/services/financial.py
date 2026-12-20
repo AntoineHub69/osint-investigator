@@ -56,6 +56,7 @@ def analyze(rows: list[Financial], identite: dict | None = None, years: int = 5)
         n = series[-1]["annee"] - series[0]["annee"]
         if a and b and a > 0 and b > 0 and n > 0:
             cagr = round(((b / a) ** (1 / n) - 1) * 100, 2)
+    tendances = trends(series)
     effectifs = None
     if identite:
         t = TRANCHES_EFFECTIFS.get(identite.get("tranche_effectif_salarie") or "")
@@ -72,6 +73,7 @@ def analyze(rows: list[Financial], identite: dict | None = None, years: int = 5)
         "alertes_donnees": alertes_donnees,
         "croissance": growth,
         "tcam_ca": cagr,
+        "tendances": tendances,
         "effectifs": effectifs,
         "ca_par_salarie_estime": ca_par_salarie,
         "libelles": {k: v[0] for k, v in FIELDS.items()} | {"marge_nette": "Marge nette"},
@@ -83,3 +85,48 @@ def analyze(rows: list[Financial], identite: dict | None = None, years: int = 5)
             "endettement": "Taux d'endettement (%) publié ; montant absolu dans les comptes PDF INPI.",
         },
     }
+
+
+TREND_LABELS = {"chiffre_d_affaires": "Chiffre d'affaires", "ebe": "EBE", "resultat_net": "Résultat net",
+                "marge_ebe": "Marge d'EBE", "marge_nette": "Marge nette", "autonomie_financiere": "Autonomie financière",
+                "taux_d_endettement": "Taux d'endettement", "ratio_de_liquidite": "Liquidité",
+                "poids_bfr_exploitation_sur_ca_jours": "BFR (jours de CA)", "credit_clients_jours": "Délai clients"}
+# True : une hausse est favorable ; False : une hausse est défavorable
+TREND_GOOD_UP = {"chiffre_d_affaires": True, "ebe": True, "resultat_net": True, "marge_ebe": True, "marge_nette": True,
+                 "autonomie_financiere": True, "taux_d_endettement": False, "ratio_de_liquidite": True,
+                 "poids_bfr_exploitation_sur_ca_jours": False, "credit_clients_jours": False}
+
+
+def trends(series: list[dict]) -> list[dict]:
+    """Lecture pluriannuelle : sens de l'évolution de chaque indicateur sur la période et régularité."""
+    out = []
+    if len(series) < 3:
+        return out
+    for k, label in TREND_LABELS.items():
+        pts = [(s["annee"], s.get(k)) for s in series if s.get(k) is not None]
+        if len(pts) < 3:
+            continue
+        ups = sum(1 for (_, a), (_, b) in zip(pts, pts[1:]) if b > a)
+        downs = sum(1 for (_, a), (_, b) in zip(pts, pts[1:]) if b < a)
+        steps = len(pts) - 1
+        first, last = pts[0][1], pts[-1][1]
+        if ups == steps:
+            sens = "hausse continue"
+        elif downs == steps:
+            sens = "baisse continue"
+        elif last > first and ups > downs:
+            sens = "hausse irrégulière"
+        elif last < first and downs > ups:
+            sens = "baisse irrégulière"
+        else:
+            sens = "stable ou erratique"
+        favorable = None
+        if "hausse" in sens:
+            favorable = TREND_GOOD_UP[k]
+        elif "baisse" in sens:
+            favorable = not TREND_GOOD_UP[k]
+        var = round((last - first) / abs(first) * 100, 1) if first not in (0, None) else None
+        out.append({"indicateur": k, "libelle": label, "sens": sens, "favorable": favorable,
+                    "de": first, "a": last, "periode": f"{pts[0][0]}-{pts[-1][0]}", "variation_pct": var,
+                    "hausses": ups, "baisses": downs})
+    return out

@@ -66,6 +66,9 @@ export const QUALIF: Record<string, string> = {
   mention_mediatique: "Mention médiatique",
   information: "Information",
   procedure_collective: "Procédure collective",
+  sanction_administrative: "Sanction AMF",
+  transaction_homologuee: "Transaction AMF",
+  gel_avoirs: "Gel des avoirs",
 };
 
 export const REL_LABEL: Record<string, string> = {

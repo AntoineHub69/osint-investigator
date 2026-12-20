@@ -874,6 +874,22 @@ class Investigator:
         self.log_source_stats(started)
         self.set_progress(72)
         await self.complementary_checks(root)
+        try:
+            from .sanctions import screen
+            found = await screen(self, root)
+            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs), "
+                         f"{found['amf'] + found['gels']} correspondance(s)", "warning" if found['amf'] + found['gels'] else "info")
+        except Exception as exc:  # le criblage ne doit jamais faire échouer l'investigation
+            self.db.rollback()
+            self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
+        try:
+            from .benchmark import benchmark_entity
+            bench = await asyncio.wait_for(benchmark_entity(self.db, root), 90)
+            if bench:
+                self.logline(f"Comparaison sectorielle : {bench['echantillon']} société(s) comparable(s) (NAF {bench['naf']})")
+        except Exception as exc:  # facultatif : ne bloque jamais l'investigation
+            self.db.rollback()
+            self.logline(f"Comparaison sectorielle impossible ({type(exc).__name__}: {exc})", "warning")
 
         await self.press_and_judicial(root)
         self.set_progress(85)
