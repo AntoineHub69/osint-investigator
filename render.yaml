@@ -34,7 +34,9 @@ services:
         value: llama-3.3-70b-versatile
       # Garde-fous mémoire (512 Mo) et accès public
       - key: CONCURRENCY
-        value: "2"
+        value: "4"
+      - key: CASCADE_BUDGET_MIN
+        value: "25"
       - key: MAX_CONCURRENT_INVESTIGATIONS
         value: "1"
       - key: RATE_INVESTIGATIONS_PER_HOUR

@@ -44,7 +44,8 @@ class Settings(BaseSettings):
     # Garde-fous du moteur d'investigation
     max_depth: int = 3
     # Ressources (valeurs adaptées à une instance gratuite de 512 Mo)
-    concurrency: int = 2                  # collectes simultanées au sein d'une investigation
+    concurrency: int = 4                  # collectes simultanées au sein d'une investigation
+    cascade_budget_min: int = 25          # durée maximale de la cascade (minutes)
     max_concurrent_investigations: int = 1  # investigations exécutées en parallèle (les autres attendent)
     # Chaque investigation tourne dans un processus séparé : un manque de mémoire n'arrête qu'elle, jamais l'API
     worker_process: bool = True
@@ -52,7 +53,7 @@ class Settings(BaseSettings):
     rate_investigations_per_hour: int = 15
     rate_search_per_minute: int = 30
     rate_ai_per_hour: int = 20
-    max_entities: int = 150
+    max_entities: int = 250
     enable_press: bool = True
 
     @property

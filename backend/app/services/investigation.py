@@ -12,7 +12,7 @@ import gc
 import logging
 import time
 import traceback
-from collections import deque
+from collections import Counter, deque
 from datetime import date, datetime, timezone
 
 from sqlalchemy import delete, select
@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 LINKED_BODACC_FAMILIES = ("collective", "radiation", "conciliation", "retablissement_professionnel")
 STEP_TIMEOUT = 90          # délai maximal d'un appel de connecteur (nouvelles tentatives comprises)
 MEMORY_SOFT_LIMIT_MB = int(__import__("os").environ.get("MEMORY_SOFT_LIMIT_MB", "380"))  # instance de 512 Mo
-CASCADE_BUDGET = 15 * 60   # budget de la cascade : au-delà, on conclut avec les données déjà collectées
+LINKED_STEP_TIMEOUT = 30   # délai par source pour les sociétés et personnes liées
 # La concurrence est réglée par CONCURRENCY (2 par défaut, adapté à 512 Mo de RAM).
 
 DEFAULT_OPTIONS = {
@@ -60,6 +60,12 @@ class Investigator:
         self.seen_persons: set[str] = set()
         self.failed: set[str] = set()  # libellés des étapes en échec (source indisponible, délai dépassé)
         self.batch = max(2, self.settings.concurrency * 2)
+        self.cascade_budget = max(1, self.settings.cascade_budget_min) * 60  # au-delà : conclusion avec les données collectées
+        # Statistiques par source et disjoncteur : une source qui échoue 3 fois de suite est
+        # écartée pour le reste de la cascade au lieu de consommer le budget de temps en délais.
+        self.source_stats: dict[str, dict] = {}
+        self.source_failures: dict[str, int] = {}
+        self.source_disabled: set[str] = set()
 
     # ------------------------------------------------------------------ utilitaires
     def logline(self, message: str, level: str = "info"):
@@ -70,6 +76,13 @@ class Investigator:
         self.inv.log = [*(self.inv.log or []), entry]
         self.db.commit()
         log.info("[%s] %s", self.inv.id[:8], message)
+
+    def log_source_stats(self, started: float):
+        parts = [f"{src} {v['n']} appel(s), {v['s'] / max(v['n'], 1):.1f} s en moyenne"
+                 + (f", {v['err']} échec(s)" if v["err"] else "")
+                 for src, v in sorted(self.source_stats.items(), key=lambda kv: -kv[1]["s"])[:5]]
+        if parts:
+            self.logline(f"Cascade : {int(time.monotonic() - started)} s. Sources : " + " · ".join(parts))
 
     def memory_tight(self) -> bool:
         mem = rss_mb()
@@ -141,9 +154,25 @@ class Investigator:
         self.db.flush()
         return rel
 
-    async def safe(self, label: str, coro, timeout: float = STEP_TIMEOUT):
+    @staticmethod
+    def source_of(label: str) -> str:
+        if label.startswith("Mandats de "):
+            return "Mandats (Annuaire)"
+        head, _, last = label.rpartition(" ")
+        return head if head and last.isdigit() else label
+
+    async def safe(self, label: str, coro, timeout: float = STEP_TIMEOUT, breaker: bool = False):
+        src = self.source_of(label)
+        if breaker and src in self.source_disabled:
+            coro.close()
+            return None
+        st = self.source_stats.setdefault(src, {"n": 0, "err": 0, "s": 0.0})
+        t0 = time.monotonic()
+        ok = False
         try:
-            return await asyncio.wait_for(coro, timeout)
+            res = await asyncio.wait_for(coro, timeout)
+            ok = True
+            return res
         except asyncio.TimeoutError:
             self.failed.add(label)
             self.logline(f"{label} : délai de {int(timeout)} s dépassé, étape ignorée", "warning")
@@ -160,6 +189,18 @@ class Investigator:
             self.failed.add(label)
             log.exception(label)
             self.logline(f"{label} : erreur inattendue ({type(exc).__name__}: {exc})", "error")
+        finally:
+            st["n"] += 1
+            st["s"] += time.monotonic() - t0
+            if ok:
+                self.source_failures[src] = 0
+            else:
+                st["err"] += 1
+                self.source_failures[src] = self.source_failures.get(src, 0) + 1
+                if breaker and self.source_failures[src] >= 3 and src not in self.source_disabled:
+                    self.source_disabled.add(src)
+                    self.logline(f"Source « {src} » indisponible (3 échecs consécutifs) : ignorée pour la suite de la "
+                                 "cascade afin de ne pas épuiser le budget de temps", "warning")
         return None
 
     # ------------------------------------------------------------------ résolution
@@ -179,15 +220,17 @@ class Investigator:
     async def fetch_company(self, siren: str, depth: int) -> dict:
         """Collecte concurrente (Annuaire, ratios, BODACC) ; l'écriture en base reste séquentielle."""
         full = depth == 0
+        # Sociétés liées : délai court et disjoncteur ; la racine garde le délai long
+        kw = {} if full else {"timeout": LINKED_STEP_TIMEOUT, "breaker": True}
         tasks = {
-            "annuaire": self.safe(f"Annuaire {siren}", registry.annuaire.get_company(siren)),
-            "ratios": self.safe(f"Ratios financiers {siren}", registry.ratios.financials(siren)),
+            "annuaire": self.safe(f"Annuaire {siren}", registry.annuaire.get_company(siren), **kw),
+            "ratios": self.safe(f"Ratios financiers {siren}", registry.ratios.financials(siren), **kw),
         }
         if full or self.options["bodacc_linked"]:
             tasks["bodacc"] = self.safe(
                 f"BODACC {siren}",
                 registry.bodacc.announcements(siren, max_records=500) if full
-                else registry.bodacc.announcements(siren, max_records=100, familles=LINKED_BODACC_FAMILIES),
+                else registry.bodacc.announcements(siren, max_records=100, familles=LINKED_BODACC_FAMILIES), **kw,
             )
         results = await asyncio.gather(*tasks.values())
         return dict(zip(tasks.keys(), results))
@@ -436,7 +479,8 @@ class Investigator:
         if not birth or len(birth) < 7:
             return None
         return await self.safe(
-            f"Mandats de {person.label}", registry.annuaire.search_person(data.get("nom"), data.get("prenoms"), birth)
+            f"Mandats de {person.label}", registry.annuaire.search_person(data.get("nom"), data.get("prenoms"), birth),
+            timeout=LINKED_STEP_TIMEOUT, breaker=True,
         )
 
     def apply_person(self, person: Entity, depth: int, res: ConnectorResult | None):
@@ -733,28 +777,53 @@ class Investigator:
             self.queue = deque((s, d) for (s, d) in self.queue if d != level + 1)
             if next_items:
                 self.logline(f"Niveau {level + 1} : analyse de {len(next_items)} société(s) liée(s)")
-            for i in range(0, len(next_items), self.batch):
+            # Priorité aux sociétés les plus connectées au réseau déjà collecté
+            degree = Counter()
+            for rel in self.db.scalars(select(Relation).where(Relation.investigation_id == self.inv.id)):
+                degree[rel.source_id] += 1
+                degree[rel.target_id] += 1
+            def prio(item):
+                ent = self.entities.get(company_key(item[0]))
+                return -(degree.get(ent.id, 0) if ent else 0)
+            next_items.sort(key=prio)
+            stop_reason = None
+            done_n = 0
+
+            async def develop(s_, d_):
+                nonlocal stop_reason
+                if stop_reason:
+                    return None
                 if self.memory_tight():
-                    self.logline(f"Mémoire du serveur proche de sa limite ({rss_mb()} Mo) : {len(next_items) - i} société(s) "
-                                 "non développée(s), conclusion avec les données collectées", "warning")
-                    next_items = []
-                    break
-                if time.monotonic() - started > CASCADE_BUDGET:
-                    self.logline(f"Budget de temps de la cascade atteint ({CASCADE_BUDGET // 60} min) : "
-                                 f"{len(next_items) - i} société(s) non développée(s), conclusion avec les données collectées", "warning")
-                    next_items = []
-                    break
-                chunk = next_items[i:i + self.batch]
-                fetched = await asyncio.gather(*(limited(self.fetch_company(s, d)) for s, d in chunk))
-                for (s, d), pre in zip(chunk, fetched):
-                    await self.process_company(s, d, prefetched=pre)
-                done_n = i + len(chunk)
-                self.set_progress(int(base + span * (0.4 + 0.6 * done_n / len(next_items))))
-                if done_n % 16 == 0 or done_n == len(next_items):
-                    self.logline(f"Niveau {level + 1} : {done_n}/{len(next_items)} sociétés analysées ({len(self.entities)} entités)")
+                    stop_reason = f"Mémoire du serveur proche de sa limite ({rss_mb()} Mo)"
+                    return None
+                if time.monotonic() - started > self.cascade_budget:
+                    stop_reason = f"Budget de temps de la cascade atteint ({self.cascade_budget // 60} min)"
+                    return None
+                return s_, d_, await self.fetch_company(s_, d_)
+
+            # File glissante : une société lente ne bloque plus les autres
+            pending = [asyncio.ensure_future(limited(develop(s_, d_))) for s_, d_ in next_items]
+            try:
+                for fut in asyncio.as_completed(pending):
+                    out = await fut
+                    if out is None:
+                        continue
+                    s_, d_, pre = out
+                    await self.process_company(s_, d_, prefetched=pre)
+                    done_n += 1
+                    self.set_progress(int(base + span * (0.4 + 0.6 * done_n / len(next_items))))
+                    if done_n % 16 == 0:
+                        self.logline(f"Niveau {level + 1} : {done_n}/{len(next_items)} sociétés analysées ({len(self.entities)} entités)")
+            finally:
+                for f in pending:  # arrêt demandé : on annule les collectes restantes
+                    f.cancel()
+            if stop_reason:
+                self.logline(f"{stop_reason} : {len(next_items) - done_n} société(s) non développée(s) (les moins connectées), "
+                             "conclusion avec les données collectées", "warning")
+                next_items = []
             self.logline(f"Niveau {level + 1} traité : {len(self.entities)} entités au total")
             self.set_progress(int(30 + span * (level + 1)))
-            if time.monotonic() - started > CASCADE_BUDGET:
+            if time.monotonic() - started > self.cascade_budget:
                 break
             if not next_items and not any(e.kind == "person" and not e.expanded and e.depth == level + 1 for e in self.entities.values()):
                 break
@@ -763,6 +832,7 @@ class Investigator:
                 self.logline(f"Plafond de {self.settings.max_entities} entités atteint : cascade arrêtée", "warning")
                 break
         self.db.commit()
+        self.log_source_stats(started)
         self.set_progress(72)
 
         await self.press_and_judicial(root)
