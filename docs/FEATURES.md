@@ -40,6 +40,12 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Comparaison sectorielle : sociétés actives de même NAF et de taille voisine (Annuaire), derniers comptes publics (ratios INPI/BCE),
   CA entre 1/5 et 5 fois celui de la cible ; médiane, quartiles et position pour 10 ratios ; minimum 8 comparables
 - 🟡 Montants absolus de capitaux propres / trésorerie / dette (PDF INPI)
+- 🟡 Lecture des actes et comptes déposés (compte INPI), y compris numérisés : OCR Tesseract (français), mentions
+  « montant contre parts / actions » (cessions, apports, augmentations et réductions de capital, souscriptions), société citée
+  (nom, SIREN). Onglet « Actes » ; lecture à la demande depuis l'onglet Documents ; PDF d'origine consultable à la page citée
+- ✅ Écriture manuscrite et lecture incertaine (confiance OCR faible, zones écrites non reconnues : manuscrit, signature, tampon)
+  rangées à part « À vérifier à la main », avec extrait et lien vers la page du PDF ; jamais utilisées dans le graphe, les red flags
+  ou la synthèse
 
 ## E. Cartographie
 - ✅ Graphe Cytoscape interactif, filtres par type de lien, recherche, survol, nœuds cliquables vers les fiches

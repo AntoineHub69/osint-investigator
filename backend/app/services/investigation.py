@@ -67,6 +67,10 @@ class Investigator:
         self.source_stats: dict[str, dict] = {}
         self.source_failures: dict[str, int] = {}
         self.source_disabled: set[str] = set()
+        # Lecture des actes (OCR) : résultats par société et budget de temps commun
+        self.lectures: dict[str, dict] = {}
+        self.ocr_deadline: float | None = None
+        self.ocr_budget_hit = False
 
     # ------------------------------------------------------------------ utilitaires
     def logline(self, message: str, level: str = "info"):
@@ -715,7 +719,10 @@ class Investigator:
                                                                      for d in res.data["documents"] if d["kind"] == "comptes"]}}
                 self.db.flush()
                 await self.safe("INPI RNE – analyse des comptes déposés", self.audit_account_pdfs(root, res.data["documents"]),
-                                timeout=180)
+                                timeout=180 + self.settings.ocr_budget_min * 60)
+                await self.safe("INPI RNE – lecture des actes", self.read_acts(root, res.data["documents"], sid),
+                                timeout=self.settings.ocr_budget_min * 60 + 120)
+                self.store_lectures(root)
         else:
             msg = "INPI RNE non configuré : actes et comptes PDF non listés (compte gratuit requis)"
             if (root.data.get("identite") or {}).get("non_diffusible"):
@@ -744,6 +751,7 @@ class Investigator:
                 with open(path, "rb") as f:
                     sha = hashlib.file_digest(f, "sha256").hexdigest()
                 result = await asyncio.to_thread(extract_pdf_isolated, path)
+                result = await self.ocr_if_scanned(root, doc, path, sha, result)
             except Exception as exc:
                 self.logline(f"Comptes clos le {doc.get('date_cloture')} : analyse impossible ({type(exc).__name__})", "warning")
                 continue
@@ -758,10 +766,145 @@ class Investigator:
             ))
             audits.append({"date_cloture": doc.get("date_cloture"), "date_depot": doc.get("date"), "url": doc["url"],
                            "source_id": sid, **result})
-            etat = "texte analysé" if result["texte_exploitable"] else "document numérisé, texte non exploitable sans OCR"
+            etat = ("document numérisé, lu par OCR (lignes sûres seulement)" if result.get("lecture_ocr") else "texte analysé"
+                    if result["texte_exploitable"] else "document numérisé, texte non exploitable (OCR indisponible ou budget atteint)")
             self.logline(f"Comptes clos le {doc.get('date_cloture')} : {result['pages_total']} page(s), {etat}")
             gc.collect()
         root.data = {**root.data, "audit_documents": audits}
+        self.db.flush()
+
+    # ------------------------------------------------------------------ lecture des actes (OCR)
+    ACT_TYPES = re.compile(r"cession|apport|capital|statuts|proces[- ]verbal|\bpv\b|decision|transmission|"
+                           r"fusion|souscri|actions?|parts?|nantissement|agrement", re.I)
+
+    def ocr_ok(self) -> bool:
+        from .ocr import ocr_available
+
+        if not self.settings.ocr_enabled or not ocr_available():
+            return False
+        if self.ocr_deadline is None:
+            self.ocr_deadline = time.monotonic() + max(1, self.settings.ocr_budget_min) * 60
+        if time.monotonic() > self.ocr_deadline:
+            if not self.ocr_budget_hit:
+                self.ocr_budget_hit = True
+                self.logline(f"Lecture des documents numérisés : budget de {self.settings.ocr_budget_min} min atteint, "
+                             "documents suivants non lus (lisibles depuis l'onglet Documents)", "warning")
+            return False
+        return True
+
+    def doc_row(self, ent: Entity, doc: dict, sid: str | None) -> Document:
+        """Document de la bibliothèque correspondant à un acte ou des comptes INPI (créé si besoin)."""
+        row = self.db.scalar(select(Document).where(Document.investigation_id == self.inv.id, Document.url == doc["url"]))
+        if not row:
+            row = Document(investigation_id=self.inv.id, entity_id=ent.id, kind=doc["kind"], title=(doc.get("title") or "Document")[:500],
+                           url=doc["url"], date=to_date(doc.get("date") or doc.get("date_cloture")), publisher="INPI – RNE",
+                           qualification="information", homonym_risk="faible", data=doc, source_id=sid)
+            self.db.add(row)
+            self.db.flush()
+        return row
+
+    def lecture_bucket(self, ent: Entity) -> dict:
+        return self.lectures.setdefault(ent.siren or ent.id, {
+            "entity_id": ent.id, "siren": ent.siren, "societe": ent.label,
+            "documents": [], "operations": [], "a_verifier": [], "passages_a_verifier": []})
+
+    def add_reading(self, ent: Entity, doc: dict, reading: dict, sid: str):
+        """Range le résultat d'une lecture : opérations lues (texte natif ou dactylographié bien reconnu)
+        d'un côté, tout ce qui est manuscrit ou incertain de l'autre, chacun avec son document d'origine."""
+        row = self.doc_row(ent, doc, sid)
+        pdf = f"/api/investigations/{self.inv.id}/documents/{row.id}/pdf"
+        ref = {"document_id": row.id, "document": doc.get("title"), "date_document": doc.get("date"), "pdf": pdf, "source_id": sid,
+               "siren_document": ent.siren, "societe_document": ent.label}
+        summary = {k: reading.get(k) for k in ("pages_total", "pages_lues", "pages_texte", "pages_ocr", "pages_non_lues",
+                                                "lignes_ocr", "lignes_incertaines", "erreurs")}
+        row.data = {**(row.data or {}), "lecture": {**summary, "operations": len(reading.get("operations") or []),
+                                                    "a_verifier": len(reading.get("a_verifier") or [])}}
+        b = self.lecture_bucket(ent)
+        b["documents"].append({**ref, **summary, "kind": doc.get("kind")})
+        b["operations"] += [{**o, **ref, "pdf": f"{pdf}#page={o['page']}"} for o in reading.get("operations") or []]
+        b["a_verifier"] += [{**o, **ref, "pdf": f"{pdf}#page={o['page']}"} for o in reading.get("a_verifier") or []]
+        b["passages_a_verifier"] += [{**p, **ref, "pdf": f"{pdf}#page={p['page']}"} for p in reading.get("passages_a_verifier") or []]
+
+    async def read_pdf_url(self, ent: Entity, doc: dict) -> tuple[dict, str]:
+        import hashlib
+        import os
+        import tempfile
+
+        from .ocr import read_document_isolated
+
+        fd, path = tempfile.mkstemp(suffix=".pdf")
+        os.close(fd)
+        try:
+            size = await registry.inpi.download_pdf(doc["url"], path)
+            with open(path, "rb") as f:
+                sha = hashlib.file_digest(f, "sha256").hexdigest()
+            reading = await asyncio.to_thread(read_document_isolated, path, ent.siren,
+                                              self.settings.ocr_max_pages if self.ocr_ok() else 0)
+        finally:
+            if os.path.exists(path):
+                os.unlink(path)
+        reading.pop("_pages_sures", None)
+        sid = self.record(ConnectorResult(
+            connector="inpi_rne", source_name="INPI – RNE (acte déposé, PDF)", url=doc["url"],
+            public_url=f"https://data.inpi.fr/entreprises/{ent.siren}", status_code=200, sha256=sha, data=None,
+            payload={"titre": doc.get("title"), "date": doc.get("date"), "taille_octets": size,
+                     **{k: reading.get(k) for k in ("pages_total", "pages_texte", "pages_ocr", "lignes_incertaines")}}))
+        return reading, sid
+
+    async def read_acts(self, ent: Entity, documents: list[dict], list_sid: str | None = None):
+        """Lit les actes les plus récents touchant au capital (cessions, apports, augmentations, statuts, PV) :
+        texte natif ou OCR, montants contre titres, et passages manuscrits à vérifier à la main."""
+        from .accounts_audit import _norm
+
+        actes = [d for d in documents if d.get("kind") == "acte"
+                 and self.ACT_TYPES.search(_norm(" ".join([d.get("title") or "", *[t or "" for t in d.get("types") or []]])))]
+        actes.sort(key=lambda d: d.get("date") or "", reverse=True)
+        b = self.lecture_bucket(ent)
+        b["actes_disponibles"] = sum(1 for d in documents if d.get("kind") == "acte")
+        b["actes_capital"] = len(actes)
+        for doc in actes[:self.settings.ocr_docs_per_company]:
+            if not self.ocr_ok() and self.ocr_budget_hit:
+                b.setdefault("non_lus", []).append({"document": doc.get("title"), "date": doc.get("date"),
+                                                    "document_id": self.doc_row(ent, doc, list_sid).id})
+                continue
+            try:
+                reading, sid = await self.read_pdf_url(ent, doc)
+            except Exception as exc:
+                self.logline(f"Acte « {doc.get('title')} » de {ent.label} : lecture impossible ({type(exc).__name__})", "warning")
+                continue
+            self.add_reading(ent, doc, reading, sid)
+            self.logline(f"Acte « {(doc.get('title') or '')[:60]} » ({ent.label}) : {reading['pages_total']} page(s), "
+                         f"{reading['pages_ocr']} lue(s) par OCR, {len(reading['operations'])} opération(s) lue(s), "
+                         f"{len(reading['a_verifier'])} mention(s) et {len(reading['passages_a_verifier'])} page(s) à vérifier à la main")
+            gc.collect()
+        self.db.flush()
+
+    async def ocr_if_scanned(self, ent: Entity, doc: dict, path: str, sha: str, result: dict) -> dict:
+        """Comptes numérisés : OCR, puis analyse (CAC, participations…) sur les seules lignes sûres.
+        Les mentions manuscrites ou incertaines vont dans la lecture « à vérifier à la main »."""
+        if result.get("texte_exploitable") or not self.ocr_ok():
+            return result
+        from .accounts_audit import analyze_pdf_text
+        from .ocr import read_document_isolated
+
+        reading = await asyncio.to_thread(read_document_isolated, path, ent.siren, self.settings.ocr_max_pages)
+        sure = reading.pop("_pages_sures", [])
+        sid = self.record(ConnectorResult(
+            connector="inpi_rne", source_name="INPI – RNE (comptes déposés, PDF lu par OCR)", url=doc["url"],
+            public_url=f"https://data.inpi.fr/entreprises/{ent.siren}", status_code=200, sha256=sha, data=None,
+            payload={"date_cloture": doc.get("date_cloture"), **{k: reading.get(k) for k in ("pages_total", "pages_ocr", "lignes_incertaines")}}))
+        self.add_reading(ent, doc, reading, sid)
+        analysis = analyze_pdf_text(sure)
+        return {**result, **analysis, "pages_total": result.get("pages_total"), "lecture_ocr": True,
+                "texte_exploitable": analysis["texte_exploitable"]}
+
+    def store_lectures(self, root: Entity):
+        from .ocr import ocr_available
+
+        root.data = {**root.data, "lecture_actes": {
+            "ocr_disponible": bool(self.settings.ocr_enabled and ocr_available()),
+            "budget_atteint": self.ocr_budget_hit, "budget_min": self.settings.ocr_budget_min,
+            "societes": list(self.lectures.values())}}
         self.db.flush()
 
     async def cascade(self) -> float:
@@ -879,6 +1022,8 @@ class Investigator:
                 item["statut"] = "indisponible"
                 continue
             sid = self.record(res)
+            await self.safe(f"Lecture des actes {ent.siren}", self.read_acts(ent, res.data["documents"], sid),
+                            timeout=self.settings.ocr_budget_min * 60 + 120)
             comptes = sorted([d for d in res.data["documents"] if d["kind"] == "comptes"],
                              key=lambda d: d.get("date_cloture") or d.get("date") or "", reverse=True)
             public = [d for d in comptes if not d.get("confidentiel")]
@@ -897,6 +1042,7 @@ class Investigator:
                 with open(path, "rb") as f:
                     sha = hashlib.file_digest(f, "sha256").hexdigest()
                 result = await asyncio.to_thread(extract_pdf_isolated, path)
+                result = await self.ocr_if_scanned(ent, doc, path, sha, result)
             except Exception as exc:
                 item["statut"] = "illisible"
                 self.logline(f"Participations {ent.label} : comptes illisibles ({type(exc).__name__})", "warning")
@@ -1066,6 +1212,7 @@ class Investigator:
         own.sort(key=lambda e: (((e.data or {}).get("identite") or {}).get("etat_administratif") == "C",
                                 not str(((e.data or {}).get("identite") or {}).get("activite_principale") or "").startswith(("64", "70.10"))))
         root.data = {**root.data, "participations": await self.scan_participations(own)}
+        self.store_lectures(root)
         self.db.commit()
 
         # 5. Interdictions de gérer, faillites personnelles, sanctions AMF, gels des avoirs
@@ -1421,3 +1568,39 @@ def mark_if_stale(db: Session, inv: Investigation) -> None:
     inv.finished_at = now
     inv.log = [*(inv.log or []), {"t": now.isoformat(timespec="seconds"), "level": "error", "msg": inv.error}]
     db.commit()
+
+
+async def read_one_document(inv_id: str, doc_id: str) -> None:
+    """Lecture à la demande d'un acte ou de comptes INPI (bouton « Lire » de l'onglet Documents),
+    sans budget de temps global : seule la limite de pages par document s'applique."""
+    db = SessionLocal()
+    try:
+        inv = db.get(Investigation, inv_id)
+        row = db.get(Document, doc_id)
+        if not inv or not row or row.investigation_id != inv_id:
+            return
+        ent = db.get(Entity, row.entity_id) if row.entity_id else None
+        root = db.scalar(select(Entity).where(Entity.investigation_id == inv_id, Entity.is_root.is_(True)))
+        if not ent or not root:
+            return
+        inv_ = Investigator(db, inv)
+        inv_.ocr_deadline = time.monotonic() + 3600
+        prev = (root.data or {}).get("lecture_actes") or {}
+        for b in prev.get("societes") or []:
+            inv_.lectures[b.get("siren") or b.get("entity_id")] = b
+        doc = {**(row.data or {}), "url": row.url, "kind": row.kind, "title": row.title}
+        b = inv_.lecture_bucket(ent)
+        for k in ("documents", "operations", "a_verifier", "passages_a_verifier"):  # relecture : remplace l'ancienne
+            b[k] = [x for x in b.get(k) or [] if x.get("document_id") != row.id]
+        b["non_lus"] = [x for x in b.get("non_lus") or [] if x.get("document_id") != row.id]
+        try:
+            reading, sid = await inv_.read_pdf_url(ent, doc)
+            inv_.add_reading(ent, doc, reading, sid)
+            inv_.logline(f"Lecture à la demande de « {row.title[:60]} » : {len(reading['operations'])} opération(s) lue(s), "
+                         f"{len(reading['a_verifier'])} mention(s) à vérifier à la main")
+        except Exception as exc:
+            row.data = {**(row.data or {}), "lecture": {"erreur": f"{type(exc).__name__}: {exc}"[:300]}}
+        inv_.store_lectures(root)
+        db.commit()
+    finally:
+        db.close()
