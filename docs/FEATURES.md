@@ -60,7 +60,10 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Repli déterministe sans IA (synthèse + hypothèses d'investigation)
 
 ## I. Rapport PDF
-- ✅ 10 sections + annexe de traçabilité (URL, date, SHA-256), cartographie vectorielle
+- ✅ 10 sections + annexe de traçabilité (URL, date, SHA-256)
+- ✅ Cartographie sur une page paysage : disposition par forces, 90 entités (les plus proches, risquées et connectées), sociétés cessées, légende complète
+- ✅ Pistes détaillées : tous les constats datés avec liens, reprises, chronologie de gouvernance, parcours des dirigeants, BFR et dettes fiscales, reste à vérifier, accès directs
+- ✅ Sanctions et gels des avoirs, tendances pluriannuelles et comparaison sectorielle
 
 ## Interface
 - ✅ Tableau de bord, recherche centrale, gestion des investigations, fiches entreprise et personne,
