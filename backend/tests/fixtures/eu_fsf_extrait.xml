@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<export xmlns="http://eu.europa.ec/fpi/fsd/export" generationDate="2026-12-18T17:05:12.000+01:00" globalFileId="999">
+  <sanctionEntity designationDetails="" unitedNationId="" euReferenceNumber="EU.9001.01" logicalId="9001">
+    <regulation regulationType="regulation" organisationType="council" publicationDate="2022-03-15" entryIntoForceDate="2022-03-15" numberTitle="2022/427 (OJ L87)" programme="UKR" logicalId="1">
+      <publicationUrl>https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ:L:2022:087I:FULL</publicationUrl>
+    </regulation>
+    <subjectType code="person" classificationCode="P"/>
+    <nameAlias firstName="Ivan" middleName="Petrovich" lastName="TESTOV" wholeName="Ivan Petrovich TESTOV" function="Businessman" gender="M" title="" nameLanguage="" strong="true" regulationLanguage="en" logicalId="11"/>
+    <nameAlias firstName="Иван" middleName="" lastName="Тестов" wholeName="Иван Петрович Тестов" function="" gender="M" title="" nameLanguage="RU" strong="true" regulationLanguage="en" logicalId="12"/>
+    <citizenship region="" countryIso2Code="RU" countryDescription="RUSSIAN FEDERATION" regulationLanguage="en" logicalId="13"/>
+    <birthdate circa="false" calendarType="GREGORIAN" city="Moscow" zipCode="" birthdate="1971-06-02" dayOfMonth="2" monthOfYear="6" year="1971" region="" place="" countryIso2Code="RU" countryDescription="RUSSIAN FEDERATION" regulationLanguage="en" logicalId="14"/>
+    <remark>Données synthétiques de test.</remark>
+  </sanctionEntity>
+  <sanctionEntity designationDetails="" unitedNationId="" euReferenceNumber="EU.9002.02" logicalId="9002">
+    <regulation regulationType="regulation" organisationType="council" publicationDate="2023-07-20" entryIntoForceDate="2023-07-20" numberTitle="2023/1500" programme="RUS" logicalId="2">
+      <publicationUrl>https://eur-lex.europa.eu/eli/reg_impl/2023/1500/oj</publicationUrl>
+    </regulation>
+    <subjectType code="enterprise" classificationCode="E"/>
+    <nameAlias firstName="" middleName="" lastName="" wholeName="Joint Stock Company BOREAL TRADING SARL" function="" gender="" title="" nameLanguage="" strong="true" regulationLanguage="en" logicalId="21"/>
+    <nameAlias firstName="" middleName="" lastName="" wholeName="BOREAL TRADING" function="" gender="" title="" nameLanguage="" strong="true" regulationLanguage="en" logicalId="22"/>
+  </sanctionEntity>
+  <sanctionEntity designationDetails="" unitedNationId="QDi.999" euReferenceNumber="EU.9003.03" logicalId="9003">
+    <regulation regulationType="regulation" organisationType="commission" publicationDate="2002-05-27" numberTitle="881/2002" programme="TAQA" logicalId="3"/>
+    <subjectType code="person" classificationCode="P"/>
+    <nameAlias firstName="Marc" middleName="" lastName="DUPONT" wholeName="Marc DUPONT" function="" gender="M" title="" nameLanguage="" strong="true" regulationLanguage="en" logicalId="31"/>
+    <birthdate circa="false" calendarType="GREGORIAN" city="" zipCode="" birthdate="" dayOfMonth="" monthOfYear="" year="1960" region="" place="" countryIso2Code="" countryDescription="" regulationLanguage="en" logicalId="32"/>
+  </sanctionEntity>
+</export>

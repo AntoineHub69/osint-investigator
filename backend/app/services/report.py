@@ -25,7 +25,7 @@ QUALIF = {
     "condamnation_definitive": "Condamnation définitive", "decision_definitive": "Décision définitive",
     "procedure_en_cours": "Procédure en cours", "decision_publiee": "Décision publiée",
     "mention_mediatique": "Mention médiatique", "information": "Information", "procedure_collective": "Procédure collective",
-    "sanction_administrative": "Sanction AMF", "transaction_homologuee": "Transaction AMF", "gel_avoirs": "Gel des avoirs",
+    "sanction_administrative": "Sanction AMF", "transaction_homologuee": "Transaction AMF", "gel_avoirs": "Gel des avoirs", "sanction_ue": "Sanction UE (liste consolidée)",
     "sanction_h2a": "Sanction H2A (commissaire aux comptes)", "decision_h2a_sans_sanction": "Décision H2A sans sanction",
 }
 REL_LABEL = {"dirigeant": "Dirigeant", "dirigeant_pm": "Dirigeant personne morale", "ancien_dirigeant": "Ancien dirigeant",
@@ -216,6 +216,7 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         "benchmark": (root.data or {}).get("benchmark") if root else None,
         "h2a": (root.data or {}).get("h2a") if root else None,
         "commande": contracts_context(root, by_id),
+        "bilan_sanctions": (root.data or {}).get("sanctions") if root else None,
         "sanctions": sorted((d for d in docs if d.kind == "sanction"), key=lambda d: (d.homonym_risk != "faible", str(d.date or "")))[:30],
         "generated_at": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"),
         "counts": {"companies": sum(1 for e in ents if e.kind == "company"), "persons": sum(1 for e in ents if e.kind == "person"),

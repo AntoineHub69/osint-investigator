@@ -690,7 +690,11 @@ class Investigator:
             targets += [PressTarget(p, "person", self.press_person_name(p), [name], surname=(p.data or {}).get("nom")) for p in persons]
             await self.press_web(targets)
         if self.options["judicial"] and registry.judilibre.is_configured():
+            from .sanctions import set_source
             res = await self.safe(f"Judilibre « {name} »", registry.judilibre.search(name))
+            set_source(root, "judilibre", statut="ok" if res else "inaccessible", recherche=name,
+                       correspondances=len(res.data) if res else 0, total=(res.payload or {}).get("total") if res else None,
+                       **({} if res else {"erreur": "Judilibre n'a pas répondu ou a refusé les identifiants PISTE (voir le journal)."}))
             if res:
                 sid = self.record(res)
                 for dec in res.data:
@@ -1347,8 +1351,9 @@ class Investigator:
         try:
             from .sanctions import screen
             found = await screen(self, root)
-            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs), "
-                         f"{found['amf'] + found['gels']} correspondance(s)", "warning" if found['amf'] + found['gels'] else "info")
+            n = found['amf'] + found['gels'] + found['ue']
+            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs, liste consolidée de l'UE), "
+                         f"{n} correspondance(s) ; ACPR à consulter manuellement", "warning" if n else "info")
         except Exception as exc:
             self.db.rollback()
             self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
@@ -1420,8 +1425,9 @@ class Investigator:
         try:
             from .sanctions import screen
             found = await screen(self, root)
-            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs), "
-                         f"{found['amf'] + found['gels']} correspondance(s)", "warning" if found['amf'] + found['gels'] else "info")
+            n = found['amf'] + found['gels'] + found['ue']
+            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs, liste consolidée de l'UE), "
+                         f"{n} correspondance(s) ; ACPR à consulter manuellement", "warning" if n else "info")
         except Exception as exc:  # le criblage ne doit jamais faire échouer l'investigation
             self.db.rollback()
             self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")

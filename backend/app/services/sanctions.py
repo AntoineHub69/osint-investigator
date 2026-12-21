@@ -1,4 +1,5 @@
-"""Criblage des sanctions : AMF (sanctions et transactions) et registre national des gels des avoirs.
+"""Criblage des sanctions : AMF (sanctions et transactions), registre national des gels des avoirs (DG Trésor)
+et liste consolidée des sanctions financières de l'Union européenne.
 
 Les listes officielles sont chargées une fois, puis comparées localement aux sociétés et aux personnes
 de l'investigation. Règles de prudence :
@@ -7,11 +8,15 @@ de l'investigation. Règles de prudence :
 - personne : nom ET premier prénom doivent figurer ; pour le registre des gels, une date de naissance
   divergente écarte la correspondance (homonyme), une date concordante la confirme ;
 - l'AMF ne publie pas de date de naissance : une correspondance sur une personne reste « à vérifier ».
-Chaque correspondance devient un document « sanction » traçable (source, URL, décision PDF)."""
+Chaque correspondance devient un document « sanction » traçable (source, URL, décision PDF).
+
+Le bilan (racine.data["sanctions"]) dit, source par source, ce qui a été interrogé, ce que la source couvre
+et surtout ce qu'elle ne couvre pas : un criblage sans résultat n'est jamais un certificat d'honorabilité."""
 from __future__ import annotations
 
 import re
 
+from ..config import get_settings
 from ..connectors import registry
 from ..connectors.bodacc import to_date
 from ..models import Document, Entity
@@ -20,6 +25,81 @@ from .qualify import normalize
 LEGAL_FORMS = r"\b(sa|sas|sasu|sarl|eurl|sci|snc|sca|scs|selarl|selas|scop|gie|sem|societe|ste|la|le|les|groupe|holding)\b"
 GENERIC = {"france", "conseil", "gestion", "finance", "finances", "invest", "capital", "patrimoine", "services",
            "international", "consulting", "partners", "immobilier", "developpement", "participations"}
+
+
+AVERTISSEMENT = (
+    "Aucune correspondance ne prouve pas l'absence de sanction ni de condamnation. Elle signifie seulement qu'aucun nom "
+    "du dossier ne figure, sous la même graphie, dans les listes publiques interrogées ce jour. Ces listes ne contiennent "
+    "ni le casier judiciaire, ni les interdictions de gérer (FNIG, accès réservé), ni les décisions anonymisées, ni les "
+    "sanctions d'autorités non interrogées automatiquement (ACPR, Autorité de la concurrence, CNIL, ordres professionnels). "
+    "Un nom translittéré autrement (alphabet cyrillique, arabe…) ou une société renommée peuvent aussi échapper au criblage."
+)
+
+SOURCES: dict[str, dict] = {
+    "amf": {
+        "nom": "AMF – Commission des sanctions et transactions",
+        "autorite": "Autorité des marchés financiers",
+        "lien": "https://www.amf-france.org/fr/sanction-transaction/Decisions-de-la-commission-des-sanctions",
+        "couvre": ["Décisions de sanction publiées par l'AMF et transactions homologuées (manquements boursiers, "
+                   "obligations professionnelles, conseillers en investissements financiers)."],
+        "ne_couvre_pas": ["Les décisions anonymisées ou retirées du site après leur durée de publication.",
+                          "Les mises en garde et listes noires de sites non autorisés.",
+                          "L'identité exacte des personnes physiques : l'AMF ne publie pas de date de naissance (homonymie possible)."],
+    },
+    "gels": {
+        "nom": "Registre national des gels des avoirs (DG Trésor)",
+        "autorite": "Direction générale du Trésor",
+        "lien": "https://gels-avoirs.dgtresor.gouv.fr/",
+        "couvre": ["Toutes les mesures de gel applicables en France : sanctions de l'ONU, de l'Union européenne et mesures nationales "
+                   "(terrorisme, prolifération, régimes pays)."],
+        "ne_couvre_pas": ["Les sanctions américaines (OFAC), britanniques (OFSI) ou d'autres pays tiers.",
+                          "Les personnes dont la mesure a été levée : seule la liste en vigueur est publiée.",
+                          "Les proches et sociétés contrôlées par une personne gelée qui ne sont pas nommément inscrits."],
+    },
+    "sanctions_ue": {
+        "nom": "Sanctions financières de l'UE (liste consolidée)",
+        "autorite": "Commission européenne",
+        "lien": "https://www.sanctionsmap.eu/",
+        "couvre": ["Toutes les personnes, entités et organismes visés par une mesure restrictive de l'UE, avec alias, "
+                   "dates de naissance, nationalités et règlement de désignation."],
+        "ne_couvre_pas": ["Les mesures purement nationales et les sanctions de pays tiers (OFAC, OFSI).",
+                          "Les sociétés détenues ou contrôlées par une personne listée sans y être inscrites elles-mêmes "
+                          "(interdiction indirecte de mise à disposition de fonds, à apprécier au cas par cas)."],
+    },
+    "h2a": {
+        "nom": "H2A (ex-H3C) – commissaires aux comptes",
+        "autorite": "Haute autorité de l'audit",
+        "lien": "https://h2a-france.org/",
+        "couvre": ["Décisions de sanction visant les commissaires aux comptes et leurs cabinets (détail dans l'onglet Auditeurs)."],
+        "ne_couvre_pas": ["Les dirigeants d'entreprise qui ne sont pas commissaires aux comptes.", "Les décisions anonymes."],
+    },
+    "acpr": {
+        "nom": "ACPR – Commission des sanctions",
+        "autorite": "Autorité de contrôle prudentiel et de résolution",
+        "lien": "https://acpr.banque-france.fr/fr/sanctions",
+        "couvre": ["Sanctions des banques, assureurs, intermédiaires, établissements de paiement et de monnaie électronique, "
+                   "changeurs manuels et prestataires sur actifs numériques."],
+        "ne_couvre_pas": ["Rien n'est vérifié automatiquement : le site de l'ACPR refuse les accès automatisés (protection anti-robots). "
+                          "Ouvrez le lien et cherchez les noms du dossier dans les décisions publiées."],
+    },
+    "judilibre": {
+        "nom": "Judilibre – décisions de justice (Cour de cassation)",
+        "autorite": "Cour de cassation",
+        "lien": "https://www.courdecassation.fr/acces-rapide-judilibre",
+        "couvre": ["Décisions publiées de la Cour de cassation, des cours d'appel et des tribunaux judiciaires, "
+                   "recherchées sur la dénomination de la société."],
+        "ne_couvre_pas": ["Les noms des personnes physiques : ils sont pseudonymisés, un dirigeant ne peut pas être recherché.",
+                          "Les décisions non publiées en open data, les juridictions administratives et le casier judiciaire."],
+        "activation": ("Créer un compte sur piste.gouv.fr, souscrire à l'API Judilibre (gratuite), créer une application "
+                       "puis renseigner PISTE_CLIENT_ID et PISTE_CLIENT_SECRET dans les variables d'environnement du serveur "
+                       "(Render : service API > Environment) et redéployer."),
+    },
+}
+
+
+def coverage(source_id: str, statut: str, **extra) -> dict:
+    """Fiche d'une source pour le bilan : statut (ok | inaccessible | manuel | non_configure), couverture, chiffres."""
+    return {"id": source_id, **SOURCES[source_id], "statut": statut, "correspondances": 0, **extra}
 
 
 def _words(text: str | None) -> str:
@@ -123,20 +203,68 @@ def gel_candidates(names: list[dict], companies: list[Entity], persons: list[Ent
     return out
 
 
+def eu_hits(entries: list[dict], companies: list[Entity], persons: list[Entity]) -> list[tuple[Entity, dict, str, str]]:
+    """Correspondances avec la liste consolidée de l'UE : (entité, entrée, risque d'homonymie, nom listé retenu).
+    Société : dénomination identique (hors forme juridique) à l'un des noms listés. Personne : nom et premier prénom
+    présents dans un même nom listé ; date de naissance divergente = homonyme écarté, concordante = risque faible."""
+    by_core: dict[str, list[tuple[dict, str]]] = {}
+    person_aliases: list[tuple[dict, str, str]] = []
+    for e in entries:
+        for n in e["noms"]:
+            if e.get("nature") == "personne":
+                person_aliases.append((e, n["complet"], _words(n["complet"])))
+            else:
+                by_core.setdefault(company_core(n["complet"]), []).append((e, n["complet"]))
+    out: list[tuple[Entity, dict, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for c in companies:
+        ident = (c.data or {}).get("identite") or {}
+        for name in {c.label, ident.get("nom_raison_sociale")} - {None}:
+            core = company_core(name)
+            if len(core) < 4 or core in GENERIC or (len(core.split()) == 1 and len(core) < 5):
+                continue
+            for e, listed in by_core.get(core, []):
+                if (c.id, e["ref"]) not in seen:
+                    seen.add((c.id, e["ref"]))
+                    out.append((c, e, "moyen", listed))
+    for p in persons:
+        d = p.data or {}
+        nom = _words(d.get("nom")).strip()
+        if len(nom) < 2:
+            continue
+        for e, listed, words in person_aliases:
+            if (p.id, e["ref"]) in seen or f" {nom} " not in words or not person_matches(d.get("nom"), d.get("prenoms"), listed):
+                continue
+            check = gel_birth_check(birth_month(p), e["naissances"])
+            if check == "diverge":
+                continue
+            seen.add((p.id, e["ref"]))
+            out.append((p, e, "faible" if check == "concorde" else "moyen", listed))
+    return out
+
+
 async def screen(inv_engine, root: Entity, max_persons: int = 40, max_companies: int = 60) -> dict:
-    """Crible la racine, les sociétés et les personnes de l'investigation. Appelé par le moteur en fin de cascade."""
+    """Crible la racine, les sociétés et les personnes de l'investigation. Appelé par le moteur en fin de cascade.
+    Enregistre le bilan par source dans racine.data["sanctions"] (voir SOURCES et AVERTISSEMENT)."""
     ents = list(inv_engine.entities.values())
     companies = sorted([e for e in ents if e.kind == "company" and e.label and not e.label.startswith(("SIREN ", "Entreprise non diffusible"))],
                        key=lambda e: (not e.is_root, e.depth))[:max_companies]
     persons = sorted([e for e in ents if e.kind == "person" and (e.data or {}).get("nom")], key=lambda e: e.depth)[:max_persons]
     db, inv = inv_engine.db, inv_engine.inv
-    summary = {"amf": 0, "gels": 0, "entites_criblees": len(companies) + len(persons)}
+    summary = {"amf": 0, "gels": 0, "ue": 0, "entites_criblees": len(companies) + len(persons)}
+    cov: dict[str, dict] = {}
+    unreachable = "La source n'a pas répondu : aucun nom n'a pu être vérifié, consultez-la avec le lien."
 
+    # --- AMF
+    amf_totals, amf_ok = 0, True
     for kind in ("sanction", "transaction"):
         res = await inv_engine.safe(f"AMF ({kind}s)", registry.amf.listing(kind), timeout=60)
         if not res:
+            amf_ok = False
             continue
+        amf_totals += len(res.data)
         sid = inv_engine.record(res)
+        cov.setdefault("amf_sources", []).append(sid)
         for ent, it, risk in amf_hits(res.data, companies, persons):
             label = "Sanction AMF" if kind == "sanction" else "Transaction AMF"
             db.add(Document(
@@ -149,7 +277,11 @@ async def screen(inv_engine, root: Entity, max_persons: int = 40, max_companies:
                 data={"source": "amf", **it, "entite": ent.label}, source_id=sid,
             ))
             summary["amf"] += 1
+    sources = [coverage("amf", "ok" if amf_ok else ("partiel" if amf_totals else "inaccessible"), total=amf_totals,
+                        correspondances=summary["amf"], source_ids=cov.get("amf_sources", []),
+                        **({} if amf_ok else {"erreur": unreachable}))]
 
+    # --- Registre national des gels (DG Trésor)
     res = await inv_engine.safe("Gels des avoirs (DG Trésor)", registry.gels.names(), timeout=60)
     if res:
         sid = inv_engine.record(res)
@@ -176,5 +308,62 @@ async def screen(inv_engine, root: Entity, max_persons: int = 40, max_companies:
                 data={"source": "gels", **d, "entite": ent.label, "source_liste": sid}, source_id=dsid,
             ))
             summary["gels"] += 1
+        sources.append(coverage("gels", "ok", total=len(res.data), correspondances=summary["gels"], source_ids=[sid]))
+    else:
+        sources.append(coverage("gels", "inaccessible", erreur=unreachable))
+
+    # --- Liste consolidée de l'UE
+    res = await inv_engine.safe("Sanctions financières de l'UE (liste consolidée)", registry.eu_sanctions.entries(), timeout=180)
+    if res:
+        sid = inv_engine.record(res)
+        for ent, e, risk, listed in eu_hits(res.data, companies, persons)[:20]:
+            reg = (e.get("reglements") or [{}])[0]
+            db.add(Document(
+                investigation_id=inv.id, entity_id=ent.id, kind="sanction",
+                title=f"Sanction UE {e['ref']} – {listed}"[:500], url=reg.get("url") or res.public_url,
+                date=to_date(reg.get("date")), publisher="Commission européenne (liste consolidée des sanctions financières)",
+                excerpt=" ; ".join(x for x in (
+                    ("Programme " + ", ".join(e["programmes"])) if e.get("programmes") else None,
+                    ("Né(e) " + ", ".join(e["naissances"])) if e.get("naissances") else None,
+                    ("Nationalité " + ", ".join(e["nationalites"])) if e.get("nationalites") else None,
+                    e.get("remarque")) if x)[:1200],
+                qualification="sanction_ue", homonym_risk=risk,
+                data={"source": "sanctions_ue", **e, "nom_liste": listed, "entite": ent.label}, source_id=sid,
+            ))
+            summary["ue"] += 1
+        sources.append(coverage("sanctions_ue", "ok", total=len(res.data), correspondances=summary["ue"], source_ids=[sid],
+                                mise_a_jour=(res.payload or {}).get("generationDate")))
+    else:
+        sources.append(coverage("sanctions_ue", "inaccessible", erreur=unreachable))
+
+    # --- Sources vérifiées ailleurs ou manuellement
+    sources.append(coverage("h2a", "voir_onglet"))
+    sources.append(coverage("acpr", "manuel"))
+    s = get_settings()
+    if not (s.piste_client_id and s.piste_client_secret):
+        jstat = "non_configure"
+    elif root.kind == "person":
+        jstat = "non_applicable"  # décisions pseudonymisées : une personne physique ne peut pas être recherchée
+    elif not (getattr(inv_engine, "options", None) or {}).get("judicial", True):
+        jstat = "desactive"
+    else:
+        jstat = "en_attente"  # interrogé plus tard (press_and_judicial), qui met la fiche à jour
+    sources.append(coverage("judilibre", jstat))
+
+    root.data = {**(root.data or {}), "sanctions": {
+        "entites_criblees": summary["entites_criblees"],
+        "societes": len(companies), "personnes": len(persons),
+        "correspondances": summary["amf"] + summary["gels"] + summary["ue"],
+        "sources": sources, "avertissement": AVERTISSEMENT,
+    }}
     db.commit()
     return summary
+
+
+def set_source(root: Entity, source_id: str, **values) -> None:
+    """Met à jour la fiche d'une source dans le bilan des sanctions (ex. Judilibre, interrogé plus tard)."""
+    bilan = dict((root.data or {}).get("sanctions") or {})
+    if not bilan:
+        return
+    bilan["sources"] = [{**src, **values} if src["id"] == source_id else src for src in bilan.get("sources", [])]
+    root.data = {**(root.data or {}), "sanctions": bilan}
