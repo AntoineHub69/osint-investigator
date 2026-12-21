@@ -1,0 +1,773 @@
+[
+ {
+  "jeu": "decp-2022-marches-valides",
+  "requete": "liste",
+  "params": {
+   "where": "(startswith(titulaire_id_1, \"411483654\") or startswith(titulaire_id_2, \"411483654\") or startswith(titulaire_id_3, \"411483654\")) and datenotification >= \"2024-01-01\"",
+   "order_by": "datenotification desc",
+   "limit": 12,
+   "select": "id,datenotification,montant,objet,acheteur_id,procedure,nature,dureemois,lieuexecution_code,lieuexecution_typecode,titulaire_id_1,titulaire_id_2,titulaire_id_3,offresrecues,typegroupementoperateurs"
+  },
+  "reponse": {
+   "total_count": 38,
+   "results": [
+    {
+     "id": "2026T27869",
+     "datenotification": "2026-12-14",
+     "montant": 9390.05,
+     "objet": "Marché de travaux pour l’aménagement de la Salle N°10 (Loop-X). - REVETEMENTS DE SOLS",
+     "acheteur_id": "26630746100019",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 4,
+     "lieuexecution_code": "63",
+     "lieuexecution_typecode": "Code département",
+     "titulaire_id_1": "41148365400025",
+     "titulaire_id_2": "CDL",
+     "titulaire_id_3": "CDL",
+     "offresrecues": "2",
+     "typegroupementoperateurs": "Pas de groupement"
+    },
+    {
+     "id": "2026T24952",
+     "datenotification": "2026-10-06",
+     "montant": 439541.0,
+     "objet": "Site Unique des Laboratoires CHU de Clermont-Ferrand : réhabilitation partielle des laboratoires. Sous-projets 5, 6, 9 et 10 - Sols souples, protections murales",
+     "acheteur_id": "26630746100019",
+     "procedure": "Appel d'offres ouvert",
+     "nature": "Marché",
+     "dureemois": 26,
+     "lieuexecution_code": "63",
+     "lieuexecution_typecode": "Code département",
+     "titulaire_id_1": "41148365400025",
+     "titulaire_id_2": "CDL",
+     "titulaire_id_3": "CDL",
+     "offresrecues": "4",
+     "typegroupementoperateurs": "Pas de groupement"
+    },
+    {
+     "id": "2026001L7",
+     "datenotification": "2026-05-28",
+     "montant": 41259.49,
+     "objet": "RENOVATION ENERGETIQUE ET FONCTIONNELLE ECOLE DU CHAMBON - Lot 7 Sols collés",
+     "acheteur_id": "21630231500017",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 18,
+     "lieuexecution_code": "63650",
+     "lieuexecution_typecode": "Code postal",
+     "titulaire_id_1": "41148365400025",
+     "titulaire_id_2": "CDL",
+     "titulaire_id_3": "CDL",
+     "offresrecues": "3",
+     "typegroupementoperateurs": "Pas de groupement"
+    },
+    {
+     "id": "2968728",
+     "datenotification": "2026-04-29",
+     "montant": 140615.64,
+     "objet": "Travaux de réhabilitation du bâtiment principal du campus agronomique de VetAgro Sup (CPER) -Lempdes (63).  - lot n°8: sols durs-sols souples",
+     "acheteur_id": "13000858400018",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 33,
+     "lieuexecution_code": "63",
+     "lieuexecution_typecode": "Code département",
+     "titulaire_id_1": "41148365400025",
+     "titulaire_id_2": "CDL",
+     "titulaire_id_3": "CDL",
+     "offresrecues": "5",
+     "typegroupementoperateurs": "Pas de groupement"
+    },
+    {
+     "id": "737L",
+     "datenotification": "2026-01-16",
+     "montant": 87951.38,
+     "objet": "Lot 13 CARTECH - Espace Culturel à Randan",
+     "acheteur_id": "86020031000115",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 36,
+     "lieuexecution_code": "63310",
+     "lieuexecution_typecode": "Code postal",
+     "titulaire_id_1": "41148365400066",
+     "titulaire_id_2": "CDL",
+     "titulaire_id_3": "CDL",
+     "offresrecues": "6",
+     "typegroupementoperateurs": "Pas de groupement"
+    },
+    {
+     "id": "2938993",
+     "datenotification": "2026-01-16",
+     "montant": 762670.21,
+     "objet": "Construction d’un nouvel EHPAD au centre Hospitalier de RIOM (63) - Revêtements de sols souples",
+     "acheteur_id": "26630746100019",
+     "procedure": "Appel d'offres ouvert",
+     "nature": "Marché",
+     "dureemois": 31,
+     "lieuexecution_code": "63",
+     "lieuexecution_typecode": "Code département",
+     "titulaire_id_1": "41148365400025",
+     "titulaire_id_2": "CDL",
+     "titulaire_id_3": "CDL",
+     "offresrecues": "78",
+     "typegroupementoperateurs": "Pas de groupement"
+    },
+    {
+     "id": "20252610",
+     "datenotification": "2026-01-05",
+     "montant": 79140.7,
+     "objet": "Réhabilitation du bâtiment associatif \"OPERA\" (Organiser Partager des Evènements Récréatifs et Artistiques)/ Lot n° 10 : Revêtements sols souples et durs",
+     "acheteur_id": "21630300800017",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 3,
+     "lieuexecution_code": "63200",
+     "lieuexecution_typecode": "Code postal",
+     "titulaire_id_1": "41148365400066",
+     "titulaire_id_2": "CDL",
+     "titulaire_id_3": "CDL",
+     "offresrecues": "5",
+     "typegroupementoperateurs": "Pas de groupement"
+    },
+    {
+     "id": "202625TXLOT11",
+     "datenotification": "2025-12-22",
+     "montant": 63294.26,
+     "objet": "TRAVAUX ECOLE - SOLS SOUPLES",
+     "acheteur_id": "21630212500010",
+     "procedure": "Appel d'offres ouvert",
+     "nature": "Marché",
+     "dureemois": 19,
+     "lieuexecution_code": "63200",
+     "lieuexecution_typecode": "Code postal",
+     "titulaire_id_1": "41148365400025",
+     "titulaire_id_2": "CDL",
+     "titulaire_id_3": "CDL",
+     "offresrecues": "4",
+     "typegroupementoperateurs": "Pas de groupement"
+    },
+    {
+     "id": "202",
+     "datenotification": "2025-12-16",
+     "montant": 31946.27,
+     "objet": "Construction de 33 logements collectifs et intermédiaires 88, avenue du Pont à Cournon d'Auvergne - Lot n° 2703 : Carrelages/faïences",
+     "acheteur_id": "86020031000131",
+     "procedure": "Marché passé sans publicité ni mise en concurrence préalable",
+     "nature": "Marché",
+     "dureemois": 3,
+     "lieuexecution_code": "63800",
+     "lieuexecution_typecode": "Code postal",
+     "titulaire_id_1": "41148365400025",
+     "titulaire_id_2": "CDL",
+     "titulaire_id_3": "CDL",
+     "offresrecues": "1",
+     "typegroupementoperateurs": "Pas de groupement"
+    },
+    {
+     "id": "2025TRAVAUX",
+     "datenotification": "2025-07-21",
+     "montant": 150000.0,
+     "objet": "Réalisation de travaux courants de sols, sols souples dans les bâtiments du CCAS de Clermont-Ferrand.",
+     "acheteur_id": "26630007800109",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 35,
+     "lieuexecution_code": "63013",
+     "lieuexecution_typecode": "Code postal",
+     "titulaire_id_1": "41148365400066",
+     "titulaire_id_2": "CDL",
+     "titulaire_id_3": "CDL",
+     "offresrecues": "6",
+     "typegroupementoperateurs": "Pas de groupement"
+    },
+    {
+     "id": "2025",
+     "datenotification": "2025-07-16",
+     "montant": 29219.2,
+     "objet": "Travaux de mise en accessibilité suivant l'Agenda d'Accessibilité Programmé de plusieurs bâtiments municipaux - programme 2024",
+     "acheteur_id": "21630178800016",
+     "procedure": "Marché passé sans publicité ni mise en concurrence préalable",
+     "nature": "Marché",
+     "dureemois": 5,
+     "lieuexecution_code": "63500",
+     "lieuexecution_typecode": "Code postal",
+     "titulaire_id_1": "41148365400025",
+     "titulaire_id_2": "CDL",
+     "titulaire_id_3": "CDL",
+     "offresrecues": "1",
+     "typegroupementoperateurs": "Pas de groupement"
+    },
+    {
+     "id": "25-202507-09",
+     "datenotification": "2025-06-19",
+     "montant": 41719.0,
+     "objet": "travaux de rénovation énergétique de l'immeuble du Grand Mèze à BESSE ET ST ANASTAISE.: Lot 8: lot 9 revêtement de sols faience",
+     "acheteur_id": "21630038400015",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 10,
+     "lieuexecution_code": "63610",
+     "lieuexecution_typecode": "Code postal",
+     "titulaire_id_1": "41148365400066",
+     "titulaire_id_2": "CDL",
+     "titulaire_id_3": "CDL",
+     "offresrecues": "1",
+     "typegroupementoperateurs": "Pas de groupement"
+    }
+   ]
+  }
+ },
+ {
+  "jeu": "decp-2022-marches-valides",
+  "requete": "stats",
+  "params": {
+   "where": "(startswith(titulaire_id_1, \"411483654\") or startswith(titulaire_id_2, \"411483654\") or startswith(titulaire_id_3, \"411483654\")) and datenotification >= \"2024-01-01\"",
+   "group_by": "nature",
+   "limit": 20,
+   "select": "nature, count(*) as n, sum(montant) as total, min(datenotification) as debut, max(datenotification) as fin"
+  },
+  "reponse": {
+   "total_count": 1,
+   "results": [
+    {
+     "nature": "Marché",
+     "n": 38,
+     "total": 3214424.07,
+     "debut": "2024-01-29T00:00:00+00:00",
+     "fin": "2026-12-14T00:00:00+00:00"
+    }
+   ]
+  }
+ },
+ {
+  "jeu": "decp-2022-marches-valides",
+  "requete": "acheteurs",
+  "params": {
+   "where": "(startswith(titulaire_id_1, \"411483654\") or startswith(titulaire_id_2, \"411483654\") or startswith(titulaire_id_3, \"411483654\")) and datenotification >= \"2024-01-01\"",
+   "group_by": "acheteur_id",
+   "order_by": "total desc",
+   "limit": 40,
+   "select": "acheteur_id, count(*) as n, sum(montant) as total"
+  },
+  "reponse": {
+   "total_count": 26,
+   "results": [
+    {
+     "acheteur_id": "26630746100019",
+     "n": 10,
+     "total": 1317705.8
+    },
+    {
+     "acheteur_id": "13002269200250",
+     "n": 1,
+     "total": 190420.61
+    },
+    {
+     "acheteur_id": "13002806100013",
+     "n": 2,
+     "total": 166004.28
+    },
+    {
+     "acheteur_id": "26630007800109",
+     "n": 1,
+     "total": 150000.0
+    },
+    {
+     "acheteur_id": "13000858400018",
+     "n": 1,
+     "total": 140615.64
+    },
+    {
+     "acheteur_id": "24630096600115",
+     "n": 1,
+     "total": 122422.31
+    },
+    {
+     "acheteur_id": "86020031000131",
+     "n": 2,
+     "total": 117406.67
+    },
+    {
+     "acheteur_id": "21630425300018",
+     "n": 1,
+     "total": 96395.64
+    },
+    {
+     "acheteur_id": "86020031000115",
+     "n": 1,
+     "total": 87951.38
+    },
+    {
+     "acheteur_id": "20007209800102",
+     "n": 1,
+     "total": 80712.42
+    },
+    {
+     "acheteur_id": "21630300800017",
+     "n": 1,
+     "total": 79140.7
+    },
+    {
+     "acheteur_id": "20007147000013",
+     "n": 1,
+     "total": 77000.0
+    },
+    {
+     "acheteur_id": "21630132500017",
+     "n": 1,
+     "total": 74378.41
+    },
+    {
+     "acheteur_id": "21630212500010",
+     "n": 1,
+     "total": 63294.26
+    },
+    {
+     "acheteur_id": "20008503300013",
+     "n": 1,
+     "total": 58878.33
+    },
+    {
+     "acheteur_id": "20008392100011",
+     "n": 1,
+     "total": 57952.36
+    },
+    {
+     "acheteur_id": "21630193700142",
+     "n": 1,
+     "total": 44333.75
+    },
+    {
+     "acheteur_id": "21630038400015",
+     "n": 1,
+     "total": 41719.0
+    },
+    {
+     "acheteur_id": "77918639400028",
+     "n": 1,
+     "total": 41606.86
+    },
+    {
+     "acheteur_id": "21630231500017",
+     "n": 1,
+     "total": 41259.49
+    },
+    {
+     "acheteur_id": "28630001700014",
+     "n": 1,
+     "total": 37946.34
+    },
+    {
+     "acheteur_id": "20006917700018",
+     "n": 1,
+     "total": 34604.0
+    },
+    {
+     "acheteur_id": "20007040700222",
+     "n": 2,
+     "total": 33058.71
+    },
+    {
+     "acheteur_id": "21630178800016",
+     "n": 1,
+     "total": 29219.2
+    },
+    {
+     "acheteur_id": "20007076100016",
+     "n": 1,
+     "total": 19882.41
+    },
+    {
+     "acheteur_id": "38529030900454",
+     "n": 1,
+     "total": 10515.5
+    }
+   ]
+  }
+ },
+ {
+  "jeu": "decp-v3-marches-valides",
+  "requete": "liste",
+  "params": {
+   "where": "((titulaire_id_1 >= 41148365400000 and titulaire_id_1 < 41148365500000) or startswith(titulaire_id_2, \"411483654\") or (titulaire_id_3 >= 41148365400000 and titulaire_id_3 < 41148365500000)) and datenotification < \"2024-01-01\"",
+   "order_by": "datenotification desc",
+   "limit": 12,
+   "select": "id,datenotification,montant,objet,acheteur_id,procedure,nature,dureemois,lieuexecution_code,lieuexecution_typecode,acheteur_nom,titulaire_id_1,titulaire_id_2,titulaire_id_3,offresrecues"
+  },
+  "reponse": {
+   "total_count": 43,
+   "results": [
+    {
+     "id": "2420231209",
+     "datenotification": "2023-11-09",
+     "montant": 27000.0,
+     "objet": "Travaux de réhabilitation d'une partie de l'ancien EHPAD en habitats inclusifs à BESSE ET ST ANASTAISE.: Lot 9: SOLS SOUPLES",
+     "acheteur_id": "21630038400015",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 1,
+     "lieuexecution_code": "63610",
+     "lieuexecution_typecode": "Code postal",
+     "acheteur_nom": null,
+     "titulaire_id_1": 41148365400066,
+     "titulaire_id_2": null,
+     "titulaire_id_3": null,
+     "offresrecues": 3.0
+    },
+    {
+     "id": "2420231208",
+     "datenotification": "2023-11-09",
+     "montant": 8000.0,
+     "objet": "Travaux de réhabilitation d'une partie de l'ancien EHPAD en habitats inclusifs à BESSE ET ST ANASTAISE.: Lot 8: FAIENCE",
+     "acheteur_id": "21630038400015",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 1,
+     "lieuexecution_code": "63610",
+     "lieuexecution_typecode": "Code postal",
+     "acheteur_nom": null,
+     "titulaire_id_1": 41148365400066,
+     "titulaire_id_2": null,
+     "titulaire_id_3": null,
+     "offresrecues": 2.0
+    },
+    {
+     "id": "2023RLV220791001",
+     "datenotification": "2023-04-24",
+     "montant": 52006.0,
+     "objet": "Réhabilitation d'une friche en vue de l'aménagement de la Maison de la Jeunesse et de l'Emploi - Lot 10 : Sols souples",
+     "acheteur_id": "20007075300013",
+     "procedure": "Appel d'offres ouvert",
+     "nature": "Marché",
+     "dureemois": 17,
+     "lieuexecution_code": "63201",
+     "lieuexecution_typecode": "Code postal",
+     "acheteur_nom": null,
+     "titulaire_id_1": 41148365400025,
+     "titulaire_id_2": null,
+     "titulaire_id_3": null,
+     "offresrecues": null
+    },
+    {
+     "id": "2023RLV220791002",
+     "datenotification": "2023-04-24",
+     "montant": 52006.0,
+     "objet": "Réhabilitation d'une friche en vue de l'aménagement de la Maison de la Jeunesse et de l'Emploi - Lot 10 : Sols souples",
+     "acheteur_id": "20007075300013",
+     "procedure": "Appel d'offres ouvert",
+     "nature": "Marché",
+     "dureemois": 17,
+     "lieuexecution_code": "63201",
+     "lieuexecution_typecode": "Code postal",
+     "acheteur_nom": null,
+     "titulaire_id_1": 41148365400025,
+     "titulaire_id_2": null,
+     "titulaire_id_3": null,
+     "offresrecues": null
+    },
+    {
+     "id": "2023RLV220791000",
+     "datenotification": "2023-04-24",
+     "montant": 52006.0,
+     "objet": "Réhabilitation d'une friche en vue de l'aménagement de la Maison de la Jeunesse et de l'Emploi - Lot 10 : Sols souples",
+     "acheteur_id": "20007075300013",
+     "procedure": "Appel d'offres ouvert",
+     "nature": "Marché",
+     "dureemois": 17,
+     "lieuexecution_code": "63201",
+     "lieuexecution_typecode": "Code postal",
+     "acheteur_nom": null,
+     "titulaire_id_1": 41148365400025,
+     "titulaire_id_2": null,
+     "titulaire_id_3": null,
+     "offresrecues": null
+    },
+    {
+     "id": "2022308300",
+     "datenotification": "2022-10-04",
+     "montant": 44640.0,
+     "objet": "Réfection revêtement  sol PVC Louise Michel",
+     "acheteur_id": "26630746100019",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 3,
+     "lieuexecution_code": "63003",
+     "lieuexecution_typecode": "Code postal",
+     "acheteur_nom": "CHU Clermont-Ferrand",
+     "titulaire_id_1": 41148365400025,
+     "titulaire_id_2": null,
+     "titulaire_id_3": null,
+     "offresrecues": null
+    },
+    {
+     "id": "202221700",
+     "datenotification": "2022-09-20",
+     "montant": 106812.49,
+     "objet": "CLERMONT FD 34 RUE ALBERT THOMAS <br />CONSTRUCTION DE 56 LOGEMENTS",
+     "acheteur_id": "77918639400028",
+     "procedure": "Appel d'offres ouvert",
+     "nature": "Marché",
+     "dureemois": 26,
+     "lieuexecution_code": "63000",
+     "lieuexecution_typecode": "Code postal",
+     "acheteur_nom": "63 - OPHIS",
+     "titulaire_id_1": 41148365400025,
+     "titulaire_id_2": null,
+     "titulaire_id_3": null,
+     "offresrecues": null
+    },
+    {
+     "id": "2022CARTECH00",
+     "datenotification": "2022-07-18",
+     "montant": 22122.0,
+     "objet": "Restructuration du groupe scolaire Henri Barbusse - Tranche ferme",
+     "acheteur_id": "21630069900016",
+     "procedure": "Appel d'offres ouvert",
+     "nature": "Marché",
+     "dureemois": 15,
+     "lieuexecution_code": "63670",
+     "lieuexecution_typecode": "Code postal",
+     "acheteur_nom": null,
+     "titulaire_id_1": 41148365400025,
+     "titulaire_id_2": null,
+     "titulaire_id_3": null,
+     "offresrecues": null
+    },
+    {
+     "id": "2022304200",
+     "datenotification": "2022-06-07",
+     "montant": 18668.5,
+     "objet": "Travaux  de remise en propreté bureau DTES -Affaire : 7- IFSI- 16135",
+     "acheteur_id": "26630746100019",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 6,
+     "lieuexecution_code": "63000",
+     "lieuexecution_typecode": "Code postal",
+     "acheteur_nom": "CHU Clermont-Ferrand",
+     "titulaire_id_1": 41148365400025,
+     "titulaire_id_2": null,
+     "titulaire_id_3": null,
+     "offresrecues": null
+    },
+    {
+     "id": "202200000205",
+     "datenotification": "2022-05-11",
+     "montant": 18624.0,
+     "objet": "Travaux de réhabilitation d'un bâtiment en micro crèche / RPE à BESSE ET SAINT ANASTAISE: Lot 5: LOT 5 REVETEMENTS DE SOLS/ FAIENCE",
+     "acheteur_id": "21630038400015",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 4,
+     "lieuexecution_code": "63610",
+     "lieuexecution_typecode": "Code postal",
+     "acheteur_nom": null,
+     "titulaire_id_1": 41148365400025,
+     "titulaire_id_2": null,
+     "titulaire_id_3": null,
+     "offresrecues": null
+    },
+    {
+     "id": "2022-1300",
+     "datenotification": "2022-05-02",
+     "montant": 114000.0,
+     "objet": "LOT 13 - REVËTEMENTS PVC",
+     "acheteur_id": "20007433400034",
+     "procedure": "Procédure adaptée",
+     "nature": "Marché",
+     "dureemois": 18,
+     "lieuexecution_code": "63770",
+     "lieuexecution_typecode": "Code postal",
+     "acheteur_nom": null,
+     "titulaire_id_1": 41148365400066,
+     "titulaire_id_2": null,
+     "titulaire_id_3": null,
+     "offresrecues": null
+    },
+    {
+     "id": "2022tk_ThaOn7R00",
+     "datenotification": "2022-03-22",
+     "montant": 46304.74,
+     "objet": "DAF_2021_000319-Revêtement de sols",
+     "acheteur_id": "20005376700014",
+     "procedure": "Procédure adaptée",
+     "nature": "MARCHE",
+     "dureemois": 7,
+     "lieuexecution_code": "63",
+     "lieuexecution_typecode": "CODE DEPARTEMENT",
+     "acheteur_nom": null,
+     "titulaire_id_1": 41148365400025,
+     "titulaire_id_2": null,
+     "titulaire_id_3": null,
+     "offresrecues": null
+    }
+   ]
+  }
+ },
+ {
+  "jeu": "decp-v3-marches-valides",
+  "requete": "stats",
+  "params": {
+   "where": "((titulaire_id_1 >= 41148365400000 and titulaire_id_1 < 41148365500000) or startswith(titulaire_id_2, \"411483654\") or (titulaire_id_3 >= 41148365400000 and titulaire_id_3 < 41148365500000)) and datenotification < \"2024-01-01\"",
+   "group_by": "nature",
+   "limit": 20,
+   "select": "nature, count(*) as n, sum(montant) as total, min(datenotification) as debut, max(datenotification) as fin"
+  },
+  "reponse": {
+   "total_count": 2,
+   "results": [
+    {
+     "nature": "MARCHE",
+     "n": 12,
+     "total": 478429.45,
+     "debut": "2019-03-27T00:00:00+00:00",
+     "fin": "2022-03-22T00:00:00+00:00"
+    },
+    {
+     "nature": "Marché",
+     "n": 31,
+     "total": 1279679.22,
+     "debut": "2019-03-19T00:00:00+00:00",
+     "fin": "2023-11-09T00:00:00+00:00"
+    }
+   ]
+  }
+ },
+ {
+  "jeu": "decp-v3-marches-valides",
+  "requete": "acheteurs",
+  "params": {
+   "where": "((titulaire_id_1 >= 41148365400000 and titulaire_id_1 < 41148365500000) or startswith(titulaire_id_2, \"411483654\") or (titulaire_id_3 >= 41148365400000 and titulaire_id_3 < 41148365500000)) and datenotification < \"2024-01-01\"",
+   "group_by": "acheteur_id",
+   "order_by": "total desc",
+   "limit": 40,
+   "select": "acheteur_id, count(*) as n, sum(montant) as total"
+  },
+  "reponse": {
+   "total_count": 24,
+   "results": [
+    {
+     "acheteur_id": "26630007800109",
+     "n": 1,
+     "total": 200000.0
+    },
+    {
+     "acheteur_id": "21630003800017",
+     "n": 4,
+     "total": 165107.54
+    },
+    {
+     "acheteur_id": "20007075300013",
+     "n": 3,
+     "total": 156018.0
+    },
+    {
+     "acheteur_id": "20006674400018",
+     "n": 3,
+     "total": 155712.7
+    },
+    {
+     "acheteur_id": "20005376700014",
+     "n": 3,
+     "total": 140917.73
+    },
+    {
+     "acheteur_id": "18007003901803",
+     "n": 1,
+     "total": 122216.74
+    },
+    {
+     "acheteur_id": "26630746100019",
+     "n": 4,
+     "total": 120727.1
+    },
+    {
+     "acheteur_id": "20007433400034",
+     "n": 1,
+     "total": 114000.0
+    },
+    {
+     "acheteur_id": "77918639400028",
+     "n": 1,
+     "total": 106812.49
+    },
+    {
+     "acheteur_id": "26630786700017",
+     "n": 1,
+     "total": 94774.87
+    },
+    {
+     "acheteur_id": "86020031000131",
+     "n": 2,
+     "total": 90927.23000000001
+    },
+    {
+     "acheteur_id": "21630038400015",
+     "n": 4,
+     "total": 69494.0
+    },
+    {
+     "acheteur_id": "86020031000123",
+     "n": 1,
+     "total": 61283.2
+    },
+    {
+     "acheteur_id": "28630001700014",
+     "n": 3,
+     "total": 41183.78
+    },
+    {
+     "acheteur_id": "21630026900018",
+     "n": 1,
+     "total": 30703.9
+    },
+    {
+     "acheteur_id": "21630069900016",
+     "n": 1,
+     "total": 22122.0
+    },
+    {
+     "acheteur_id": "77563424900053",
+     "n": 1,
+     "total": 15500.0
+    },
+    {
+     "acheteur_id": "21630430300011",
+     "n": 1,
+     "total": 13639.0
+    },
+    {
+     "acheteur_id": "20007040700222",
+     "n": 1,
+     "total": 8180.81
+    },
+    {
+     "acheteur_id": "20007121500012",
+     "n": 1,
+     "total": 7743.0
+    },
+    {
+     "acheteur_id": "13002277500014",
+     "n": 2,
+     "total": 7516.88
+    },
+    {
+     "acheteur_id": "13002806100013",
+     "n": 1,
+     "total": 5861.5
+    },
+    {
+     "acheteur_id": "21630164800012",
+     "n": 1,
+     "total": 3908.2
+    },
+    {
+     "acheteur_id": "20007040700016",
+     "n": 1,
+     "total": 3758.0
+    }
+   ]
+  }
+ }
+]

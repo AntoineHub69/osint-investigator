@@ -30,7 +30,9 @@ RULES_DOC = {
     "ADRESSE_DOMICILIATION": "Siège chez un domiciliataire, ou partagé avec au moins 5 sociétés sans domiciliataire identifié.",
     "ADRESSE_COMMUNE_DIRIGEANTS": "Sociétés à la même adresse que la cible ayant un dirigeant commun ou du même nom de famille.",
     "ELU_DIRIGEANT": "Dirigeant du réseau titulaire d'un mandat électif en cours (nom, prénom et mois de naissance).",
-    "ELU_MARCHES_PUBLICS": "Élu dirigeant d'une société titulaire de marchés publics passés par un acheteur de son territoire.",
+    "ELU_MARCHES_PUBLICS": "Élu dirigeant d'une société titulaire de marchés publics passés par sa collectivité ou un acheteur de son territoire.",
+    "ELU_ACHETEUR_MARCHES": "Dirigeant d'une société attributaire figurant parmi les élus de la collectivité acheteuse (liste de l'Annuaire).",
+    "LOBBY_MARCHES_PUBLICS": "Société attributaire de marchés publics inscrite à la HATVP, cliente ou dirigée par un représentant d'intérêts.",
     "REPRESENTANT_INTERETS": "Société du réseau inscrite au répertoire des représentants d'intérêts (HATVP).",
     "ELU_ET_LOBBYISTE_ASSOCIES": "Un élu et un représentant d'intérêts (ou son dirigeant ou collaborateur) dirigent la même société.",
     "CONSEIL_UNIPERSONNEL": "SASU ou EURL de conseil sans salarié affichant un chiffre d'affaires élevé (création près d'un scrutin signalée).",
@@ -512,6 +514,7 @@ def public_role_flags(fb: FlagBuilder, root: Entity | None, ents: list[Entity], 
         rd = root.data or {}
         buyers = [(m.get("acheteur_nom") or "", m) for m in ((rd.get("decp") or {}).get("marches") or [])]
         buyers += [(a.get("acheteur") or "", a) for a in ((rd.get("boamp") or {}).get("avis") or [])]
+    commande = ((root.data or {}).get("commande_publique") or {}).get("acheteurs") if root is not None else None
 
     for pid, p in elected.items():
         mandats = sorted(p.data["mandats_electifs"], key=lambda m: MANDATE_RANK.get(m["mandat"], 50))
@@ -530,7 +533,8 @@ def public_role_flags(fb: FlagBuilder, root: Entity | None, ents: list[Entity], 
                "prises par la collectivité au profit de ces sociétés.",
                p, [{k: m.get(k) for k in ("mandat", "fonction", "territoire", "debut_mandat", "date_naissance")} for m in mandats[:6]],
                p.source_ids)
-        if root is not None and any(x.id == root.id for x in private) and buyers:
+        if root is not None and any(x.id == root.id for x in private) and buyers and not commande:
+            # Investigations antérieures (sans acheteurs identifiés) et avis BOAMP : rapprochement sur le nom du territoire
             hits = []
             for m in mandats:
                 for w in _territory_words(m):
@@ -545,6 +549,9 @@ def public_role_flags(fb: FlagBuilder, root: Entity | None, ents: list[Entity], 
                        "plusieurs marchés (rapprochement sur le nom du territoire). À vérifier : participation de l'élu à la "
                        "décision (prise illégale d'intérêts, art. 432-12 du code pénal), déport, déclaration d'intérêts.",
                        root, hits[:10], [*p.source_ids, *root.source_ids])
+
+    if commande:
+        contract_flags(fb, ents, relations, by_id, commande)
 
     for e in ents:
         if e.kind == "company" and (e.data or {}).get("hatvp"):
@@ -578,6 +585,107 @@ def public_role_flags(fb: FlagBuilder, root: Entity | None, ents: list[Entity], 
                    "confirmer l'identité avant toute conclusion.",
                    company, [{"elus": [p.label for p in elus], "representants": [x.label for x, _ in lobby]}],
                    [s for p in elus for s in (p.source_ids or [])] + [s for x, _ in lobby for s in (x.source_ids or [])])
+
+
+def contract_flags(fb: FlagBuilder, ents: list[Entity], relations: list[Relation], by_id: dict, buyers: dict):
+    """Marchés publics (DECP) des sociétés du réseau croisés avec les élus et les représentants d'intérêts.
+
+    1. Le dirigeant d'une société attributaire figure parmi les élus de la collectivité acheteuse (liste de l'Annuaire :
+       nom, prénoms, mois de naissance) : rapprochement fort, même sans Répertoire national des élus chargé.
+    2. Le dirigeant détient un mandat (Répertoire national des élus) dont le code de territoire est celui de l'acheteur
+       (la collectivité elle-même) ou de sa localisation (acheteur situé sur le territoire).
+    3. Société attributaire inscrite à la HATVP, cliente d'un représentant d'intérêts, ou dirigée par l'un d'eux."""
+    from .public_contracts import buyer_totals, contract_line, contracts_by_buyer, seat_in_buyer, territory_match
+
+    for c in ents:
+        decp = (c.data or {}).get("decp") or {}
+        if c.kind != "company" or not decp.get("total") or _public_body(c):
+            continue
+        totals, lines = buyer_totals(c), contracts_by_buyer(c)
+        bought = {s: buyers[s] for s in set(totals) | set(lines) if s in buyers}
+
+        def evidence(bsiren, extra):
+            t = totals.get(bsiren) or {}
+            return {**extra, "acheteur": bought[bsiren].get("nom"), "acheteur_siren": bsiren, "nombre_marches": t.get("n"),
+                    "montant_total": t.get("total"), "marches": [contract_line(m) for m in (lines.get(bsiren) or [])[:5]]}
+
+        for r in relations:
+            if r.target_id != c.id or r.kind not in ("dirigeant", "ancien_dirigeant") or r.source_id not in by_id:
+                continue
+            p = by_id[r.source_id]
+            if p.kind != "person":
+                continue
+            pdata = p.data or {}
+            former = r.kind == "ancien_dirigeant"
+            seats = [evidence(b, {"lien": "élu de l'acheteur", "fonction": (e.get("fonction") or "Conseiller")})
+                     for b in bought if (e := seat_in_buyer(pdata, bought[b]))]
+            src = sorted({*(p.source_ids or []), *(c.source_ids or []), decp.get("source_id"),
+                          *(bought[x["acheteur_siren"]].get("source_id") for x in seats)} - {None})
+            if seats:
+                amount = sum(x["montant_total"] or 0 for x in seats)
+                fb.add("ELU_ACHETEUR_MARCHES", "conflit_interets", "medium" if former else "high", 0.8 if not former else 0.6,
+                       f"{p.label} siège dans l'assemblée de l'acheteur public de {c.label}",
+                       f"{p.label} {'a dirigé' if former else 'dirige'} {c.label} et figure parmi les élus de "
+                       + ", ".join(x["acheteur"] or x["acheteur_siren"] for x in seats[:4])
+                       + f" (liste publiée par l'Annuaire des entreprises : nom, prénoms et mois de naissance identiques), qui "
+                       f"lui {'ont' if len(seats) > 1 else 'a'} attribué {sum(x['nombre_marches'] or 0 for x in seats)} marché(s)"
+                       + (f" pour {_fmt(amount)}" if amount else "") + ". À vérifier : dates du mandat et des marchés, "
+                       "participation de l'élu à la commission d'appel d'offres ou à la délibération, déport (prise illégale "
+                       "d'intérêts, art. 432-12 du code pénal)." + (" Mandat social passé : comparer les dates." if former else ""),
+                       c, seats[:10], src)
+            seated = {x["acheteur_siren"] for x in seats}
+            terr = []
+            for m in pdata.get("mandats_electifs") or []:
+                for b in bought:
+                    if b in seated:
+                        continue
+                    level = territory_match(m, bought[b])
+                    if level:
+                        terr.append(evidence(b, {"lien": "collectivité de l'élu" if level == "collectivite" else "acheteur situé sur son territoire",
+                                                 "niveau": level, "mandat": mandate_text(m)}))
+            if terr:
+                strong = any(x["niveau"] == "collectivite" for x in terr)
+                terr.sort(key=lambda x: (x["niveau"] != "collectivite", -(x["montant_total"] or 0)))
+                fb.add("ELU_MARCHES_PUBLICS", "conflit_interets", "high" if strong and not former else "medium",
+                       0.7 if strong else 0.45, f"{c.label} : marchés publics sur le territoire de l'élu {p.label}",
+                       f"{p.label} ({terr[0]['mandat']}) {'a dirigé' if former else 'dirige'} {c.label}, attributaire de marchés de "
+                       + ", ".join(f"{x['acheteur']} ({x['lien']})" for x in terr[:4])
+                       + ". Rapprochement sur les codes officiels du territoire (commune, intercommunalité, département, région). "
+                       + ("L'acheteur est la collectivité de l'élu : vérifier sa participation à l'attribution et son déport "
+                          "(prise illégale d'intérêts, art. 432-12 du code pénal). " if strong else
+                          "L'acheteur est un organisme distinct situé sur son territoire : lien d'influence possible, sans pouvoir "
+                          "de décision établi. ")
+                       + "Vérifier la déclaration d'intérêts de l'élu (HATVP).", c, terr[:10],
+                       sorted({*src, *(bought[x["acheteur_siren"]].get("source_id") for x in terr)} - {None}))
+
+        lobby = []
+        h = (c.data or {}).get("hatvp")
+        if h and not h.get("client_de"):
+            lobby.append(f"{c.label} est inscrite au répertoire des représentants d'intérêts")
+        elif h:
+            lobby.append(f"{c.label} est cliente de représentant(s) d'intérêts ({', '.join((h.get('clients_de') or [h['client_de']])[:3])})")
+        for r in relations:
+            if r.target_id == c.id and r.kind in ("dirigeant", "dirigeant_pm") and r.source_id in by_id:
+                d = by_id[r.source_id]
+                if d.kind == "company" and (d.data or {}).get("hatvp") and not d.data["hatvp"].get("client_de"):
+                    lobby.append(f"son dirigeant {d.label} est inscrit au répertoire des représentants d'intérêts")
+                elif d.kind == "person" and (d.data or {}).get("hatvp_personnes"):
+                    hp = d.data["hatvp_personnes"][0]
+                    lobby.append(f"son dirigeant {d.label} est {hp['role']} de {hp['organisation']} (rapprochement sur le nom seul)")
+        if lobby:
+            top = sorted(totals.values(), key=lambda b: -(b.get("total") or 0))[:5]
+            fb.add("LOBBY_MARCHES_PUBLICS", "conflit_interets", "low" if h and not h.get("client_de") else "info", 0.7 if h else 0.35,
+                   f"{c.label} : attributaire de marchés publics et liée à la représentation d'intérêts",
+                   _upper_first("; ".join(lobby[:4])) + f". Elle a obtenu {decp['total']} marché(s) public(s) pour {_fmt(decp.get('montant_total') or 0)}"
+                   + (" (principaux acheteurs : " + ", ".join(f"{b.get('nom') or b['siren']} ({_fmt(b.get('total') or 0)})" for b in top) + ")" if top else "")
+                   + ". Rien d'illégal en soi : comparer les actions d'influence déclarées à la HATVP (responsables publics visés, "
+                   "objets) avec les acheteurs et les objets des marchés.", c,
+                   [{"liens": lobby[:4], "marches": decp["total"], "montant_total": decp.get("montant_total"), "principaux_acheteurs": top}],
+                   sorted({*(c.source_ids or []), decp.get("source_id")} - {None}))
+
+
+def _upper_first(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _public_body(e: Entity) -> bool:

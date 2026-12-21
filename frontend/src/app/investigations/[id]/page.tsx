@@ -14,6 +14,7 @@ import FinancialPanel from "@/components/FinancialPanel";
 import SectorPanel from "@/components/SectorPanel";
 import PersonProfile from "@/components/PersonProfile";
 import PressPanel from "@/components/PressPanel";
+import ContractsPanel from "@/components/ContractsPanel";
 import H2aPanel from "@/components/H2aPanel";
 import SanctionsPanel from "@/components/SanctionsPanel";
 import ActsPanel from "@/components/ActsPanel";
@@ -29,7 +30,7 @@ const BODACC_LIB: Record<string, string> = {
 const TABS = [
   ["synthese", "Synthèse"], ["redflags", "Red flags"], ["carto", "Cartographie"], ["finances", "Finances"],
   ["personnes", "Dirigeants"], ["societes", "Sociétés liées"], ["timeline", "Chronologie"],
-  ["presse", "Presse et web"], ["sanctions", "Sanctions"], ["h2a", "Auditeurs (H2A)"], ["actes", "Actes"], ["historique", "Historique"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
+  ["marches", "Marchés publics"], ["presse", "Presse et web"], ["sanctions", "Sanctions"], ["h2a", "Auditeurs (H2A)"], ["actes", "Actes"], ["historique", "Historique"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
 ] as const;
 
 export default function Page({ params }: { params: Promise<{ id: string }> }) {
@@ -64,6 +65,7 @@ function InvestigationPage({ id }: { id: string }) {
     { refreshInterval: (d) => (d?.some((x: any) => x.data?.lecture?.en_cours) ? 4000 : 0) });
   const { data: sources } = useSWR<any[]>(tab === "sources" ? key("sources") : null, fetcher);
   const { data: press } = useSWR<any>(tab === "presse" ? key("press") : null, fetcher);
+  const { data: contracts } = useSWR<any>(tab === "marches" ? key("public-contracts") : null, fetcher);
   const { data: hyp } = useSWR<any>(tab === "synthese" ? key("hypotheses") : null, fetcher);
   const { data: changes } = useSWR<any>(tab === "historique" ? key("changes") : null, fetcher);
   const onSelect = useCallback((eid: string) => router.push(`/investigations/${id}/entities/${eid}`), [id, router]);
@@ -250,6 +252,7 @@ function InvestigationPage({ id }: { id: string }) {
           {tab === "personnes" && graph && <EntityList graph={graph} kind="person" invId={id} />}
           {tab === "societes" && graph && <EntityList graph={graph} kind="company" invId={id} />}
           {tab === "timeline" && <div className="card p-6">{timeline ? <Timeline events={timeline} invId={id} /> : "Chargement…"}</div>}
+          {tab === "marches" && <ContractsPanel data={contracts} invId={id} />}
           {tab === "presse" && <PressPanel data={press} invId={id} />}
           {tab === "sanctions" && <SanctionsPanel data={root?.data?.sanctions} h2a={root?.data?.h2a} docs={docs} invId={id} />}
           {tab === "h2a" && <H2aPanel data={root?.data?.h2a} invId={id} />}

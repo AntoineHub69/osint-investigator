@@ -95,7 +95,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 3. ✅ Dépôt des comptes par exercice : public, confidentiel, publié au BODACC ou aucune trace — ⏳ injonction de déposer : greffe
 4. ✅ Parcours des dirigeants : mandats, sociétés cessées ou éphémères, procédures, sanctions personnelles publiées au BODACC (faillite personnelle, interdiction de gérer) — ⏳ fichier des interdits de gérer : non public
 5. ✅ BFR et dettes fiscales et sociales depuis les comptes saisis INPI — ⏳ privilèges Trésor/URSSAF : greffe (payant)
-6. ✅ Marchés publics (DECP, titulaire principal) — ✅ sanctions AMF et gels des avoirs criblés automatiquement · ⏳ ACPR
+6. ✅ Marchés publics (DECP, titulaire ou co-titulaire, cible et sociétés des dirigeants) — ✅ sanctions AMF et gels des avoirs criblés automatiquement · ⏳ ACPR
 
 
 ## Sanctions (criblage automatique)
@@ -157,3 +157,21 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Fiche personne : CA, résultat, effectif et NAF de chaque société ; filtre « Sans activité apparente » (CA < 10 000 €, aucun salarié) ;
   encart « Fonctions publiques et influence »
 - ⏳ Subventions nominatives des collectivités (SCDL), aides à la presse, propriétaires des médias, veille sectorielle des procédures collectives
+
+
+## Commande publique (décembre 2026)
+- ✅ DECP : jeu « decp-2022-marches-valides » (format 2024, mis à jour en continu) à partir du 1er janvier 2024 et jeu « decp-v3 »
+  (arrêté en février 2024) avant cette date, sans double compte ; titulaire et co-titulaires (groupements) ; totaux, période,
+  répartition par nature et par acheteur calculés par l'API même quand la liste des marchés est tronquée
+- ✅ Société enquêtée et jusqu'à 15 sociétés du réseau (dirigées par un élu d'abord, puis sociétés des dirigeants, actives d'abord) ;
+  organismes publics et associatifs du réseau écartés
+- ✅ Acheteurs identifiés par l'Annuaire des entreprises (40 au plus, plus gros montants d'abord) : nom, commune, département, région,
+  intercommunalité et, pour les collectivités, liste de leurs élus
+- ✅ Règle `ELU_ACHETEUR_MARCHES` : un dirigeant de la société attributaire figure parmi les élus de la collectivité acheteuse
+  (nom, prénoms, mois de naissance), sans dépendre du Répertoire national des élus
+- ✅ Règle `ELU_MARCHES_PUBLICS` étendue à toutes les sociétés du réseau et fondée sur les codes officiels (commune, SIREN d'EPCI,
+  département, région) : « collectivité de l'élu » (élevé) ou « acheteur situé sur son territoire » (moyen) ; rapprochement par nom
+  conservé pour le BOAMP et les investigations antérieures
+- ✅ Règle `LOBBY_MARCHES_PUBLICS` : société attributaire inscrite à la HATVP, cliente ou dirigée par un représentant d'intérêts
+- ✅ Onglet « Marchés publics » (alertes, tableau par société, principaux acheteurs, marchés avec procédure et offre unique signalée),
+  section du rapport PDF, piste « Sources complémentaires » ; API `GET /api/investigations/{id}/public-contracts`

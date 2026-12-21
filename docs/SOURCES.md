@@ -19,6 +19,7 @@ Statut au 13/12/2026. « Testé en réel » = appelé avec succès depuis l'envi
 | Sanctions financières de l'UE (liste consolidée FSF, Commission européenne) | Libre (fichier XML public) | Gratuit | Personnes et entités sous mesure restrictive de l'UE, alias, naissances, règlement | Intégré ; fichier téléchargé en flux une fois par jour, index compact sur disque |
 | AMF – Commission des sanctions et transactions | Libre (liste JSON du site) | Gratuit | Sanctions et transactions | Intégré, testé en réel |
 | ACPR – Commission des sanctions | Libre (site) | Gratuit | Sanctions bancaires et assurance | Consultation manuelle : le site refuse les accès automatisés (protection Akamai), lien direct dans les pistes et dans l'onglet Sanctions (statut « à consulter ») |
+| DECP – données essentielles de la commande publique (data.economie.gouv.fr) | Libre | Gratuit | Marchés attribués (titulaires et co-titulaires, acheteur, objet, montant, date, procédure) ; jeu 2024 à jour et historique 2019-2023 | Intégré, testé en réel |
 | BOAMP (DILA, Opendatasoft) | Libre | Gratuit | Avis d'attribution (titulaires, acheteurs, lots, groupements) | Intégré, testé en réel |
 | BALO (DILA, via PISTE) | Compte gratuit | Gratuit | Annonces légales des sociétés cotées | Prévu |
 | Registre des bénéficiaires effectifs (INPI) | **Restreint** (intérêt légitime) | — | Bénéficiaires effectifs | Non accessible au public depuis 2024 |
