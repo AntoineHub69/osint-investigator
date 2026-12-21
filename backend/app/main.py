@@ -60,6 +60,10 @@ async def startup():
     auth.bootstrap_admin()
     for inv_id in resume_interrupted():  # investigations qui attendaient leur tour
         launch(inv_id)
+    if get_settings().referentials_autoload:
+        from .services.referentials import schedule_refresh_if_stale
+
+        schedule_refresh_if_stale()  # élus et représentants d'intérêts : chargement en tâche de fond si vides ou anciens
 
 
 app.include_router(router)

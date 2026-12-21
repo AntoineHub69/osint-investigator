@@ -8,6 +8,7 @@ if DB.exists():
     DB.unlink()
 os.environ["DATABASE_URL"] = f"sqlite:///{DB}"
 os.environ["ENABLE_PRESS"] = "false"
+os.environ["REFERENTIALS_AUTOLOAD"] = "false"  # pas de téléchargement des référentiels pendant les tests
 os.environ["WORKER_PROCESS"] = "false"  # les réponses simulées (respx) n'existent que dans ce processus
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 

@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Document, Entity, Event, Investigation, Relation
-from .accounts_audit import bfr_series
+from .accounts_audit import bfr_series, flows_series
 from .qualify import normalize
 
 
@@ -305,6 +305,60 @@ def working_capital(c: Context) -> dict:
     }
 
 
+# ---------------------------------------------------------------- 5 bis. argent public, distributions, financements
+def _eur(v) -> str:
+    return f"{v:,.0f} €".replace(",", " ")
+
+
+def money_flows(c: Context) -> dict:
+    """Subventions reçues, dividendes estimés, dividendes reçus des filiales et dépendance aux comptes courants,
+    à partir des comptes saisis INPI. Croisé avec les marchés publics déjà collectés pour l'argent public."""
+    root = c.root
+    inpi = ((root.data or {}).get("comptes_inpi") if root else None)
+    rows = flows_series((inpi or {}).get("bilans_saisis") or [])
+    constats = []
+    for r in rows[-5:]:
+        ex = r["exercice"]
+        if r.get("subventions_exploitation"):
+            constats.append({"texte": f"{ex} : subventions d'exploitation reçues {_eur(r['subventions_exploitation'])}"
+                             + (f" ({r['subventions_pct_ca']} % du CA)" if r.get("subventions_pct_ca") is not None else ""),
+                             "alerte": (r.get("subventions_pct_ca") or 0) >= 10 and r["subventions_exploitation"] >= 50_000})
+        if r.get("distribution_estimee"):
+            prev = r.get("resultat_precedent")
+            alerte = r["distribution_estimee"] >= 50_000 and ((prev is not None and (prev <= 0 or r["distribution_estimee"] > 1.1 * prev))
+                                                              or (r.get("resultat_net") or 0) < 0)
+            constats.append({"texte": f"{ex} : environ {_eur(r['distribution_estimee'])} sortis des capitaux propres (dividendes estimés)"
+                             + (f", bénéfice de l'exercice précédent {_eur(prev)}" if prev is not None else "")
+                             + (" — estimation indicative (capital modifié)" if r.get("distribution_indicative") else ""),
+                             "alerte": alerte})
+        if r.get("produits_participations"):
+            constats.append({"texte": f"{ex} : produits de participations {_eur(r['produits_participations'])} (dividendes remontés des filiales)"})
+        if r.get("dettes_financieres_diverses") and (r.get("dfd_pct_bilan") or 0) >= 15:
+            constats.append({"texte": f"{ex} : emprunts et dettes financières divers {_eur(r['dettes_financieres_diverses'])}, "
+                             f"{r['dfd_pct_bilan']} % du bilan (comptes courants d'associés notamment)",
+                             "alerte": r["dfd_pct_bilan"] >= 30 and r["dettes_financieres_diverses"] >= 100_000})
+    decp = (root.data or {}).get("decp") if root else None
+    if decp and decp.get("total"):
+        total = sum((x.get("total") or 0) for x in decp.get("par_nature") or [])
+        constats.append({"texte": f"Commande publique : {decp['total']} marché(s) public(s) en titulaire principal"
+                         + (f", {_eur(total)} au total" if total else "") + " (détail dans « Sources complémentaires »)"})
+    if rows:
+        statut = "alerte" if any(x.get("alerte") for x in constats) else "rien_signale"
+        resume = f"Subventions, distributions et comptes courants lus sur {len(rows)} exercice(s) (comptes saisis INPI)"
+    else:
+        statut = "partiel"
+        resume = ("Comptes détaillés indisponibles : RNE INPI non configuré, comptes confidentiels ou non saisis"
+                  if root and root.kind == "company" else "Sans objet pour une personne")
+    return {
+        "id": "flux", "titre": "Argent public, dividendes et financements des associés",
+        "statut": statut, "resume": resume, "constats": constats, "flux": rows[-5:],
+        "a_faire": ["Le financeur d'une subvention n'apparaît pas dans la liasse : lire l'annexe des comptes, les délibérations "
+                    "des collectivités et les fichiers d'aides publiques (aides à la presse, subventions aux associations).",
+                    "Dividendes : confirmer avec le procès-verbal d'approbation des comptes (affectation du résultat) déposé au greffe.",
+                    "Comptes courants : l'identité du prêteur figure parfois dans l'annexe (entreprises liées, parties liées)."],
+    }
+
+
 # ---------------------------------------------------------------- 6. sources complémentaires
 def other_sources(c: Context) -> dict:
     root = c.root
@@ -377,4 +431,4 @@ def build_leads(db: Session, inv: Investigation) -> list[dict]:
     if c.root and c.root.kind == "person":
         return [directors_track_record(c), procedures_and_takeovers(c), other_sources(c)]
     return [procedures_and_takeovers(c), nominations_timeline(c), accounts_filing(c), directors_track_record(c),
-            working_capital(c), other_sources(c)]
+            working_capital(c), money_flows(c), other_sources(c)]

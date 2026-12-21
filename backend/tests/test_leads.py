@@ -46,7 +46,7 @@ def test_leads_and_flags():
         ])
         db.commit()
         pistes = {p["id"]: p for p in build_leads(db, inv)}
-        assert len(pistes) == 6
+        assert len(pistes) == 7 and "flux" in pistes
         assert pistes["procedures"]["statut"] == "alerte" and pistes["procedures"]["reprises"][0]["societe_liee"] == "REPRISE SAS"
         assert pistes["nominations"]["statut"] == "alerte"
         assert pistes["dirigeants"]["statut"] == "alerte"

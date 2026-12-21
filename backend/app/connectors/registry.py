@@ -40,8 +40,6 @@ PLANNED = [
      "status": "prévu", "homepage": "https://www.journal-officiel.gouv.fr/balo/"},
     {"id": "rbe", "name": "Registre des bénéficiaires effectifs (INPI)", "access": "restreint",
      "status": "accès réservé par la loi (intérêt légitime)", "homepage": "https://data.inpi.fr"},
-    {"id": "hatvp", "name": "HATVP – répertoire des représentants d'intérêts", "access": "libre",
-     "status": "prévu", "homepage": "https://www.hatvp.fr/open-data/"},
     {"id": "infogreffe", "name": "Infogreffe (payant, contrat)", "access": "payant",
      "status": "non intégré", "homepage": "https://www.infogreffe.fr"},
 ]

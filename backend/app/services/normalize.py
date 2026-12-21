@@ -60,7 +60,10 @@ def address_signature(addr: str | None) -> str:
     a = normalize(addr)
     a = re.sub(r"\b(bis|ter|quater)\b", "", a)
     a = re.sub(r"[^a-z0-9 ]", " ", a)
-    return re.sub(r"\s+", " ", a).strip()
+    a = re.sub(r"\s+", " ", a).strip()
+    # Complément placé avant le numéro (« bureau 326 », « chez X », « bâtiment B ») : on garde à partir du numéro de voie
+    m = re.search(r"(?<![0-9])(\d{1,4} (?:[a-z]\s)?[a-z]{2,}.*\b\d{5}\b.*)$", a)
+    return m.group(1) if m and m.start() > 0 else a
 
 
 NON_DIFFUSIBLE = "[NON-DIFFUSIBLE]"
@@ -83,3 +86,28 @@ def to_float(value) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def latest_finances(fin) -> dict | None:
+    """Dernier exercice publié par l'Annuaire ({"2024": {"ca": …, "resultat_net": …}}) -> {"annee", "ca", "resultat_net"}."""
+    if not isinstance(fin, dict) or not fin:
+        return None
+    years = sorted((y for y in fin if str(y).isdigit() and isinstance(fin[y], dict)), reverse=True)
+    if not years:
+        return None
+    y = years[0]
+    return {"annee": int(y), "ca": fin[y].get("ca"), "resultat_net": fin[y].get("resultat_net")}
+
+
+def mandate_profile(company: dict) -> dict:
+    """Profil compact d'une société trouvée par une recherche (mandats d'une personne, voisins d'adresse) :
+    de quoi juger de son activité réelle sans la développer."""
+    siege = company.get("siege") or {}
+    return {
+        **{k: company.get(k) for k in ("date_creation", "etat_administratif", "date_fermeture", "nom_complet",
+                                       "nature_juridique", "activite_principale", "tranche_effectif_salarie",
+                                       "annee_tranche_effectif_salarie", "caractere_employeur")},
+        "siege_adresse": clean(siege.get("adresse")),
+        "latitude": clean(siege.get("latitude")), "longitude": clean(siege.get("longitude")),
+        "finances": latest_finances(company.get("finances")),
+    }

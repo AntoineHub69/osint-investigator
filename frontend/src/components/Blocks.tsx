@@ -4,6 +4,8 @@ import Link from "next/link";
 import { ExternalLink } from "lucide-react";
 import { SEVERITY, QUALIF, dateFr, api, apiFile } from "@/lib/api";
 
+const DOC_KIND: Record<string, string> = { mandat_public: "mandat électif", lobbying: "représentant d'intérêts" };
+
 export function SourceRefs({ ids, invId }: { ids?: string[]; invId: string }) {
   if (!ids?.length) return null;
   return (
@@ -124,7 +126,7 @@ export function DocumentsTable({ docs, invId, onChange }: { docs: any[]; invId: 
           {docs.map((d) => (
             <tr key={d.id}>
               <td className="td whitespace-nowrap tabular-nums">{dateFr(d.date)}</td>
-              <td className="td"><span className="badge bg-slate-100 text-slate-700">{d.kind}</span></td>
+              <td className="td"><span className="badge bg-slate-100 text-slate-700">{DOC_KIND[d.kind] || d.kind}</span></td>
               <td className="td">
                 {d.url ? (
                   <a href={d.url.startsWith(INPI_API) ? apiFile(`/api/investigations/${invId}/documents/${d.id}/pdf`) : d.url}

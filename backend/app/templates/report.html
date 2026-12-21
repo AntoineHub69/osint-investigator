@@ -300,6 +300,11 @@ elles ne constituent ni une procédure ni une condamnation. « faible » : nom e
 {% if p.series %}<table><tr><th>Exercice</th><th class="num">Chiffre d'affaires</th><th class="num">BFR</th><th class="num">BFR (j de CA)</th><th class="num">Dettes fiscales et sociales</th><th class="num">% du CA</th></tr>
 {% for x in p.series %}<tr><td>{{ x.exercice }}</td><td class="num">{{ x.chiffre_affaires|eur }}</td><td class="num">{{ x.bfr|eur }}</td><td class="num">{{ x.bfr_jours_ca if x.bfr_jours_ca is not none else 'n.c.' }}</td>
   <td class="num">{{ x.dettes_fiscales_sociales|eur }}</td><td class="num">{{ x.dfs_pct_ca|pct }}</td></tr>{% endfor %}</table>{% endif %}
+{% if p.flux %}<table><tr><th>Exercice</th><th class="num">Subventions d'exploitation</th><th class="num">% du CA</th><th class="num">Dividendes estimés</th><th class="num">Résultat N-1</th><th class="num">Dettes financières diverses</th><th class="num">% du bilan</th></tr>
+{% for x in p.flux %}<tr><td>{{ x.exercice }}</td><td class="num">{{ x.subventions_exploitation|eur }}</td><td class="num">{{ x.subventions_pct_ca|pct }}</td>
+  <td class="num">{{ x.distribution_estimee|eur }}{% if x.distribution_indicative %}*{% endif %}</td><td class="num">{{ x.resultat_precedent|eur }}</td>
+  <td class="num">{{ x.dettes_financieres_diverses|eur }}</td><td class="num">{{ x.dfd_pct_bilan|pct }}</td></tr>{% endfor %}</table>
+<p class="small muted">Dividendes estimés = capitaux propres N-1 + résultat N − capitaux propres N. * capital modifié la même année : estimation indicative.</p>{% endif %}
 {% if p.a_faire %}<p class="small"><b>Reste à vérifier :</b></p><ul class="small">{% for a in p.a_faire %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
 {% if p.liens %}<p class="small"><b>Accès directs :</b> {% for l in p.liens %}<a href="{{ l.url }}">{{ l.label }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
 </div>

@@ -106,10 +106,29 @@ def health(db: Session = Depends(get_db)):
 
 
 @router.get("/connectors")
-def connectors():
-    return {"connectors": [c.describe() for c in registry.ALL], "planned": registry.PLANNED,
+def connectors(db: Session = Depends(get_db)):
+    from ..services.referentials import all_status
+
+    return {"connectors": [c.describe() for c in registry.ALL], "planned": registry.PLANNED, "referentiels": all_status(db),
             "ai": {"configured": ai.llm_configured(), "model": ai.llm_model() if ai.llm_configured() else None,
                    "fallback": "Synthèse déterministe par règles"}}
+
+
+@router.get("/referentiels")
+def referentials(db: Session = Depends(get_db)):
+    from ..services.referentials import all_status
+
+    return all_status(db)
+
+
+@router.post("/referentiels/refresh", status_code=202)
+async def refresh_referentials(force: bool = False):
+    """Recharge les élus et les représentants d'intérêts en tâche de fond (sans effet s'ils ont moins de 30 jours,
+    sauf force=true). Appelé chaque jour par la surveillance planifiée."""
+    from ..services.referentials import start_background
+
+    start_background(force)
+    return {"lance": True, "force": force}
 
 
 @router.get("/search")

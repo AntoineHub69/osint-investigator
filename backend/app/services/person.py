@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Entity, Event, Investigation, Relation
-from .normalize import person_label, split_prenoms
+from .normalize import TRANCHES_EFFECTIFS, latest_finances, person_label, split_prenoms
 from .qualify import normalize
 
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
@@ -119,6 +119,22 @@ def _d(v) -> date | None:
         return None
 
 
+def activity_profile(data: dict, ident: dict) -> dict:
+    """Activité réelle d'une société : dernier CA et résultat publiés, tranche d'effectif, code NAF, forme.
+    « Sans activité apparente » = société active, dernier CA publié inférieur à 10 000 € et aucun salarié déclaré."""
+    fin = latest_finances(data.get("finances_resume")) or (data.get("profil_mandat") or {}).get("finances")
+    tranche = ident.get("tranche_effectif_salarie")
+    lo, hi, label = TRANCHES_EFFECTIFS.get(tranche or "", (None, None, None))
+    ca = (fin or {}).get("ca")
+    sans_salarie = tranche in (None, "", "NN", "00")
+    etat = ident.get("etat_administratif") or data.get("etat_administratif")
+    return {
+        "chiffre_affaires": ca, "resultat_net": (fin or {}).get("resultat_net"), "annee_comptes": (fin or {}).get("annee"),
+        "effectif": label, "activite_principale": ident.get("activite_principale"), "nature_juridique": ident.get("nature_juridique"),
+        "sans_activite_apparente": etat != "C" and ca is not None and ca < 10_000 and sans_salarie,
+    }
+
+
 def build_profile(db: Session, inv: Investigation, root: Entity) -> dict:
     """Fiche de la personne : chaque mandat qualifié (en cours ou passé, société active ou fermée,
     courte durée de vie, procédure collective), sanctions personnelles et risque d'homonymie."""
@@ -180,6 +196,7 @@ def build_profile(db: Session, inv: Investigation, root: Entity) -> dict:
                                                           "passé" if etat == "C" or not row.get("en_fonction_registre") else "en cours"),
             "a_confirmer": not row["identite_confirmee"],
         })
+        row.update(activity_profile(data, ident))
         row.pop("en_fonction_registre", None)
         mandats.append(row)
     mandats.sort(key=lambda m: (m["statut_mandat"] != "en cours", not m["identite_confirmee"],
@@ -193,6 +210,7 @@ def build_profile(db: Session, inv: Investigation, root: Entity) -> dict:
         "societes_fermees": sum(1 for m in mandats if m["etat_administratif"] == "C"),
         "courte_duree": sum(1 for m in mandats if m["courte_duree"]),
         "procedures_collectives": sum(1 for m in mandats if m["procedure_collective"]),
+        "sans_activite": sum(1 for m in mandats if m.get("sans_activite_apparente")),
     }
     sanctions = ((pdata.get("sanctions_bodacc") or {}).get("resultats")) or []
     homonymie = homonym_assessment(pdata, mandats)
@@ -200,7 +218,8 @@ def build_profile(db: Session, inv: Investigation, root: Entity) -> dict:
                          "naissance": birth_label(birth)},
             "mandats": mandats, "stats": stats, "sanctions_bodacc": sanctions, "homonymie": homonymie,
             "identites_homonymes": pdata.get("identites_homonymes") or [],
-            "participations": pdata.get("participations") or []}
+            "participations": pdata.get("participations") or [],
+            "mandats_electifs": pdata.get("mandats_electifs") or [], "hatvp_personnes": pdata.get("hatvp_personnes") or []}
 
 
 def homonym_assessment(pdata: dict, mandats: list[dict]) -> dict:

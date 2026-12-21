@@ -21,7 +21,8 @@ Statut au 13/12/2026. « Testé en réel » = appelé avec succès depuis l'envi
 | BOAMP (DILA, Opendatasoft) | Libre | Gratuit | Avis d'attribution (titulaires, acheteurs, lots, groupements) | Intégré, testé en réel |
 | BALO (DILA, via PISTE) | Compte gratuit | Gratuit | Annonces légales des sociétés cotées | Prévu |
 | Registre des bénéficiaires effectifs (INPI) | **Restreint** (intérêt légitime) | — | Bénéficiaires effectifs | Non accessible au public depuis 2024 |
-| HATVP – représentants d'intérêts (« H2A » interprété comme HATVP) | Libre (open data) | Gratuit | Lobbying déclaré | Prévu |
+| HATVP – répertoire des représentants d'intérêts | Libre (open data, vues fusionnées) | Gratuit | Organisations inscrites, clients déclarés, dirigeants et collaborateurs | Intégré, testé en réel le 20/12/2026 (site HATVP en maintenance : copie data.gouv.fr de juin 2025 utilisée, nouvel essai chaque jour) |
+| Répertoire national des élus (ministère de l'Intérieur, data.gouv.fr) | Libre | Gratuit | Tous les mandats en cours avec date de naissance complète | Intégré, testé en réel le 20/12/2026 (261 000 mandats) |
 
 ## Limites connues des offres gratuites
 
@@ -41,3 +42,7 @@ Statut au 13/12/2026. « Testé en réel » = appelé avec succès depuis l'envi
 - **Google Actualités RSS** : écarté, ses conditions interdisent l'usage autre que personnel.
 - **INSEE Sirene** : 30 requêtes/min.
 - **Judilibre** : décisions pseudonymisées pour les personnes physiques (recherche pertinente pour les sociétés).
+- **Répertoire national des élus** : chargé en base (environ 260 000 lignes, quelques dizaines de Mo). Les conseillers municipaux
+  sans fonction (environ 450 000 lignes de plus) ne sont chargés que si `ELUS_ALL_MUNICIPAL_COUNCILLORS=true`, pour ménager une base gratuite.
+- **HATVP** : aucune date de naissance publiée ; un rapprochement sur une personne est toujours présenté comme « homonymie possible ».
+  Seul le rapprochement par SIREN d'une société inscrite est certain.

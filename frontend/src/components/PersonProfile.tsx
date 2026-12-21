@@ -8,8 +8,10 @@ import { SourceRefs } from "@/components/Blocks";
 
 const FILTERS = [
   ["tous", "Tous"], ["en_cours", "En cours"], ["passes", "Passés"], ["fermees", "Sociétés fermées"],
-  ["courte", "Courte durée"], ["procedure", "Procédure collective"], ["a_confirmer", "À confirmer"],
+  ["courte", "Courte durée"], ["procedure", "Procédure collective"], ["sans_activite", "Sans activité apparente"], ["a_confirmer", "À confirmer"],
 ] as const;
+
+const eur = (v: number) => `${Math.round(v).toLocaleString("fr-FR")} €`;
 
 function years(days: number | null) {
   if (days === null || days === undefined) return null;
@@ -30,7 +32,7 @@ export default function PersonProfile({ profile, invId, press }: { profile: any;
   const shown = mandats.filter((m) =>
     filter === "tous" ? true : filter === "en_cours" ? m.statut_mandat === "en cours" : filter === "passes" ? m.statut_mandat !== "en cours"
       : filter === "fermees" ? m.etat_administratif === "C" : filter === "courte" ? m.courte_duree
-      : filter === "procedure" ? m.procedure_collective : m.a_confirmer);
+      : filter === "procedure" ? m.procedure_collective : filter === "sans_activite" ? m.sans_activite_apparente : m.a_confirmer);
 
   async function investigate(siren: string) {
     setLaunching(siren); setError(null);
@@ -63,13 +65,14 @@ export default function PersonProfile({ profile, invId, press }: { profile: any;
         </div>
       </div>
 
-      <section className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      <section className="grid grid-cols-2 gap-3 md:grid-cols-6">
         {[
           ["Mandats", st.mandats, `${st.en_cours ?? 0} en cours, ${st.passes ?? 0} passé(s)`],
           ["Confirmés au registre", st.confirmes, st.a_confirmer ? `${st.a_confirmer} à confirmer` : "nom, prénom, naissance"],
           ["Sociétés fermées", st.societes_fermees, ""],
           ["Courte durée", st.courte_duree, "fermées en moins de 3 ans"],
           ["Procédures collectives", st.procedures_collectives, ""],
+          ["Sans activité apparente", st.sans_activite, "CA < 10 000 €, aucun salarié"],
         ].map(([k, v, sub]) => (
           <div key={k as string} className="card p-4">
             <div className="text-xs text-slate-500">{k}</div>
@@ -94,7 +97,7 @@ export default function PersonProfile({ profile, invId, press }: { profile: any;
           <table className="w-full">
             <thead><tr>
               <th className="th">Société</th><th className="th">Fonction</th><th className="th">Mandat</th>
-              <th className="th">Vie de la société</th><th className="th">Alertes</th><th className="th">Source</th><th className="th"></th>
+              <th className="th">Vie de la société</th><th className="th">Activité</th><th className="th">Alertes</th><th className="th">Source</th><th className="th"></th>
             </tr></thead>
             <tbody>
               {shown.map((m) => (
@@ -117,8 +120,15 @@ export default function PersonProfile({ profile, invId, press }: { profile: any;
                     <div>Créée le {dateFr(m.date_creation)}{m.date_fermeture ? `, fermée le ${dateFr(m.date_fermeture)}` : ""}</div>
                     {m.duree_vie_jours !== null && m.duree_vie_jours !== undefined && <div className="text-slate-400">Durée de vie : {years(m.duree_vie_jours)}</div>}
                   </td>
+                  <td className="td text-xs text-slate-600">
+                    <div>{m.chiffre_affaires == null ? <span className="text-slate-400">CA non publié</span>
+                      : <>CA {eur(m.chiffre_affaires)}{m.annee_comptes ? ` (${m.annee_comptes})` : ""}</>}</div>
+                    {m.resultat_net != null && <div className="text-slate-400">Résultat {eur(m.resultat_net)}</div>}
+                    <div className="text-slate-400">{m.effectif || "Effectif non renseigné"}{m.activite_principale ? ` · NAF ${m.activite_principale}` : ""}</div>
+                  </td>
                   <td className="td text-xs">
                     <div className="flex flex-col gap-1">
+                      {m.sans_activite_apparente && <span className="badge bg-slate-700 text-white" title="Société active, CA publié inférieur à 10 000 €, aucun salarié déclaré">Sans activité apparente</span>}
                       {m.procedure_collective && (
                         <span className="badge bg-red-600 text-white" title={(m.procedures || []).map((p: any) => `${p.date} : ${p.nature}`).join("\n")}>
                           Procédure collective
@@ -130,7 +140,7 @@ export default function PersonProfile({ profile, invId, press }: { profile: any;
                         </a>
                       ))}
                       {m.courte_duree && <span className="badge bg-amber-500 text-white">Courte durée</span>}
-                      {!m.procedure_collective && !m.courte_duree && <span className="text-slate-400">—</span>}
+                      {!m.procedure_collective && !m.courte_duree && !m.sans_activite_apparente && <span className="text-slate-400">—</span>}
                     </div>
                   </td>
                   <td className="td text-xs text-slate-600">
@@ -146,7 +156,7 @@ export default function PersonProfile({ profile, invId, press }: { profile: any;
                   </td>
                 </tr>
               ))}
-              {!shown.length && <tr><td colSpan={7} className="td text-sm text-slate-500">Aucun mandat dans cette catégorie.</td></tr>}
+              {!shown.length && <tr><td colSpan={8} className="td text-sm text-slate-500">Aucun mandat dans cette catégorie.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -158,6 +168,28 @@ export default function PersonProfile({ profile, invId, press }: { profile: any;
 
       <Participations items={profile.participations || []} invId={invId} />
 
+      {(profile.mandats_electifs?.length > 0 || profile.hatvp_personnes?.length > 0) && (
+        <section className="card p-5">
+          <h2 className="mb-2 font-semibold">Fonctions publiques et influence</h2>
+          {profile.mandats_electifs?.length > 0 && (
+            <ul className="space-y-1 text-sm">
+              {profile.mandats_electifs.map((m: any, j: number) => (
+                <li key={j}><b>{m.mandat}</b>{m.fonction && m.mandat !== "Maire" ? ` (${m.fonction})` : ""}{m.territoire ? ` – ${m.territoire}` : ""}
+                  <span className="text-xs text-slate-500"> · depuis le {dateFr(m.debut_mandat)} · né(e) le {dateFr(m.date_naissance)}</span></li>
+              ))}
+              <li className="text-[11px] text-slate-400">Répertoire national des élus (ministère de l'Intérieur), rapproché sur le nom, le prénom et le mois de naissance.</li>
+            </ul>
+          )}
+          {profile.hatvp_personnes?.length > 0 && (
+            <ul className="mt-2 space-y-1 text-sm">
+              {profile.hatvp_personnes.map((h: any, j: number) => (
+                <li key={j}>{h.role === "dirigeant" ? "Dirigeant" : "Collaborateur"} de <b>{h.organisation}</b>, représentant d'intérêts{h.fonction ? ` (${h.fonction})` : ""}</li>
+              ))}
+              <li className="text-[11px] text-amber-700">Répertoire de la HATVP : rapprochement sur le nom et le prénom seulement (pas de date de naissance publiée), homonymie possible.</li>
+            </ul>
+          )}
+        </section>
+      )}
       <section className="card p-5">
         <h2 className="mb-2 flex items-center gap-2 font-semibold"><ShieldAlert className="h-4 w-4 text-red-600" /> Interdictions de gérer et faillites personnelles</h2>
         {(profile.sanctions_bodacc || []).length ? (
