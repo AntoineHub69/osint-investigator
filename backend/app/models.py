@@ -277,3 +277,40 @@ class LobbyistPerson(Base):
     organisation: Mapped[str] = mapped_column(String(300))
     siren: Mapped[str | None] = mapped_column(String(9))
     hatvp_id: Mapped[str | None] = mapped_column(String(40))
+
+
+class CompanySnapshot(Base):
+    """État d'une société relevé lors d'un passage (fin d'investigation ou vérification de surveillance).
+    Indépendant des investigations : l'historique survit à leur suppression ou à leur relance."""
+    __tablename__ = "company_snapshots"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    siren: Mapped[str] = mapped_column(String(9), index=True)
+    label: Mapped[str] = mapped_column(String(300))
+    origin: Mapped[str] = mapped_column(String(20))  # enquete | surveillance
+    investigation_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    taken_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    state: Mapped[dict] = mapped_column(JSONType, default=dict)
+
+
+class CompanyChange(Base):
+    """Ligne du journal des changements : différence entre deux passages sur une même société."""
+    __tablename__ = "company_changes"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    siren: Mapped[str] = mapped_column(String(9), index=True)
+    label: Mapped[str] = mapped_column(String(300))
+    origin: Mapped[str] = mapped_column(String(20))
+    investigation_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    snapshot_id: Mapped[str] = mapped_column(String(32))
+    previous_snapshot_id: Mapped[str | None] = mapped_column(String(32))
+    previous_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    # denomination | forme_juridique | activite | etat | siege | dirigeants | capital | procedure | radiation | depot_comptes
+    kind: Mapped[str] = mapped_column(String(30))
+    severity: Mapped[str] = mapped_column(String(10))
+    title: Mapped[str] = mapped_column(String(500))
+    detail: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(Text)
+    before: Mapped[dict | list | str | float | None] = mapped_column(JSONType, nullable=True)
+    after: Mapped[dict | list | str | float | None] = mapped_column(JSONType, nullable=True)
