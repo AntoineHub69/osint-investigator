@@ -115,9 +115,25 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 
 ## Surveillance
 - ✅ Entreprises suivies (page « Surveillance », bouton « Surveiller » sur une investigation)
-- ✅ Alertes : changement de dirigeants (arrivées et départs), cessation, procédure collective, conciliation, radiation, nouvelle annonce BODACC
+- ✅ Alertes : changement de dirigeants (arrivées et départs), capital, siège, dénomination, comptes déposés, cessation, procédure collective, conciliation, radiation, nouvelle annonce BODACC
 - ✅ Vérification quotidienne par GitHub Actions (gratuit, compatible avec la mise en veille de Render) et à la demande
 - 🟡 E-mails d'alerte : serveur SMTP à configurer (Brevo gratuit)
+
+
+## Historique et journal des changements (décembre 2026)
+- ✅ L'état de chaque société est conservé à chaque passage (fin d'investigation, sociétés liées comprises, et vérification de
+  surveillance) : dénomination, forme juridique, activité, état administratif, siège, dirigeants, dernier capital publié au BODACC,
+  procédures collectives, comptes déposés, radiations (tables `company_snapshots` et `company_changes`, indépendantes des investigations)
+- ✅ Chaque passage est comparé au dernier état connu, quelle que soit son origine : une vérification de surveillance détecte aussi ce
+  qui a changé depuis la dernière investigation, et inversement. Le premier passage sert de référence
+- ✅ Changements détectés : arrivée et départ de dirigeants, augmentation ou réduction de capital, transfert du siège (SIRET) ou
+  changement d'adresse, nouvelle procédure collective, nouveaux comptes déposés, radiation, cessation, dénomination, forme, activité
+- ✅ Pas de faux changement : un champ inconnu (source indisponible) n'est jamais comparé ; procédures, comptes et radiations ne sont
+  comparés qu'après une lecture complète du BODACC (la première vérification de surveillance lit tout l'historique)
+- ✅ Alertes : chaque changement d'une société surveillée devient une alerte (et un e-mail pour la surveillance)
+- ✅ Interface : onglet « Historique » d'une investigation (état connu, journal, changements des sociétés liées, passages) et page
+  « Changements » (journal global filtrable par SIREN, type et gravité). API : `/api/changes`, `/api/companies/{siren}/history`,
+  `/api/investigations/{id}/changes`
 
 
 ## Conflits d'intérêts et financements (décembre 2026)

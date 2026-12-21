@@ -1,4 +1,4 @@
-"""Surveillance : entreprises suivies, vérifications et alertes."""
+"""Surveillance : entreprises suivies, vérifications et alertes ; historique et journal des changements."""
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -7,7 +7,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Alert, Watch
+from ..models import Alert, CompanyChange, CompanySnapshot, Investigation, Watch
+from ..services import history
 from ..services import watch as svc
 
 router = APIRouter(prefix="/api")
@@ -103,6 +104,48 @@ def read_all(db: Session = Depends(get_db)):
     db.query(Alert).filter(Alert.read.is_(False)).update({"read": True})
     db.commit()
     return {"ok": True}
+
+
+@router.get("/changes")
+def list_changes(siren: str | None = None, kind: str | None = None, severity: str | None = None, limit: int = 200,
+                 db: Session = Depends(get_db)):
+    """Journal des changements de toutes les sociétés déjà passées en revue (investigations et surveillance)."""
+    q = select(CompanyChange).order_by(CompanyChange.detected_at.desc()).limit(max(1, min(limit, 1000)))
+    if siren:
+        q = q.where(CompanyChange.siren == siren)
+    if kind:
+        q = q.where(CompanyChange.kind == kind)
+    if severity:
+        q = q.where(CompanyChange.severity == severity)
+    watched = set(db.scalars(select(Watch.siren)))
+    return [{**history.change_out(c), "watched": c.siren in watched} for c in db.scalars(q)]
+
+
+@router.get("/companies/{siren}/history")
+def company_history(siren: str, db: Session = Depends(get_db)):
+    if not re.fullmatch(r"\d{9}", siren):
+        raise HTTPException(422, "SIREN invalide")
+    snaps = list(db.scalars(select(CompanySnapshot).where(CompanySnapshot.siren == siren)
+                            .order_by(CompanySnapshot.taken_at.desc()).limit(200)))
+    changes = list(db.scalars(select(CompanyChange).where(CompanyChange.siren == siren)
+                              .order_by(CompanyChange.detected_at.desc()).limit(500)))
+    ref, _ = history.reference_for(db, siren)
+    return {"siren": siren, "label": snaps[0].label if snaps else None,
+            "watched": db.scalar(select(Watch.id).where(Watch.siren == siren)) is not None,
+            "passages": len(snaps), "premier_passage": snaps[-1].taken_at if snaps else None,
+            "etat_connu": history.snapshot_out(CompanySnapshot(siren=siren, label="", origin="", state=ref))["state"] if ref else None,
+            "snapshots": [{k: v for k, v in history.snapshot_out(s).items() if k != "state"} for s in snaps],
+            "changes": [history.change_out(c) for c in changes]}
+
+
+@router.get("/investigations/{inv_id}/changes")
+def investigation_changes(inv_id: str, db: Session = Depends(get_db)):
+    """Historique de la société enquêtée et changements relevés par cette investigation sur les sociétés liées."""
+    inv = db.get(Investigation, inv_id) or _404()
+    out = company_history(inv.root_siren, db) if inv.root_siren else {"snapshots": [], "changes": [], "passages": 0}
+    linked = db.scalars(select(CompanyChange).where(CompanyChange.investigation_id == inv_id,
+                                                    CompanyChange.siren != (inv.root_siren or "")).order_by(CompanyChange.detected_at.desc()))
+    return {**out, "societes_liees": [history.change_out(c) for c in linked]}
 
 
 def _404():
