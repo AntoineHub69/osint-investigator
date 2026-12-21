@@ -25,8 +25,10 @@ export default function Surveillance() {
       <div>
         <h1 className="text-2xl font-semibold">Surveillance</h1>
         <p className="mt-1 text-sm text-slate-500">
-          Les entreprises suivies sont vérifiées chaque jour : changement de dirigeants, procédure collective, radiation, cessation et nouvelles annonces BODACC.
-          La première vérification enregistre l'état de référence ; les alertes portent sur les changements suivants.
+          Les entreprises suivies sont vérifiées chaque jour : dirigeants, capital, siège, dénomination, procédure collective, comptes déposés,
+          radiation, cessation et nouvelles annonces BODACC. Chaque vérification est comparée au dernier état connu de la société, y compris
+          celui relevé par une investigation ; sans passage antérieur, la première vérification sert de référence.
+          Tous les changements sont aussi inscrits au <Link className="underline" href="/changements">journal des changements</Link>.
         </p>
       </div>
       {msg && <div className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm">{msg}</div>}
