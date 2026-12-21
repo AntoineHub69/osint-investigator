@@ -307,12 +307,19 @@ def graph(inv_id: str, db: Session = Depends(get_db)):
         n["subtype"] = (
             "root" if e.is_root else
             "person" if e.kind == "person" else
-            "holding" if any(r.source_id == e.id and r.kind == "dirigeant_pm" for r in rels) else
+            "holding" if any(r.source_id == e.id and r.kind in ("dirigeant_pm", "participation") for r in rels) else
             "company"
         )
         n["naf"] = ident.get("activite_principale")
         nodes.append(n)
-    return {"nodes": nodes, "edges": [rel_out(r) for r in rels]}
+    from ..services.network import graph_extras
+
+    extras = graph_extras(ents, rels)
+    levels = extras["chains"]["niveaux"]
+    for n in nodes:
+        n["niveau_controle"] = levels.get(n["id"])
+    return {"nodes": nodes + extras["nodes"], "edges": [rel_out(r) for r in rels] + extras["edges"],
+            "chains": extras["chains"], "domiciliations": extras["domiciliations"]}
 
 
 @router.get("/investigations/{inv_id}/entities/{entity_id}")

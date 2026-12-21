@@ -1083,6 +1083,47 @@ class Investigator:
                 break
         return started
 
+    async def climb_holdings(self, starts: list[Entity]):
+        """Remonte les chaînes de holdings au-delà de la profondeur demandée.
+
+        À chaque niveau, les sociétés qui dirigent (dirigeant personne morale) une société de la chaîne sont
+        développées si la cascade ne l'a pas fait : identité, siège, dirigeants. Leurs propres dirigeants
+        personnes morales forment le niveau suivant. Plafonné en niveaux et en nombre de sociétés."""
+        max_levels, cap = self.settings.holding_max_levels, self.settings.holding_max_companies
+        if max_levels <= 0 or not starts:
+            return
+        frontier = {e.id for e in starts}
+        seen = set(frontier)
+        fetched, reached = 0, 0
+        for level in range(1, max_levels + 1):
+            parents = []
+            for r in self.db.scalars(select(Relation).where(Relation.investigation_id == self.inv.id,
+                                                            Relation.kind == "dirigeant_pm")):
+                if r.target_id in frontier and r.source_id not in seen:
+                    ent = self.db.get(Entity, r.source_id)
+                    if ent is not None and ent.kind == "company" and ent.siren:
+                        parents.append(ent)
+                        seen.add(ent.id)
+            if not parents:
+                break
+            reached = level
+            todo = [p for p in parents if not any((p.data or {}).get(k) for k in ("identite", "introuvable", "collecte_incomplete"))]
+            for p in todo:
+                if fetched >= cap or self.memory_tight() or len(self.entities) >= self.settings.max_entities:
+                    self.logline(f"Holdings : remontée arrêtée au niveau {level} (plafond atteint)", "warning")
+                    self.db.commit()
+                    return self.logline_holdings(reached, fetched)
+                await self.process_company(p.siren, p.depth)
+                fetched += 1
+            self.db.commit()
+            frontier = {p.id for p in parents}
+        self.logline_holdings(reached, fetched)
+
+    def logline_holdings(self, levels: int, fetched: int):
+        if levels:
+            self.logline(f"Holdings : chaîne de dirigeants personnes morales remontée sur {levels} niveau(x)"
+                         + (f", {fetched} holding(s) développée(s) au-delà de la cascade" if fetched else ""))
+
     async def scan_participations(self, companies: list[Entity], max_companies: int = 5):
         """Lit les derniers comptes déposés (PDF, INPI) de chaque société et relève les filiales et participations
         citées. Un SIREN cité, ou un nom identique à une société du registre, devient un lien « participation »."""
@@ -1293,6 +1334,7 @@ class Investigator:
         own = [self.entities[company_key(x)] for x in confirmed if company_key(x) in self.entities]
         own.sort(key=lambda e: (((e.data or {}).get("identite") or {}).get("etat_administratif") == "C",
                                 not str(((e.data or {}).get("identite") or {}).get("activite_principale") or "").startswith(("64", "70.10"))))
+        await self.safe("Remontée des holdings", self.climb_holdings(own), timeout=STEP_TIMEOUT * 4)
         root.data = {**root.data, "participations": await self.scan_participations(own)}
         self.store_lectures(root)
         self.db.commit()
@@ -1367,6 +1409,7 @@ class Investigator:
 
         started = await self.cascade()
         self.db.commit()
+        await self.safe("Remontée des holdings", self.climb_holdings([root]), timeout=STEP_TIMEOUT * 4)
         self.log_source_stats(started)
         self.set_progress(72)
         await self.complementary_checks(root)

@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
-from . import ai, financial
+from . import ai, financial, network
+from .accounts_audit import _by_year, bfr_series, flows_series
 from .normalize import TRANCHES_EFFECTIFS
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
@@ -29,6 +30,7 @@ QUALIF = {
     "sanction_h2a": "Sanction H2A (commissaire aux comptes)", "decision_h2a_sans_sanction": "Décision H2A sans sanction",
 }
 REL_LABEL = {"dirigeant": "Dirigeant", "dirigeant_pm": "Dirigeant personne morale", "ancien_dirigeant": "Ancien dirigeant",
+             "participation": "Filiale ou participation (comptes déposés)",
              "adresse_partagee": "Adresse partagée", "commissaire_aux_comptes": "Commissaire aux comptes", "actionnaire": "Actionnaire", "beneficiaire_effectif": "Bénéficiaire effectif"}
 
 
@@ -40,6 +42,43 @@ def _eur(v):
 
 def _pct(v):
     return "n.c." if v is None else f"{v:.1f} %"
+
+
+# Postes des comptes saisis (INPI) repris dans le rapport, dans l'ordre d'affichage
+POSTES_RAPPORT = [
+    ("chiffre_affaires", "Chiffre d'affaires"), ("resultat_net", "Résultat net"),
+    ("resultat_exceptionnel", "Résultat exceptionnel"), ("charges_exceptionnelles", "Charges exceptionnelles"),
+    ("produits_exceptionnels", "Produits exceptionnels"), ("capitaux_propres", "Capitaux propres"),
+    ("subventions_exploitation", "Subventions d'exploitation"), ("subventions_investissement", "Subventions d'investissement"),
+    ("distribution_estimee", "Distribution estimée (dividendes…)"), ("produits_participations", "Produits de participations"),
+    ("dettes_financieres_diverses", "Dettes financières diverses (comptes courants)"), ("bfr", "BFR d'exploitation"),
+    ("dettes_fiscales_sociales", "Dettes fiscales et sociales"), ("total_bilan", "Total du bilan"),
+]
+
+
+def accounts_table(saisis: list[dict], max_years: int = 6) -> dict | None:
+    """Postes des comptes déposés (liasse saisie par l'INPI), exercice par exercice, avec les estimations
+    de distributions et de BFR. Une ligne n'est affichée que si au moins un exercice la renseigne."""
+    if not saisis:
+        return None
+    years = _by_year(saisis)[-max_years:]
+    flows = {r["exercice"]: r for r in flows_series(saisis)}
+    bfr = {r["exercice"]: r for r in bfr_series(saisis)}
+    cols = []
+    for b in years:
+        ex = b.get("date_cloture")
+        p = dict(b.get("postes") or {})
+        p.setdefault("chiffre_affaires", p.get("total_produits_exploitation"))
+        f, w = flows.get(ex) or {}, bfr.get(ex) or {}
+        p["distribution_estimee"] = f.get("distribution_estimee")
+        p["bfr"] = w.get("bfr")
+        cols.append({"exercice": ex, "type_bilan": b.get("type_bilan"), "duree_mois": b.get("duree_mois"),
+                     "confidentialite": b.get("confidentialite"), "indicative": f.get("distribution_indicative"), "postes": p})
+    rows = [{"cle": k, "libelle": lib, "valeurs": [c["postes"].get(k) for c in cols]}
+            for k, lib in POSTES_RAPPORT if any(c["postes"].get(k) is not None for c in cols)]
+    return {"colonnes": cols, "lignes": rows,
+            "confidentialites": [c for c in cols if c["confidentialite"]],
+            "indicatives": any(c["indicative"] for c in cols)}
 
 
 env.filters["eur"] = _eur
@@ -113,16 +152,44 @@ def force_layout(node_ids: list[str], edges: list[tuple[str, str]], root_id: str
 
 
 EDGE_STYLE = {"dirigeant": ("#64748b", ""), "dirigeant_pm": ("#7c3aed", ""), "ancien_dirigeant": ("#9ca3af", "4,3"),
-              "adresse_partagee": ("#b45309", "2,3"), "commissaire_aux_comptes": ("#cbd5e1", "1,3")}
+              "participation": ("#0e7490", ""), "adresse_partagee": ("#b45309", "2,3"), "commissaire_aux_comptes": ("#cbd5e1", "1,3"),
+              "domiciliation": ("#d97706", "1,2")}
 
 
-def graph_svg(ents: list[Entity], rels: list[Relation], width=1000, height=540, limit: int = 90) -> str:
+class _AddressNode:
+    """Nœud « adresse de siège commune » ajouté à la cartographie du rapport."""
+    kind = "address"
+    is_root = False
+    depth = 1
+    risk_score = 0
+    data = None
+
+    def __init__(self, gid: str, label: str):
+        self.id, self.label = gid, label
+
+
+class _Link:
+    def __init__(self, source_id: str, target_id: str, kind: str):
+        self.source_id, self.target_id, self.kind = source_id, target_id, kind
+
+
+def graph_svg(ents: list[Entity], rels: list[Relation], width=1000, height=500, limit: int = 90,
+              domiciliations: list[dict] | None = None) -> str:
     """Cartographie vectorielle du réseau (page paysage du rapport)."""
     root = next((e for e in ents if e.is_root), None)
     if not root:
         return ""
     show = select_graph_nodes(ents, rels, limit)
     ids = {e.id for e in show}
+    rels = list(rels)
+    # Adresses de siège communes : un losange relié aux sociétés affichées qui y sont domiciliées
+    for g in (domiciliations or []):
+        members = [s_["id"] for s_ in g["societes"] if s_["id"] in ids]
+        if len(members) >= 2:
+            show.append(_AddressNode(g["id"], g["adresse"]))
+            ids.add(g["id"])
+            rels += [_Link(m, g["id"], "domiciliation") for m in members]
+    holdings = {r.source_id for r in rels if r.kind in ("dirigeant_pm", "participation")}
     edges = [r for r in rels if r.source_id in ids and r.target_id in ids and r.source_id != r.target_id]
     pos = force_layout([e.id for e in show], [(r.source_id, r.target_id) for r in edges], root.id, width, height)
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">']
@@ -133,8 +200,14 @@ def graph_svg(ents: list[Entity], rels: list[Relation], width=1000, height=540, 
                      + (f' stroke-dasharray="{dash}"' if dash else "") + "/>")
     for e in show:
         x, y = pos[e.id]
+        if e.kind == "address":
+            label = _esc((e.label or "")[:38])
+            parts.append(f'<polygon points="{x:.0f},{y - 7:.0f} {x + 7:.0f},{y:.0f} {x:.0f},{y + 7:.0f} {x - 7:.0f},{y:.0f}" fill="#d97706"/>'
+                         f'<text x="{x:.0f}" y="{y + 15:.0f}" font-size="6.5" text-anchor="middle" fill="#92400e">{label}</text>')
+            continue
         ceased = ((e.data or {}).get("identite") or {}).get("etat_administratif") == "C" or (e.data or {}).get("etat_administratif") == "C"
-        fill = "#0f172a" if e.is_root else ("#2563eb" if e.kind == "person" else ("#94a3b8" if ceased else "#0d9488"))
+        fill = "#0f172a" if e.is_root else ("#2563eb" if e.kind == "person" else ("#94a3b8" if ceased else
+                                                                                  "#7c3aed" if e.id in holdings else "#0d9488"))
         if (e.risk_score or 0) >= 30:
             fill = "#dc2626"
         r = 12 if e.is_root else (6 if e.depth >= 2 else 8)
@@ -180,6 +253,11 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
     persons.sort(key=lambda x: (x["entity"].depth, -len(x["mandats"])))
 
     ctx = ai.build_context(db, inv)
+    chains = network.control_chains(ents, rels)
+    doms = network.shared_domiciliations(ents, rels)
+    rdata = (root.data or {}) if root else {}
+    mandats_publics = sorted((d for d in docs if d.kind == "mandat_public"), key=lambda d: (d.data or {}).get("entite") or "")
+    lobbying = sorted((d for d in docs if d.kind == "lobbying"), key=lambda d: (d.homonym_risk != "faible", d.title or ""))
     tranche = TRANCHES_EFFECTIFS.get(ident.get("tranche_effectif_salarie") or "")
     return {
         "inv": inv,
@@ -210,7 +288,15 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         "pistes": __import__("app.services.leads", fromlist=["build_leads"]).build_leads(db, inv),
         "sources": sources,
         "ref": ref,
-        "graph_svg": graph_svg(ents, rels),
+        "graph_svg": graph_svg(ents, rels, domiciliations=doms),
+        "chains": chains,
+        "domiciliations": doms,
+        "mandats_publics": mandats_publics,
+        "lobbying": lobbying,
+        "comptes": accounts_table((rdata.get("comptes_inpi") or {}).get("bilans_saisis") or []),
+        "audit_documents": rdata.get("audit_documents") or [],
+        "participations": [p for p in rdata.get("participations") or [] if p.get("statut") == "lu"],
+        "boamp": rdata.get("boamp"),
         "graph_shown": min(len(ents), 90),
         "graph_total": len(ents),
         "benchmark": (root.data or {}).get("benchmark") if root else None,

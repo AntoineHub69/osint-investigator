@@ -90,6 +90,7 @@ export const REL_LABEL: Record<string, string> = {
   ancien_dirigeant: "Ancien dirigeant",
   participation: "Filiale ou participation (comptes déposés)",
   adresse_partagee: "Adresse partagée",
+  domiciliation: "Même adresse de siège",
   commissaire_aux_comptes: "Commissaire aux comptes",
   actionnaire: "Actionnaire",
   beneficiaire_effectif: "Bénéficiaire effectif",

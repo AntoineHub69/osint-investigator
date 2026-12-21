@@ -195,6 +195,29 @@
 {% else %}
 <p>Aucun compte annuel public disponible dans le jeu ouvert INPI/BCE (comptes confidentiels, non déposés, ou entreprise non soumise).</p>
 {% endif %}
+{% if comptes and comptes.lignes %}
+<h3>Postes des comptes déposés (liasse saisie par l'INPI)</h3>
+<table>
+  <thead><tr><th>Poste</th>{% for c in comptes.colonnes %}<th class="num">{{ (c.exercice or '')[:10] }}{% if c.type_bilan in ('S', 'AS') %}<br><span class="muted small">simplifié</span>{% endif %}{% if c.duree_mois and c.duree_mois != 12 %}<br><span class="muted small">{{ c.duree_mois|int }} mois</span>{% endif %}</th>{% endfor %}</tr></thead>
+  {% for l in comptes.lignes %}<tr><td>{{ l.libelle }}</td>{% for v in l.valeurs %}<td class="num">{{ v|eur }}</td>{% endfor %}</tr>{% endfor %}
+</table>
+<p class="small muted">Distribution estimée = capitaux propres N-1 + résultat N − capitaux propres N (hors subventions d'investissement et provisions
+  réglementées) : dividendes le plus souvent, mais aussi réduction de capital ou imputation de pertes. Calculée seulement entre deux exercices
+  consécutifs de 12 mois.{% if comptes.indicatives %} Le capital ou les primes ont varié sur au moins un exercice : estimation indicative.{% endif %}
+  Le BFR n'est calculable que sur une liasse normale.</p>
+{% for c in comptes.confidentialites %}<p class="small" style="color:#92400e">Exercice {{ c.exercice }} : {{ c.confidentialite }}.</p>{% endfor %}
+{% endif %}
+{% if audit_documents %}
+<h3>Lecture des comptes déposés (PDF)</h3>
+<table><tr><th>Exercice</th><th>Document</th><th>Rapport du commissaire aux comptes</th><th>Éléments relevés</th></tr>
+{% for a in audit_documents %}{% set m = a.marqueurs or {} %}
+<tr><td>{{ a.date_cloture }}</td>
+  <td class="small">{{ a.pages_total }} p. · {{ 'lu par OCR' if a.lecture_ocr else ('texte lisible' if a.texte_exploitable else 'numérisé, non lisible') }} <span class="ref">{{ refs([a.source_id]) }}</span></td>
+  <td class="small">{% if not a.texte_exploitable %}non vérifiable{% elif m.rapport_cac %}présent{% if m.refus %}, <b class="bad">refus de certifier</b>{% elif m.reserve %}, <b class="bad">avec réserve(s)</b>{% elif m.certification_sans_reserve %}, certification sans réserve{% endif %}{% if not (m.signature or a.signature_numerique) %} (signature non détectée){% endif %}{% else %}non trouvé{% endif %}</td>
+  <td class="small">{% set found = [] %}{% if m.continuite %}{% set _ = found.append("incertitude sur la continuité d'exploitation") %}{% endif %}{% if m.dons %}{% set _ = found.append('dons, mécénat ou abandons de créances') %}{% endif %}{% if m.conventions %}{% set _ = found.append('conventions réglementées') %}{% endif %}{% if m.comptes_courants %}{% set _ = found.append("comptes courants d'associés") %}{% endif %}{{ found|join(', ') or '—' }}</td></tr>
+{% endfor %}</table>
+<p class="small muted">Recherche automatique dans le texte : une absence de mention n'est jamais une preuve.</p>
+{% endif %}
 
 <section class="carto">
 <h2>5. Cartographie des relations</h2>
@@ -202,9 +225,46 @@
 <p class="legend"><span style="color:#0f172a">■ entreprise cible</span><span style="color:#0d9488">■ société active</span><span style="color:#94a3b8">■ société cessée</span>
   <span style="color:#2563eb">● personne</span><span style="color:#dc2626">■● score de risque ≥ 30</span>
   <span style="color:#64748b">— dirigeant</span><span style="color:#7c3aed">— dirigeant personne morale</span><span style="color:#9ca3af">- - ancien dirigeant</span>
-  <span style="color:#b45309">·· adresse partagée</span><span style="color:#94a3b8">·· commissaire aux comptes</span></p>
+  <span style="color:#7c3aed">■ holding (dirige ou détient une société)</span><span style="color:#0e7490">— participation (comptes déposés)</span>
+  <span style="color:#b45309">·· adresse partagée</span><span style="color:#d97706">◆ adresse de siège commune au réseau</span><span style="color:#94a3b8">·· commissaire aux comptes</span></p>
 <p class="small muted">{{ graph_shown }} entités affichées sur {{ graph_total }} (les plus proches de la cible, puis les plus risquées et les plus connectées). La cartographie interactive complète est disponible dans l'application.</p>
 </section>
+<h3>Chaînes de contrôle (holdings et filiales)</h3>
+{% if not chains.amont and not chains.aval %}<p class="small">Aucune holding (société dirigeante personne morale) ni participation relevée dans les sources consultées.</p>
+{% else %}
+<p class="small muted">Holdings remontées par les dirigeants personnes morales, au-delà de la profondeur de la cascade ; filiales par les
+  participations citées dans les comptes déposés. Le registre ne publie pas la répartition du capital : une présidence ne prouve pas une
+  détention majoritaire.</p>
+{% if chains.amont %}<p><b>Au-dessus {{ 'de la cible' if root and root.kind != 'person' else 'des sociétés de la personne' }} : {{ chains.niveaux_amont }} niveau(x).</b></p>
+<table><tr><th style="width:22%">Départ</th><th>Chaîne (du bas vers le haut)</th><th style="width:24%">Personne(s) à la tête</th></tr>
+{% for c in chains.amont[:25] %}<tr><td>{{ c.depart.label }}</td>
+  <td class="small">{% for e in c.etapes %}← {{ e.label }}{% if e.siren %} <span class="muted">({{ e.siren }})</span>{% endif %}{% if e.role %} — {{ e.role }}{% endif %}{% if e.etat == 'C' %} <span class="muted">[cessée]</span>{% endif %}<br>{% endfor %}{% if c.boucle %}<b class="bad">Boucle de contrôle</b> : la chaîne revient sur une société déjà rencontrée.{% endif %}</td>
+  <td class="small">{% for p in c.personnes_tete %}{{ p.label }}{% if p.role %} ({{ p.role }}){% endif %}{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">non publiée</span>{% endfor %}</td></tr>{% endfor %}
+</table>{% endif %}
+{% if chains.aval %}<p><b>Au-dessous : {{ chains.niveaux_aval }} niveau(x).</b></p>
+<table><tr><th style="width:22%">Départ</th><th>Chaîne (du haut vers le bas)</th></tr>
+{% for c in chains.aval[:25] %}<tr><td>{{ c.depart.label }}</td>
+  <td class="small">{% for e in c.etapes %}→ {{ e.label }}{% if e.siren %} <span class="muted">({{ e.siren }})</span>{% endif %} <span class="muted">— {% if e.lien == 'participation' %}{{ e.role or e.lien_libelle }}{% else %}{{ e.lien_libelle }}{% if e.role %}, {{ e.role }}{% endif %}{% endif %}</span><br>{% endfor %}{% if c.boucle %}<b class="bad">Boucle de contrôle</b>{% endif %}</td></tr>{% endfor %}
+</table>{% endif %}
+{% endif %}
+
+<h3>Adresses de siège partagées dans le réseau</h3>
+{% if not domiciliations %}<p class="small">Aucune adresse de siège commune à plusieurs sociétés du réseau (cible, holdings, filiales, sociétés des dirigeants).</p>
+{% else %}
+<table><tr><th style="width:28%">Adresse</th><th>Sociétés du réseau</th><th style="width:26%">Lecture</th></tr>
+{% for g in domiciliations[:20] %}<tr><td>{{ g.adresse }}</td>
+  <td class="small">{% for x in g.societes %}{{ x.label }}{% if x.siren %} <span class="muted">({{ x.siren }})</span>{% endif %}{% if x.est_cible %} <b>— cible</b>{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+  <td class="small">{% if g.centre_de_domiciliation %}Centre de domiciliation{% if g.domiciliataire %} ({{ g.domiciliataire|join(', ') }}){% endif %} : adresse commune banale en soi.{% else %}Pas de domiciliataire identifié : sociétés hébergées au même lieu.{% endif %}
+    {% if g.dirigeants_communs %}<br>Dirigeant(s) commun(s) : {% for d in g.dirigeants_communs %}{{ d.label }} ({{ d.societes|length }} sociétés){% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+    {% if g.cible and g.voisines_hors_reseau %}<br><span class="muted">{{ g.voisines_hors_reseau }} autre(s) société(s) à cette adresse hors réseau.</span>{% endif %}</td></tr>{% endfor %}
+</table>{% endif %}
+
+{% if participations %}<h3>Filiales et participations citées dans les comptes déposés</h3>
+<table><tr><th>Société</th><th>Exercice lu</th><th>Filiale ou participation citée</th></tr>
+{% for it in participations %}<tr><td>{{ it.societe }}<br><span class="muted small">{{ it.siren }}</span></td><td>{{ it.exercice or '' }} <span class="ref">{{ refs([it.source_id]) }}</span></td>
+  <td class="small">{% for x in it.participations %}{{ x.societe }}{% if x.siren %} ({{ x.siren }}){% endif %} <span class="muted">— {{ x.via }}</span>{% if not loop.last %}<br>{% endif %}{% else %}aucune participation identifiable{% endfor %}</td></tr>{% endfor %}
+</table>{% endif %}
+
 <h3>Sociétés liées</h3>
 <table>
   <tr><th>Société</th><th>SIREN</th><th>Niveau</th><th>État</th><th class="num">Score</th><th>Lien</th></tr>
@@ -257,6 +317,24 @@
   <td class="small">{{ d.natures|join(', ') or 'voir la décision' }} — {{ (d.extrait or d.resume)[:300] }}</td><td>{{ d.homonymie }}</td></tr>{% endfor %}
 </table>{% endif %}
 {% if not h2a.cac_identifies %}<p class="small muted">Aucun commissaire aux comptes n'est déclaré au registre pour la ou les sociétés ciblées : seuls la personne ou la société enquêtée et ses dirigeants ont été recherchés.</p>{% endif %}
+{% endif %}
+<h3>Mandats électifs et représentation d'intérêts</h3>
+{% if not mandats_publics and not lobbying %}<p class="small">Aucune personne du dossier n'est titulaire d'un mandat électif en cours
+  (Répertoire national des élus, rapprochement par nom, prénom et mois de naissance) et aucune société ni personne n'apparaît au répertoire
+  des représentants d'intérêts de la HATVP, sous réserve que ces référentiels aient été chargés (voir le journal de l'investigation).</p>
+{% else %}
+{% if mandats_publics %}<table><tr><th style="width:26%">Personne</th><th>Mandat électif en cours</th><th style="width:30%">Détail</th></tr>
+{% for d in mandats_publics %}<tr><td>{{ (d.data or {}).get('entite') or (by_id[d.entity_id].label if d.entity_id in by_id else '') }}</td>
+  <td class="small">{{ d.title.split(' : ', 1)[-1] }} <span class="ref">{{ refs([d.source_id]) }}</span></td><td class="small">{{ d.excerpt }}</td></tr>{% endfor %}
+</table>
+<p class="small muted">Rapprochement sur le nom, le prénom et la date de naissance publiés par le ministère de l'Intérieur : identité très probable.
+  Croiser avec les marchés publics et subventions de la collectivité concernée.</p>{% endif %}
+{% if lobbying %}<table><tr><th style="width:30%">Société ou personne</th><th>Inscription au répertoire de la HATVP</th><th style="width:12%">Homonymie</th></tr>
+{% for d in lobbying %}<tr><td>{{ (d.data or {}).get('entite') or (by_id[d.entity_id].label if d.entity_id in by_id else '') }}</td>
+  <td class="small">{{ d.title }}<br><span class="muted">{{ d.excerpt }}</span> <span class="ref">{{ refs([d.source_id]) }}</span></td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}
+</table>
+<p class="small muted">Les sociétés sont rapprochées par SIREN. Les personnes le sont par nom et prénom seulement (la HATVP ne publie pas de date
+  de naissance) : homonymie possible.</p>{% endif %}
 {% endif %}
 {% if docs_judiciaires %}<h3>Décisions de justice</h3>
 <table><tr><th>Date</th><th>Décision</th><th>Qualification</th><th>Homonymie</th></tr>
