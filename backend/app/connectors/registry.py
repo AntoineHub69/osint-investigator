@@ -4,6 +4,7 @@ from .base import Connector
 from .boamp import BoampConnector
 from .bodacc import BodaccConnector
 from .decp import DecpConnector
+from .h2a import H2aSanctionsConnector
 from .inpi import InpiRneConnector
 from .insee import InseeSireneConnector
 from .judilibre import JudilibreConnector
@@ -25,8 +26,9 @@ decp = DecpConnector()
 amf = AmfSanctionsConnector()
 gels = GelsAvoirsConnector()
 boamp = BoampConnector()
+h2a = H2aSanctionsConnector()
 
-ALL: list[Connector] = [annuaire, bodacc, ratios, decp, boamp, amf, gels, insee, inpi, google_news, gdelt, judilibre, pappers]
+ALL: list[Connector] = [annuaire, bodacc, ratios, decp, boamp, amf, gels, h2a, insee, inpi, google_news, gdelt, judilibre, pappers]
 
 # Sources identifiées mais pas encore intégrées (statut transparent dans l'interface).
 PLANNED = [
