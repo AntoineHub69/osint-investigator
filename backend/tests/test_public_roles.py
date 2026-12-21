@@ -46,6 +46,35 @@ def test_parse_hatvp_fused_rows():
     assert sorted((p["role"], p["nom"]) for p in people) == [("collaborateur", "PETIT"), ("collaborateur", "ROUX"), ("dirigeant", "LEROY")]
 
 
+def test_hatvp_reader_semicolon_file_from_hatvp_site(tmp_path):
+    """Le zip du site de la HATVP est séparé par « ; » (la copie data.gouv.fr par « , ») et contient des
+    champs multilignes et très longs : les deux doivent être lus."""
+    import zipfile
+
+    head = ("representants_id;adresse;denomination;identifiant_national;type_identifiant_national;label_categorie_organisation;"
+            "denomination_client;identifiant_national_client;type_identifiant_national_client;"
+            "fonction_dirigeant;nom_dirigeant;prenom_dirigeant;fonction_collaborateur;nom_collaborateur;prenom_collaborateur\n")
+    long_text = "x" * 200_000
+    body = (f'0;"SUNROCK\n1 AVENUE D\'ISLANDE {long_text}";SUNROCK;497632109;SIREN;Société commerciale;;;;Gérant;DRUON;Damien;;;\n'
+            '1;"2 rue de Paris";CABINET, CONSEIL;552100554;SIREN;Société de conseil;CLIENTE SA;732829320;SIREN;Président;LEROY;Anne;;;\n')
+    z = tmp_path / "Vues_Fusionnees.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("Vues_Fusionnees/1_informations_generales.csv", "\ufeff" + head + body)
+    with refs._open_hatvp_csv(str(z)) as f:
+        orgs, people = refs.parse_hatvp_rows(refs.hatvp_reader(f))
+    assert {o["siren"] for o in orgs if not o["client_de"]} == {"497632109", "552100554"}
+    assert [o["denomination"] for o in orgs if o["client_de"]] == ["CLIENTE SA"]
+    assert {p["nom"] for p in people} == {"DRUON", "LEROY"}
+
+    gz = tmp_path / "copie.csv.gz"
+    import gzip
+    with gzip.open(gz, "wt", encoding="utf-8") as g:
+        g.write(",representants_id,denomination,identifiant_national,type_identifiant_national\n0,7,CABINET,552100554,SIREN\n")
+    with refs._open_hatvp_csv(str(gz)) as f:
+        orgs, _ = refs.parse_hatvp_rows(refs.hatvp_reader(f))
+    assert orgs[0]["siren"] == "552100554"
+
+
 def _person(pid, label, **data):
     return Entity(id=pid, investigation_id="i", kind="person", key=pid, label=label, source_ids=["s"], data=data)
 

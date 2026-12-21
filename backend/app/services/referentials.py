@@ -228,6 +228,17 @@ def parse_hatvp_rows(rows) -> tuple[list[dict], list[dict]]:
     return list(orgs.values()), list(people.values())
 
 
+def hatvp_reader(f) -> csv.DictReader:
+    """Lecteur du CSV « informations générales ». Le fichier publié sur le site de la HATVP est séparé par « ; »,
+    la copie de data.gouv.fr par « , » : le séparateur est lu sur la ligne d'en-tête. Certains champs (adresses,
+    listes de clients) dépassent la limite par défaut du module csv."""
+    csv.field_size_limit(16 * 1024 * 1024)
+    header = f.readline()
+    delimiter = ";" if header.count(";") > header.count(",") else ","
+    fields = next(csv.reader([header], delimiter=delimiter))
+    return csv.DictReader(f, fieldnames=[x.strip() for x in fields], delimiter=delimiter)
+
+
 def _open_hatvp_csv(path: str):
     """Fichier téléchargé -> flux texte du CSV « informations générales » (zip de la HATVP ou copie gzip de data.gouv.fr)."""
     import gzip
@@ -269,7 +280,7 @@ async def refresh_hatvp(db: Session) -> dict:
             try:
                 await download_to_file(res["url"], path, headers={"Accept": "*/*"}, max_bytes=500_000_000)
                 with _open_hatvp_csv(path) as f:
-                    orgs, people = parse_hatvp_rows(csv.DictReader(f))
+                    orgs, people = parse_hatvp_rows(hatvp_reader(f))
                 if not orgs:
                     raise RuntimeError("aucune organisation reconnue (format modifié ?)")
                 used = res
@@ -290,8 +301,10 @@ async def refresh_hatvp(db: Session) -> dict:
     ref.status, ref.rows, ref.loaded_at, ref.source_url = "ok", inscrits, datetime.now(timezone.utc), HATVP_PAGE
     ref.details = {"organisations": inscrits, "clients": len(orgs) - inscrits, "personnes": len(people),
                    "fichier": used["url"], "date_fichier": (used.get("last_modified") or "")[:10] or None,
-                   "avertissement": ("site de la HATVP indisponible : copie data.gouv.fr du " + (used.get("last_modified") or "")[:10])
-                   if used is copy and fresh else None}
+                   "avertissement": ("fichier du site de la HATVP illisible ou indisponible, copie data.gouv.fr du "
+                                     + (used.get("last_modified") or "")[:10] + " utilisée (nouvel essai demain)")
+                   if used is copy and fresh else None,
+                   "erreur_source_directe": "; ".join(errors)[:300] or None}
     db.commit()
     return {"organisations": inscrits, "personnes": len(people)}
 
