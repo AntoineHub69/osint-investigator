@@ -4,6 +4,7 @@ from .base import Connector
 from .boamp import BoampConnector
 from .bodacc import BodaccConnector
 from .decp import DecpConnector
+from .eu_sanctions import EuSanctionsConnector
 from .h2a import H2aSanctionsConnector
 from .inpi import InpiRneConnector
 from .insee import InseeSireneConnector
@@ -25,17 +26,19 @@ pappers = PappersConnector()
 decp = DecpConnector()
 amf = AmfSanctionsConnector()
 gels = GelsAvoirsConnector()
+eu_sanctions = EuSanctionsConnector()
 boamp = BoampConnector()
 h2a = H2aSanctionsConnector()
 
-ALL: list[Connector] = [annuaire, bodacc, ratios, decp, boamp, amf, gels, h2a, insee, inpi, google_news, gdelt, judilibre, pappers]
+ALL: list[Connector] = [annuaire, bodacc, ratios, decp, boamp, amf, gels, eu_sanctions, h2a, insee, inpi, google_news, gdelt, judilibre, pappers]
 
 # Sources identifiées mais pas encore intégrées (statut transparent dans l'interface).
 PLANNED = [
     {"id": "legifrance", "name": "Légifrance (PISTE)", "access": "compte_gratuit",
      "status": "prévu", "homepage": "https://piste.gouv.fr"},
     {"id": "acpr", "name": "ACPR – décisions de la Commission des sanctions", "access": "libre",
-     "status": "consultation manuelle (site protégé contre les accès automatisés)", "homepage": "https://acpr.banque-france.fr"},
+     "status": "consultation manuelle (site protégé contre les accès automatisés) : listée dans l'onglet Sanctions de chaque investigation",
+     "homepage": "https://acpr.banque-france.fr/fr/sanctions"},
     {"id": "balo", "name": "BALO – annonces légales des sociétés cotées (DILA, PISTE)", "access": "compte_gratuit",
      "status": "prévu", "homepage": "https://www.journal-officiel.gouv.fr/balo/"},
     {"id": "rbe", "name": "Registre des bénéficiaires effectifs (INPI)", "access": "restreint",

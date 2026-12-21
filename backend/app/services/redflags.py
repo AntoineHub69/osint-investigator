@@ -59,6 +59,7 @@ RULES_DOC = {
     "REPRISE_ACTIFS_SOCIETE_LIEE": "Fonds ou actifs repris (plan de cession, vente de fonds) par une société du même réseau.",
     "NOMINATIONS_AVANT_PROCEDURE": "Changement de dirigeants dans les 6 mois précédant une procédure collective.",
     "GEL_AVOIRS": "Société ou personne du réseau inscrite au registre national des gels des avoirs (DG Trésor).",
+    "SANCTION_UE": "Société ou personne du réseau inscrite sur la liste consolidée des sanctions financières de l'Union européenne.",
     "SANCTION_AMF": "Société ou personne du réseau visée par une décision de la Commission des sanctions de l'AMF ou une transaction homologuée.",
     "SANCTION_H2A": "Commissaire aux comptes, dirigeant ou société du dossier cité dans une décision de sanction de la H2A (ex-H3C).",
     "SOCIETES_EPHEMERES_DIRIGEANT": "Personne ayant dirigé au moins 2 sociétés fermées moins de 3 ans après leur création.",
@@ -375,6 +376,15 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
                    + "Toute mise à disposition de fonds à une personne gelée est interdite.",
                    ent, [{"titre": d.title, "url": d.url, "motifs": (d.excerpt or "")[:300],
                           "fondements": (d.data or {}).get("fondements")}], [d.source_id])
+        elif d.qualification == "sanction_ue":
+            dd = d.data or {}
+            fb.add("SANCTION_UE", "sanctions", "critical" if sure else "high", 0.9 if sure else 0.5,
+                   f"Sanction de l'UE : {ent.label if ent else d.title} (liste consolidée, réf. {dd.get('ref')})",
+                   ("Date de naissance concordante : correspondance très probable. " if sure and is_person else
+                    "Correspondance sur le nom uniquement : vérifier l'identité (date et lieu de naissance, nationalité, alias). ")
+                   + "Gel des fonds et interdiction de mise à disposition de fonds ou de ressources économiques dans toute l'UE.",
+                   ent, [{"titre": d.title, "url": d.url, "programmes": dd.get("programmes"), "naissances": dd.get("naissances"),
+                          "nationalites": dd.get("nationalites")}], [d.source_id])
         elif (d.qualification or "").startswith(("sanction_h2a", "decision_h2a")):
             if d.qualification != "sanction_h2a":
                 continue  # mise hors de cause, sursis à statuer : information, pas un signal

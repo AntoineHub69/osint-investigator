@@ -15,7 +15,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 ## B. Connecteurs
 - ✅ Annuaire des entreprises · ✅ BODACC · ✅ Ratios INPI/BCE · ✅ GDELT presse · ✅ Google Actualités (presse française, plusieurs années)
 - 🟡 INSEE Sirene · 🟡 INPI RNE · 🟡 Judilibre · ✅ architecture d'extension (Pappers prêt, désactivé)
-- ✅ AMF (sanctions et transactions) · ✅ Registre national des gels des avoirs · ✅ DECP (marchés publics)
+- ✅ AMF (sanctions et transactions) · ✅ Registre national des gels des avoirs · ✅ Sanctions financières de l'UE (liste consolidée) · ✅ DECP (marchés publics)
 - ✅ BOAMP (avis d'attribution) · ❌ ACPR (site fermé aux accès automatisés : lien direct) · 🟡 BALO (compte PISTE) · ⏳ Légifrance · ✅ HATVP (répertoire des représentants d'intérêts) · ✅ Répertoire national des élus · ❌ Bénéficiaires effectifs (accès réservé par la loi)
 
 ## C. Investigation en cascade
@@ -104,7 +104,11 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
   est citée, « moyenne » pour un nom plus long (filiale) ou une personne (l'AMF ne publie pas la date de naissance)
 - ✅ Registre national des gels des avoirs (DG Trésor, open data) : correspondance exacte du nom, puis contrôle du prénom
   et du mois de naissance ; une date divergente écarte l'homonyme
-- ✅ Red flags `SANCTION_AMF` et `GEL_AVOIRS`, documents « sanction » dans la bibliothèque
+- ✅ Liste consolidée des sanctions financières de l'UE : dénomination exacte (hors forme juridique) pour les sociétés,
+  nom + prénom sur chaque alias pour les personnes, date de naissance divergente = homonyme écarté, concordante = risque faible
+- ✅ Onglet « Sanctions » : bilan source par source (interrogée, inaccessible, à consulter, non configurée), ce que chaque
+  liste couvre et ne couvre pas, et l'avertissement « un résultat vide ne prouve pas l'absence de sanction » (repris dans le PDF)
+- ✅ Red flags `SANCTION_AMF`, `GEL_AVOIRS` et `SANCTION_UE`, documents « sanction » dans la bibliothèque
 
 ## Comparaison de deux investigations
 - ✅ Page « Comparer » : sociétés communes (SIREN), personnes communes (nom + prénom + mois de naissance),

@@ -397,19 +397,20 @@ def other_sources(c: Context) -> dict:
                          + (" — homonymie possible, à vérifier" if d.homonym_risk != "faible" else ""),
                          "url": d.url, "date": str(d.date) if d.date else None, "alerte": True})
     if screened and not sanctions:
-        constats.append({"texte": "Aucune correspondance dans les sanctions AMF ni dans le registre des gels des avoirs "
-                         "(entreprise, sociétés liées et dirigeants criblés automatiquement)"})
+        constats.append({"texte": "Aucune correspondance dans les sanctions AMF, le registre des gels des avoirs ni la liste "
+                         "consolidée des sanctions de l'UE (entreprise, sociétés liées et dirigeants criblés automatiquement). "
+                         "Cela ne prouve pas l'absence de sanction : voir l'onglet Sanctions pour ce que ces listes ne couvrent pas."})
     statut = "alerte" if sanctions else ("rien_signale" if decp or screened else "partiel")
     return {
         "id": "sources", "titre": "Sources complémentaires : marchés publics, sanctions, gels des avoirs",
         "statut": statut,
-        "resume": ("Marchés publics (DECP), sanctions AMF et gels des avoirs vérifiés automatiquement"
+        "resume": ("Marchés publics (DECP), sanctions AMF, gels des avoirs et sanctions de l'UE vérifiés automatiquement"
                    if screened else "Marchés publics vérifiés automatiquement (DECP) ; sanctions et gels des avoirs à consulter"),
         "constats": constats,
         "a_faire": [("Lire les décisions citées pour confirmer l'identité des personnes visées." if sanctions else
-                     "Relancer l'investigation pour cribler automatiquement les sanctions AMF et les gels des avoirs." if not screened else
+                     "Relancer l'investigation pour cribler automatiquement les sanctions AMF, les gels des avoirs et les sanctions de l'UE." if not screened else
                      "Aucune action : criblage automatique sans résultat."),
-                    "Sanctions de l'ACPR (banque, assurance) : consultation manuelle pour l'instant.",
+                    "Sanctions de l'ACPR (banque, assurance, paiement, crypto-actifs) : consultation manuelle, le site refuse les accès automatisés.",
                     "Les groupements sont couverts par le BOAMP (recherche par nom : vérifier qu'il s'agit bien de la même société)."],
         "liens": [
             {"label": "Recherche de la personne (Annuaire des entreprises)",
@@ -420,7 +421,8 @@ def other_sources(c: Context) -> dict:
             {"label": "Marchés publics (DECP)", "url": f"https://data.economie.gouv.fr/explore/dataset/decp-v3-marches-valides/table/?q={siren}"},
             {"label": "AMF (rubrique Sanctions et transactions)", "url": "https://www.amf-france.org/fr"},
             {"label": "BOAMP (avis de marchés)", "url": f"https://www.boamp.fr/pages/recherche/?q={(root.label if root else '')}"},
-            {"label": "ACPR (rubrique Commission des sanctions)", "url": "https://acpr.banque-france.fr/"},
+            {"label": "ACPR (rubrique Commission des sanctions)", "url": "https://acpr.banque-france.fr/fr/sanctions"},
+            {"label": "Carte des sanctions de l'UE", "url": "https://www.sanctionsmap.eu/"},
             {"label": "Registre des gels des avoirs", "url": "https://gels-avoirs.dgtresor.gouv.fr/"},
         ],
     }
