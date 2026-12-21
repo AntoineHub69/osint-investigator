@@ -258,6 +258,21 @@
 </table>{% endif %}
 {% if not h2a.cac_identifies %}<p class="small muted">Aucun commissaire aux comptes n'est déclaré au registre pour la ou les sociétés ciblées : seuls la personne ou la société enquêtée et ses dirigeants ont été recherchés.</p>{% endif %}
 {% endif %}
+{% if commande %}<h3>Marchés publics (DECP)</h3>
+<p class="small muted">{{ commande.societes_interrogees }} société(s) interrogée(s) comme titulaire ou co-titulaire dans les données essentielles de la commande publique ;
+{{ commande.acheteurs|length }} acheteur(s) public(s) identifié(s) et croisé(s) avec leurs élus. Montant à la notification (pour un accord-cadre, souvent le maximum prévu).
+{% if commande.societes_en_echec %}{{ commande.societes_en_echec }} société(s) non vérifiée(s) : source indisponible.{% endif %}</p>
+<table><tr><th>Société</th><th>Lien</th><th>Marchés</th><th>Montant</th><th>Principaux acheteurs</th></tr>
+{% for s in commande.societes %}<tr><td>{{ s.label }} <span class="ref">{{ refs([s.source_id]) }}</span></td><td class="small">{{ s.lien }}</td><td>{{ s.total }}</td>
+  <td>{{ "{:,.0f} €".format(s.montant_total or 0).replace(",", " ") if s.total else "—" }}</td>
+  <td class="small">{% for b in s.acheteurs %}{{ b.nom or b.siren }} ({{ b.n }}){% if not loop.last %}, {% endif %}{% endfor %}</td></tr>{% endfor %}
+</table>
+{% for s in commande.societes if s.marches %}<p class="small"><b>{{ s.label }}</b> : marchés les plus récents</p>
+<table><tr><th>Date</th><th>Acheteur</th><th>Objet</th><th>Montant</th></tr>
+{% for m in s.marches %}<tr><td>{{ m.datenotification }}</td><td class="small">{{ m.acheteur_nom or m.acheteur_id }}</td><td class="small">{{ (m.objet or '')[:180] }}{% if m.role == 'co-titulaire' %} (co-titulaire){% endif %}</td>
+  <td>{{ "{:,.0f} €".format(m.montant).replace(",", " ") if m.montant else "—" }}</td></tr>{% endfor %}
+</table>{% endfor %}
+{% endif %}
 {% if docs_judiciaires %}<h3>Décisions de justice</h3>
 <table><tr><th>Date</th><th>Décision</th><th>Qualification</th><th>Homonymie</th></tr>
 {% for d in docs_judiciaires %}<tr><td>{{ d.date }}</td><td><a href="{{ d.url }}">{{ d.title }}</a></td><td>{{ qualif.get(d.qualification, d.qualification) }}</td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}

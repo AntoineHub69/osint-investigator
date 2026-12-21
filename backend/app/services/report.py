@@ -215,11 +215,25 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         "graph_total": len(ents),
         "benchmark": (root.data or {}).get("benchmark") if root else None,
         "h2a": (root.data or {}).get("h2a") if root else None,
+        "commande": contracts_context(root, by_id),
         "sanctions": sorted((d for d in docs if d.kind == "sanction"), key=lambda d: (d.homonym_risk != "faible", str(d.date or "")))[:30],
         "generated_at": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"),
         "counts": {"companies": sum(1 for e in ents if e.kind == "company"), "persons": sum(1 for e in ents if e.kind == "person"),
                    "relations": len(rels), "sources": len(sources)},
     }
+
+
+def contracts_context(root, by_id: dict) -> dict | None:
+    """Marchés publics de la cible et des sociétés liées (DECP), avec leurs principaux acheteurs."""
+    summary = (root.data or {}).get("commande_publique") if root else None
+    if not summary:
+        return None
+    rows = []
+    for s in summary.get("societes") or []:
+        e = by_id.get(s["entity_id"])
+        decp = ((e.data or {}).get("decp") if e else None) or {}
+        rows.append({**s, "acheteurs": (decp.get("principaux_acheteurs") or [])[:4], "marches": (decp.get("marches") or [])[:8]})
+    return {**summary, "societes": rows}
 
 
 def render_html(db: Session, inv: Investigation) -> str:

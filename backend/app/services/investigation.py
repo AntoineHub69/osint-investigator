@@ -86,13 +86,8 @@ class Investigator:
         log.info("[%s] %s", self.inv.id[:8], message)
 
     async def complementary_checks(self, root: Entity):
-        """Vérifications ciblées : marchés publics (DECP) et sanctions personnelles des dirigeants (BODACC)."""
-        res = await self.safe("Marchés publics (DECP)", registry.decp.marches(root.siren), timeout=60) if root.siren else None
-        if res:
-            sid = self.record(res)
-            root.data = {**root.data, "decp": {**res.data, "source_id": sid}}
-            if res.data["total"]:
-                self.logline(f"Marchés publics : {res.data['total']} marché(s) attribué(s) en tant que titulaire")
+        """Vérifications ciblées : sanctions personnelles des dirigeants (BODACC). Les marchés publics sont lus plus tard
+        (public_contracts), une fois les élus identifiés."""
         # Dirigeants personnes physiques de la racine en priorité, puis des sociétés liées (12 au plus)
         rels = list(self.db.scalars(select(Relation).where(Relation.investigation_id == self.inv.id,
                                                            Relation.kind.in_(("dirigeant", "ancien_dirigeant")))))
@@ -653,6 +648,18 @@ class Investigator:
         except Exception as exc:  # ne doit jamais faire échouer l'investigation
             self.db.rollback()
             self.logline(f"Croisement élus / représentants d'intérêts impossible ({type(exc).__name__}: {exc})", "error")
+
+    async def public_contracts(self, root: Entity):
+        """Marchés publics de la cible et des sociétés de ses dirigeants, acheteurs identifiés (rapprochement avec les élus)."""
+        from . import public_contracts
+
+        try:
+            public_contracts.log_summary(self, await public_contracts.collect(self, root))
+            self.db.commit()
+        except Exception as exc:  # ne doit jamais faire échouer l'investigation
+            self.db.rollback()
+            log.exception("commande publique")
+            self.logline(f"Marchés publics (DECP) impossibles à lire ({type(exc).__name__}: {exc})", "error")
 
     async def press_and_judicial(self, root: Entity):
         if root.kind == "person":
@@ -1309,6 +1316,7 @@ class Investigator:
             self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
         await self.h2a_check(root)
         self.public_roles(root)
+        await self.public_contracts(root)
         await self.press_and_judicial(root)
         self.set_progress(85)
 
@@ -1380,6 +1388,7 @@ class Investigator:
             self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
         await self.h2a_check(root)
         self.public_roles(root)
+        await self.public_contracts(root)
         try:
             from .benchmark import benchmark_entity
             bench = await asyncio.wait_for(benchmark_entity(self.db, root), 90)

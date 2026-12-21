@@ -18,6 +18,7 @@ Statut au 13/12/2026. « Testé en réel » = appelé avec succès depuis l'envi
 | Légifrance (PISTE) | Compte gratuit | Gratuit | Textes, JORF | Prévu |
 | AMF – Commission des sanctions et transactions | Libre (liste JSON du site) | Gratuit | Sanctions et transactions | Intégré, testé en réel |
 | ACPR – Commission des sanctions | Libre (site) | Gratuit | Sanctions bancaires et assurance | Consultation manuelle : le site refuse les accès automatisés (protection Akamai), lien direct dans les pistes |
+| DECP – données essentielles de la commande publique (data.economie.gouv.fr) | Libre | Gratuit | Marchés attribués (titulaires et co-titulaires, acheteur, objet, montant, date, procédure) ; jeu 2024 à jour et historique 2019-2023 | Intégré, testé en réel |
 | BOAMP (DILA, Opendatasoft) | Libre | Gratuit | Avis d'attribution (titulaires, acheteurs, lots, groupements) | Intégré, testé en réel |
 | BALO (DILA, via PISTE) | Compte gratuit | Gratuit | Annonces légales des sociétés cotées | Prévu |
 | Registre des bénéficiaires effectifs (INPI) | **Restreint** (intérêt légitime) | — | Bénéficiaires effectifs | Non accessible au public depuis 2024 |
