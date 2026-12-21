@@ -85,7 +85,13 @@ def logout():
 @router.get("/auth/me")
 def me(request: Request):
     u = auth.current_user(request)
-    return {"auth_enabled": auth.users_exist(), "user": user_out(u) if u else None}
+    from ..config import get_settings
+
+    s = get_settings()
+    return {"auth_enabled": auth.users_exist(), "user": user_out(u) if u else None,
+            # diagnostic sans secret : les variables ADMIN_EMAIL / ADMIN_PASSWORD sont-elles lues par l'API ?
+            "admin_configure": bool(s.admin_email and s.admin_password),
+            "admin_password_trop_court": bool(s.admin_password) and len(s.admin_password) < 10}
 
 
 @router.post("/auth/password")
