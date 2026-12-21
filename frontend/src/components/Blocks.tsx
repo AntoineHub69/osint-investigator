@@ -138,7 +138,7 @@ export function DocumentsTable({ docs, invId, onChange }: { docs: any[]; invId: 
                 <SourceRefs ids={d.source_id ? [d.source_id] : []} invId={invId} />
               </td>
               <td className="td text-xs">
-                <span className={`badge ${d.qualification === "mention_mediatique" ? "bg-amber-50 text-amber-800" : d.qualification?.includes("condamnation") || ["procedure_collective", "sanction_administrative", "gel_avoirs"].includes(d.qualification) ? "bg-red-50 text-red-700" : "bg-slate-50 text-slate-600"}`}>
+                <span className={`badge ${d.qualification === "mention_mediatique" ? "bg-amber-50 text-amber-800" : d.qualification?.includes("condamnation") || ["procedure_collective", "sanction_administrative", "gel_avoirs", "sanction_h2a"].includes(d.qualification) ? "bg-red-50 text-red-700" : "bg-slate-50 text-slate-600"}`}>
                   {QUALIF[d.qualification] || d.qualification || "—"}
                 </span>
               </td>

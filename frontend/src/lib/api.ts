@@ -80,6 +80,8 @@ export const QUALIF: Record<string, string> = {
   sanction_administrative: "Sanction AMF",
   transaction_homologuee: "Transaction AMF",
   gel_avoirs: "Gel des avoirs",
+  sanction_h2a: "Sanction H2A",
+  decision_h2a_sans_sanction: "Décision H2A sans sanction",
 };
 
 export const REL_LABEL: Record<string, string> = {

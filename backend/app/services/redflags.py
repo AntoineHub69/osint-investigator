@@ -60,6 +60,7 @@ RULES_DOC = {
     "NOMINATIONS_AVANT_PROCEDURE": "Changement de dirigeants dans les 6 mois précédant une procédure collective.",
     "GEL_AVOIRS": "Société ou personne du réseau inscrite au registre national des gels des avoirs (DG Trésor).",
     "SANCTION_AMF": "Société ou personne du réseau visée par une décision de la Commission des sanctions de l'AMF ou une transaction homologuée.",
+    "SANCTION_H2A": "Commissaire aux comptes, dirigeant ou société du dossier cité dans une décision de sanction de la H2A (ex-H3C).",
     "SOCIETES_EPHEMERES_DIRIGEANT": "Personne ayant dirigé au moins 2 sociétés fermées moins de 3 ans après leur création.",
     "DETTES_FISCALES_SOCIALES": "Dettes fiscales et sociales en forte hausse ou élevées au regard du chiffre d'affaires.",
     "SUBVENTIONS_ELEVEES": "Subventions d'exploitation reçues (liasse) d'au moins 50 000 € et 10 % du chiffre d'affaires.",
@@ -374,6 +375,15 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
                    + "Toute mise à disposition de fonds à une personne gelée est interdite.",
                    ent, [{"titre": d.title, "url": d.url, "motifs": (d.excerpt or "")[:300],
                           "fondements": (d.data or {}).get("fondements")}], [d.source_id])
+        elif (d.qualification or "").startswith(("sanction_h2a", "decision_h2a")):
+            if d.qualification != "sanction_h2a":
+                continue  # mise hors de cause, sursis à statuer : information, pas un signal
+            role = (d.data or {}).get("role") or ""
+            fb.add("SANCTION_H2A", "sanctions", "medium" if is_person or not sure else "high", 0.4 if is_person or not sure else 0.8,
+                   f"Sanction H2A : {ent.label if ent else d.title} ({role})" if role else f"Sanction H2A : {d.title}",
+                   (d.excerpt or "") + (" — Nom cité sans date de naissance : homonymie possible, lire la décision." if is_person else ""),
+                   ent, [{"titre": d.title, "url": d.url, "date": str(d.date), "decision_pdf": (d.data or {}).get("pdf")}],
+                   [d.source_id])
         else:
             fb.add("SANCTION_AMF", "sanctions", "high" if sure and not is_person else "medium", 0.8 if sure else 0.4,
                    f"{d.title}",

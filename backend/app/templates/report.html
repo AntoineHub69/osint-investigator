@@ -243,6 +243,21 @@
 {% for d in sanctions %}<tr><td>{{ d.date or '' }}</td><td><a href="{{ d.url }}">{{ d.title }}</a><br><span class="small muted">{{ d.publisher }}</span> <span class="ref">{{ refs([d.source_id]) }}</span></td>
   <td class="small">{{ qualif.get(d.qualification, d.qualification) }} — {{ (d.excerpt or '')[:300] }}</td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}
 </table>{% endif %}
+{% if h2a %}<h3>Sanctions des commissaires aux comptes (H2A, ex-H3C)</h3>
+<p class="small"><b>Périmètre :</b> la H2A ne sanctionne que les commissaires aux comptes et les sociétés de commissariat aux comptes.
+{{ h2a.couverture.avertissement }}</p>
+{% if h2a.statut != 'ok' %}<p class="small"><b>Source inaccessible lors de l'investigation.</b> {{ h2a.erreur }}</p>
+<ul class="small">{% for l in h2a.liens_manuels or [] %}<li><a href="{{ l.url }}">{{ l.label }}</a></li>{% endfor %}</ul>
+{% else %}<p class="small muted">{{ h2a.decisions_total }} décisions publiées examinées ({{ h2a.periode.debut }} – {{ h2a.periode.fin }}), dont {{ h2a.anonymes }} anonymisées, impossibles à rattacher à un nom.</p>{% endif %}
+<table><tr><th>Nom recherché</th><th>Rôle dans le dossier</th><th>Résultat</th></tr>
+{% for c in h2a.cibles %}<tr><td>{{ c.label }}</td><td class="small">{{ c.role }}</td><td class="small">{% if h2a.statut != 'ok' %}non vérifié — <a href="{{ c.recherche_url }}">recherche H2A</a>{% elif c.correspondances %}{{ c.correspondances }} décision(s) citant ce nom{% else %}aucune décision publiée à ce nom (ne vaut pas absence de condamnation){% endif %}</td></tr>{% endfor %}
+</table>
+{% if h2a.correspondances %}<table><tr><th>Date</th><th>Décision</th><th>Nature</th><th>Homonymie</th></tr>
+{% for d in h2a.correspondances %}<tr><td>{{ d.date_decision or d.date_publication }}</td><td><a href="{{ d.url }}">{{ d.titre }}</a><br><span class="small muted">{{ d.instance }} {{ d.reference or '' }}{% if d.pdf %} · <a href="{{ d.pdf }}">PDF</a>{% endif %}</span></td>
+  <td class="small">{{ d.natures|join(', ') or 'voir la décision' }} — {{ (d.extrait or d.resume)[:300] }}</td><td>{{ d.homonymie }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% if not h2a.cac_identifies %}<p class="small muted">Aucun commissaire aux comptes n'est déclaré au registre pour la ou les sociétés ciblées : seuls la personne ou la société enquêtée et ses dirigeants ont été recherchés.</p>{% endif %}
+{% endif %}
 {% if docs_judiciaires %}<h3>Décisions de justice</h3>
 <table><tr><th>Date</th><th>Décision</th><th>Qualification</th><th>Homonymie</th></tr>
 {% for d in docs_judiciaires %}<tr><td>{{ d.date }}</td><td><a href="{{ d.url }}">{{ d.title }}</a></td><td>{{ qualif.get(d.qualification, d.qualification) }}</td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}
@@ -324,7 +339,7 @@ elles ne constituent ni une procédure ni une condamnation. « faible » : nom e
   <li>Extrait Kbis et statuts à jour (greffe / RNE).</li>
   <li>Comptes annuels complets et rapports du commissaire aux comptes (INPI, compte gratuit).</li>
   <li>Registre des bénéficiaires effectifs : accès réservé aux personnes justifiant d'un intérêt légitime.</li>
-  <li>Sanctions : AMF et gels des avoirs criblés automatiquement (voir section 7) ; ACPR et interdictions de gérer (FNIG, accès restreint) à vérifier manuellement.</li>
+  <li>Sanctions : AMF, gels des avoirs et décisions H2A (commissaires aux comptes uniquement) criblés automatiquement (voir section 7) ; ACPR et interdictions de gérer (FNIG, accès restreint) à vérifier manuellement.</li>
   <li>Vérification d'identité des personnes citées (homonymes) avant toute conclusion.</li>
 </ul>
 
