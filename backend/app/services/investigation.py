@@ -74,6 +74,8 @@ class Investigator:
         self.lectures: dict[str, dict] = {}
         self.ocr_deadline: float | None = None
         self.ocr_budget_hit = False
+        # Historique : annonces BODACC réduites aux champs comparés, par SIREN, avec l'étendue de la lecture
+        self.history_bodacc: dict[str, tuple[list[dict], str]] = {}
 
     # ------------------------------------------------------------------ utilitaires
     def logline(self, message: str, level: str = "info"):
@@ -435,6 +437,11 @@ class Investigator:
         if not res:
             return
         sid = self.record(res)
+        if ent.siren:
+            self.history_bodacc[ent.siren] = ([
+                {"id": a.get("id"), "date": a.get("date"), "famille": a.get("famille"), "famille_lib": a.get("famille_lib"),
+                 "jugement": {"nature": (a.get("jugement") or {}).get("nature")}, "url": a.get("url"), "capital": a.get("capital"),
+                 "date_cloture_comptes": a.get("date_cloture_comptes")} for a in res.data], "complet" if full else "procedures")
         gouvernance = []
         for a in res.data:
             when = to_date(a.get("date"))
@@ -1188,6 +1195,37 @@ class Investigator:
         self.db.commit()
         return report
 
+    def record_history(self):
+        """Conserve l'état de chaque société collectée et inscrit au journal les changements depuis le passage précédent."""
+        from . import history
+
+        root_changes, total, companies = [], 0, 0
+        try:
+            for ent in list(self.entities.values()):
+                if ent.kind != "company" or not ent.siren or not (ent.data or {}).get("identite"):
+                    continue
+                annonces, scope = self.history_bodacc.get(ent.siren, (None, "complet"))
+                state = history.state_from_entity(ent.data, annonces, scope)
+                if not state:
+                    continue
+                changes = history.record(self.db, ent.siren, state, "enquete", self.inv.id, label=ent.label)
+                companies += 1
+                total += len(changes)
+                if ent.is_root:
+                    root_changes = changes
+            self.db.commit()
+        except Exception as exc:  # l'historique ne doit jamais faire échouer l'investigation
+            self.db.rollback()
+            self.logline(f"Historique des changements impossible ({type(exc).__name__}: {exc})", "warning")
+            return
+        if root_changes:
+            prev = root_changes[0].previous_at
+            self.logline(f"Changements depuis le passage du {prev.strftime('%d/%m/%Y') if prev else '?'} : "
+                         + " ; ".join(c.title for c in root_changes[:6]) + (" ; …" if len(root_changes) > 6 else ""), "warning")
+        self.logline(f"Historique : état de {companies} société(s) enregistré, {total} changement(s) détecté(s) "
+                     "depuis les passages précédents")
+        self.history_bodacc.clear()
+
     # ------------------------------------------------------------------ investigation sur une personne
     async def run_person(self):
         """Racine = personne physique. Mandats au RNE (via l'Annuaire), mandats passés publiés au BODACC,
@@ -1315,6 +1353,7 @@ class Investigator:
         await self.h2a_check(root)
         self.public_roles(root)
         await self.press_and_judicial(root)
+        self.record_history()
         self.set_progress(85)
 
         flags = detect_red_flags(self.db, inv)
@@ -1406,6 +1445,7 @@ class Investigator:
                 self.db.commit()
 
         await self.press_and_judicial(root)
+        self.record_history()
         self.set_progress(85)
 
         flags = detect_red_flags(self.db, inv)

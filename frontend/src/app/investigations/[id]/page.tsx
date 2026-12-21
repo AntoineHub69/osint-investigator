@@ -17,6 +17,7 @@ import PressPanel from "@/components/PressPanel";
 import H2aPanel from "@/components/H2aPanel";
 import SanctionsPanel from "@/components/SanctionsPanel";
 import ActsPanel from "@/components/ActsPanel";
+import ChangesPanel from "@/components/ChangesPanel";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
 const BODACC_LIB: Record<string, string> = {
@@ -28,7 +29,7 @@ const BODACC_LIB: Record<string, string> = {
 const TABS = [
   ["synthese", "Synthèse"], ["redflags", "Red flags"], ["carto", "Cartographie"], ["finances", "Finances"],
   ["personnes", "Dirigeants"], ["societes", "Sociétés liées"], ["timeline", "Chronologie"],
-  ["presse", "Presse et web"], ["sanctions", "Sanctions"], ["h2a", "Auditeurs (H2A)"], ["actes", "Actes"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
+  ["presse", "Presse et web"], ["sanctions", "Sanctions"], ["h2a", "Auditeurs (H2A)"], ["actes", "Actes"], ["historique", "Historique"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
 ] as const;
 
 export default function Page({ params }: { params: Promise<{ id: string }> }) {
@@ -64,6 +65,7 @@ function InvestigationPage({ id }: { id: string }) {
   const { data: sources } = useSWR<any[]>(tab === "sources" ? key("sources") : null, fetcher);
   const { data: press } = useSWR<any>(tab === "presse" ? key("press") : null, fetcher);
   const { data: hyp } = useSWR<any>(tab === "synthese" ? key("hypotheses") : null, fetcher);
+  const { data: changes } = useSWR<any>(tab === "historique" ? key("changes") : null, fetcher);
   const onSelect = useCallback((eid: string) => router.push(`/investigations/${id}/entities/${eid}`), [id, router]);
   const setTab = (t: string) => router.replace(`/investigations/${id}?tab=${t}`, { scroll: false });
 
@@ -73,7 +75,7 @@ function InvestigationPage({ id }: { id: string }) {
   const isPerson = root?.kind === "person";
   const profile = root?.data?.profil_personne;
   const tabs = isPerson
-    ? TABS.filter(([k]) => k !== "finances").map(([k, l]) => [k, k === "personnes" ? "Codirigeants" : k === "societes" ? "Sociétés" : k === "synthese" ? "Fiche personne" : l] as const)
+    ? TABS.filter(([k]) => k !== "finances" && k !== "historique").map(([k, l]) => [k, k === "personnes" ? "Codirigeants" : k === "societes" ? "Sociétés" : k === "synthese" ? "Fiche personne" : l] as const)
     : TABS;
 
   return (
@@ -252,6 +254,7 @@ function InvestigationPage({ id }: { id: string }) {
           {tab === "sanctions" && <SanctionsPanel data={root?.data?.sanctions} h2a={root?.data?.h2a} docs={docs} invId={id} />}
           {tab === "h2a" && <H2aPanel data={root?.data?.h2a} invId={id} />}
           {tab === "actes" && <ActsPanel lecture={root?.data?.lecture_actes} invId={id} />}
+          {tab === "historique" && <ChangesPanel data={changes} siren={inv.root_siren} />}
           {tab === "documents" && (docs ? <DocumentsTable docs={docs} invId={id} onChange={() => { mutateDocs(); mutate(); }} /> : <p>Chargement…</p>)}
           {tab === "sources" && <SourcesTable sources={sources || []} invId={id} />}
           {tab === "journal" && <div className="card p-5"><LogList log={inv.log} /></div>}
