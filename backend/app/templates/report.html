@@ -237,8 +237,18 @@
 <table><tr><th>Date</th><th>Composition publiée</th></tr>
 {% for g in gouvernance[-25:]|reverse %}<tr><td>{{ g.date }}</td><td class="small">{% for r in g.roles %}{{ r.role }} : {{ r.nom }}{% if not loop.last %} ; {% endif %}{% endfor %}</td></tr>{% endfor %}
 </table>{% endif %}
+{% if bilan_sanctions %}<h3>Criblage des sanctions : sources interrogées</h3>
+<p class="small">{{ bilan_sanctions.entites_criblees }} noms criblés ({{ bilan_sanctions.societes }} sociétés, {{ bilan_sanctions.personnes }} personnes),
+{{ bilan_sanctions.correspondances }} correspondance(s). <b>{{ bilan_sanctions.avertissement }}</b></p>
+{% set statuts = {'ok': 'Interrogée', 'partiel': 'Interrogée en partie', 'inaccessible': 'Inaccessible : non vérifié', 'manuel': 'Non automatisée : à consulter',
+  'non_configure': 'Non configurée', 'non_applicable': 'Sans objet (personne physique)', 'desactive': 'Désactivée', 'en_attente': 'Non interrogée', 'voir_onglet': 'Voir section H2A'} %}
+<table><tr><th>Source</th><th>Statut</th><th class="num">Résultats</th><th>Ce que la source ne couvre pas</th></tr>
+{% for s in bilan_sanctions.sources %}<tr><td><a href="{{ s.lien }}">{{ s.nom }}</a></td><td class="small">{{ statuts.get(s.statut, s.statut) }}{% if s.total %} ({{ s.total }} fiches){% endif %}</td>
+  <td class="num">{% if s.statut in ('ok', 'partiel') %}{{ s.correspondances }}{% else %}—{% endif %}</td>
+  <td class="small">{{ s.ne_couvre_pas|join(' ') }}</td></tr>{% endfor %}
+</table>{% endif %}
 {% if sanctions %}<h3>Sanctions et gels des avoirs</h3>
-<p class="small muted">Criblage automatique des listes officielles (AMF, registre national des gels des avoirs). Homonymie « moyen » : la correspondance repose sur le nom seul et doit être confirmée en lisant la décision.</p>
+<p class="small muted">Criblage automatique des listes officielles (AMF, registre national des gels des avoirs, liste consolidée de l'UE). Homonymie « moyen » : la correspondance repose sur le nom seul et doit être confirmée en lisant la décision ou la fiche.</p>
 <table><tr><th>Date</th><th>Mesure</th><th>Nature et sanction</th><th>Homonymie</th></tr>
 {% for d in sanctions %}<tr><td>{{ d.date or '' }}</td><td><a href="{{ d.url }}">{{ d.title }}</a><br><span class="small muted">{{ d.publisher }}</span> <span class="ref">{{ refs([d.source_id]) }}</span></td>
   <td class="small">{{ qualif.get(d.qualification, d.qualification) }} — {{ (d.excerpt or '')[:300] }}</td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}
@@ -339,7 +349,7 @@ elles ne constituent ni une procédure ni une condamnation. « faible » : nom e
   <li>Extrait Kbis et statuts à jour (greffe / RNE).</li>
   <li>Comptes annuels complets et rapports du commissaire aux comptes (INPI, compte gratuit).</li>
   <li>Registre des bénéficiaires effectifs : accès réservé aux personnes justifiant d'un intérêt légitime.</li>
-  <li>Sanctions : AMF, gels des avoirs et décisions H2A (commissaires aux comptes uniquement) criblés automatiquement (voir section 7) ; ACPR et interdictions de gérer (FNIG, accès restreint) à vérifier manuellement.</li>
+  <li>Sanctions : AMF, gels des avoirs, liste consolidée des sanctions de l'UE et décisions H2A (commissaires aux comptes uniquement) criblés automatiquement (voir section 7) ; ACPR et interdictions de gérer (FNIG, accès restreint) à vérifier manuellement.</li>
   <li>Vérification d'identité des personnes citées (homonymes) avant toute conclusion.</li>
 </ul>
 
