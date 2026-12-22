@@ -60,6 +60,8 @@ ALERTS = [
     ("clause_rachat", "Clause de revente ou de rachat des titres", r"s.engage a (?:re)?vendre ses (?:parts|actions)[^.]{0,120}"),
     ("compte_courant", "Sommes versées en compte courant d'associé",
      r"(?:rembours\w+|versees?)[^.]{0,120}(?:sommes[^.]{0,60}compte courant|(?:au|en) compte courant)[^.]{0,30}"),
+    ("limitation_pouvoirs", "Pouvoirs du dirigeant limités par les statuts",
+     r"(?:gerante?s?|president|directeur general)[^.;]{0,120}\bne (?:peut|peuvent|pourra|pourront)\b[^.;]{0,120}(?:sans|qu.avec|qu.apres)[^.;]{0,60}(?:autorisation|accord|decision)[^.;]{0,120}"),
     ("caution", "Caution ou garantie donnée", r"cautions? donnee[^.]{0,160}"),
     ("demission_deces", "Décès d'un dirigeant mentionné", r"\bdecede(?:e)? le " + DATE),
 ]

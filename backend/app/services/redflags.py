@@ -404,7 +404,9 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
                    f"{d.title}",
                    (d.excerpt or "") + (" — Personne citée sans date de naissance : homonymie possible, lire la décision."
                                         if is_person else "" if sure else
-                                        " — La dénomination n'apparaît que dans un nom plus long (filiale ou homonyme) : à vérifier."),
+                                        " — La dénomination n'apparaît que dans un nom plus long (filiale ou homonyme) : à vérifier.")
+                   # L'AMF publie un montant et des thèmes par décision, même quand elle vise plusieurs personnes
+                   + " — Le montant et le manquement sont ceux de toute la décision : lire la part propre à chaque personne sanctionnée.",
                    ent, [{"titre": d.title, "url": d.url, "date": str(d.date), "decision_pdf": (d.data or {}).get("pdf")}],
                    [d.source_id])
 

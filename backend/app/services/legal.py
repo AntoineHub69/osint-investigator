@@ -36,6 +36,8 @@ ARTICLES = {
     "D227-3": (COM, "D. 227-3", "LEGIARTI000034494298", "2017-04-27", "SAS : seuil de 30 000 € par apport en nature"),
     "L227-5": (COM, "L. 227-5", "LEGIARTI000006227032", "2003-01-04", "SAS : les statuts fixent les conditions de direction"),
     "L821-44": (COM, "L. 821-44", "LEGIARTI000048525298", "2023-12-07", "Commissaire aux comptes : mandat de six exercices"),
+    "L612-5": (COM, "L. 612-5", "LEGIARTI000019981373", "2008-12-19", "Associations : rapport sur les conventions passées avec un dirigeant ou une société qu'il dirige"),
+    "L631-8": (COM, "L. 631-8", "LEGIARTI000028724110", "2014-03-14", "Date de cessation des paiements, reportée de dix-huit mois au plus avant le jugement"),
     "L225-18": (COM, "L. 225-18", "LEGIARTI000051322385", "2025-03-13", "SA : durée du mandat des administrateurs, six ans au plus"),
     "L225-21": (COM, "L. 225-21", "LEGIARTI000006223614", "2003-01-04", "SA : cinq mandats d'administrateur au plus"),
     "L225-38": (COM, "L. 225-38", "LEGIARTI000029329315", "2014-08-02", "SA : conventions réglementées"),
@@ -132,6 +134,16 @@ RULE_LEGAL: dict[str, tuple[tuple[str, ...], str]] = {
     "APPORT_SANS_COMMISSAIRE": (APPORTS, "Valeur de chaque apport pris séparément, part dans le capital, rapport annexé aux statuts, cas de dispense (entrepreneur individuel qui apporte son activité, actifs déjà évalués)."),
     "APPORT_VALEUR_CONTESTEE": ((*APPORTS, "L241-3", "L242-2"), "Conclusion complète du rapport et valeur finalement retenue par les associés."),
     "APPORT_NATURE_IMPORTANT": (APPORTS, "Méthode d'évaluation, conclusion du commissaire aux apports, dépréciation éventuelle dans les comptes suivants."),
+    "AUTRES_CREANCES_HAUSSE": (PRETS_DIRIGEANT, "Détail du poste dans l'annexe : TVA, avances au groupe, comptes courants d'associés débiteurs."),
+    "DETTES_FISCALES_TRESORERIE": (("L631-4", "L653-4"), "Échéancier accordé, privilèges inscrits au greffe, dettes effectivement échues."),
+    "SIEGE_ET_DIRIGEANT_MODIFIES": (("L653-4", "L654-2", "L631-8"), "Adresse d'arrivée (domiciliation ?), expérience du nouveau dirigeant, rôle conservé par l'ancien."),
+    "REMPLACEMENT_COMPLET_DIRECTION": (("CP-441-1", "CP-226-4-1"), "Accord de l'ancien dirigeant, cession de parts correspondante, authenticité du procès-verbal déposé."),
+    "FONDS_CEDE_AVANT_PROCEDURE": (("L631-8", "L632-1", "L654-2"), "Prix et paiement, valeur réelle du fonds, date de cessation des paiements retenue par le tribunal."),
+    "PROFIL_SOCIETE_EPHEMERE": (("L653-4", "L654-2", "CT-L8221-3"), "Cause de la fermeture, clients et sous-traitants, dettes fiscales et sociales laissées."),
+    "HOLDING_SANS_MOYENS": ((*ABS, *CONVENTIONS), "Convention de prestations, travail réellement fourni, prix, approbation par les associés."),
+    "SCI_MEME_ADRESSE": ((*ABS, *CONVENTIONS), "Bail, montant du loyer comparé au marché, mention parmi les conventions réglementées."),
+    "CAC_ACTIVITE_COMMERCIALE": (("L821-27",), "Inscription personnelle sur la liste des commissaires aux comptes, nature réelle de l'activité, exceptions prévues par le texte."),
+    "ASSOCIATION_DIRIGEANT_SOCIETE": (("L612-5",), "Rapport sur les conventions, comptes de l'association publiés au Journal officiel, subventions reçues."),
     "CUMUL_MANDATS_SA": (("L225-21", "L225-54-1", "L225-67", "L225-77", "L225-94-1"), "Dates de chaque mandat et exceptions légales : sociétés contrôlées, sociétés non cotées."),
     "DETENTION_SOUS_SEUIL_RBE": (("CMF-R561-1", "CMF-L561-46", "CMF-L574-5"), "Associés de chaque holding et bénéficiaires déclarés : le seuil de 25 % se calcule en additionnant les détentions indirectes."),
     "CAC_LIEN_DIRIGEANT": (("L821-27", "L821-31", "L821-33"), "Lien réel entre les personnes (un nom de famille commun ne prouve rien), dates des mandats."),
@@ -226,15 +238,15 @@ GRID = [
      "Indices seulement : la gestion de fait se prouve par des actes de direction (signatures, banque, salariés)."),
     ("1.3", "Cumul illégal de mandats sociaux", ("CUMUL_MANDATS_SA",), ("reseau",), ("L225-21", "L225-54-1", "L225-67", "L225-77", "L225-94-1"),
      "Le plafond ne vise que les SA, pas les SAS ni les SARL. Des exceptions existent pour les sociétés contrôlées."),
-    ("1.4", "Incompatibilité professionnelle", (), (), ("CGFP-L123-1", "L821-27"),
-     "La profession d'un dirigeant n'est pas publiée au registre. À rechercher : annuaires des ordres, Journal officiel."),
+    ("1.4", "Incompatibilité professionnelle", ("CAC_ACTIVITE_COMMERCIALE",), (), ("CGFP-L123-1", "L821-27"),
+     "Seule l'activité commerciale d'un commissaire aux comptes est contrôlée. La profession d'un dirigeant n'est pas publiée au registre. À rechercher : annuaires des ordres, Journal officiel."),
     ("1.5", "Mandat expiré non renouvelé", ("MANDAT_EXPIRE",), ("mandats_actes",), MANDATS,
      "Contrôlé seulement si un acte lu donne la nomination et la durée. Un renouvellement à l'identique n'est pas toujours déposé au greffe."),
     ("1.6", "Omission ou fausse déclaration de bénéficiaires effectifs", (), (), ("CMF-L561-46", "CMF-L574-5", "CMF-R561-1"),
      "Registre fermé au public. Une demande d'accès motivée par un intérêt légitime peut être déposée auprès de l'INPI."),
     ("1.7", "Montage en cascade sous le seuil de 25 %", ("DETENTION_SOUS_SEUIL_RBE", "STRUCTURE_COMPLEXE"), ("actes",), ("CMF-R561-1", "CMF-L561-46"),
      "Répartition du capital connue seulement si un acte lu la donne."),
-    ("1.8", "Usurpation d'identité de dirigeant", (), (), ("CP-226-4-1", "CP-441-1"),
+    ("1.8", "Usurpation d'identité de dirigeant", ("REMPLACEMENT_COMPLET_DIRECTION",), (), ("CP-226-4-1", "CP-441-1"),
      "Les pièces d'identité ne sont pas publiques. À comparer : parcours, âge, adresse et activité habituelle de la personne."),
     ("2.1", "Cumul expert-comptable et commissaire aux comptes", (), (), ("L821-27", "L821-28", "L821-31"),
      "L'expert-comptable n'est pas inscrit au registre : chercher son nom sur la plaquette des comptes. Les services interdits de l'article L. 821-28 ne visent que les entités d'intérêt public."),
@@ -246,13 +258,13 @@ GRID = [
      "Le dépassement de deux seuils à la clôture d'un seul exercice suffit ; le délai de deux exercices ne joue que pour sortir de l'obligation."),
     ("2.5", "Absence de commissaire aux apports", ("APPORT_SANS_COMMISSAIRE",), ("apports",), APPORTS,
      "Limité aux actes lus et aux apports de plus de 30 000 €. La règle de la moitié du capital reste à contrôler à la main."),
-    ("2.6", "Conventions réglementées dissimulées", ("DONS_LIBERALITES",), ("comptes_texte",), CONVENTIONS,
+    ("2.6", "Conventions réglementées dissimulées", ("DONS_LIBERALITES", "ASSOCIATION_DIRIGEANT_SOCIETE"), ("comptes_texte",), CONVENTIONS,
      "Une convention non déclarée est par nature absente des documents : comparer le rapport spécial aux liens de la cartographie."),
-    ("3.1", "Compte courant d'associé débiteur", ("COMPTE_COURANT_DEBITEUR",), ("comptes_texte",), PRETS_DIRIGEANT,
+    ("3.1", "Compte courant d'associé débiteur", ("COMPTE_COURANT_DEBITEUR", "AUTRES_CREANCES_HAUSSE"), ("comptes_texte",), PRETS_DIRIGEANT,
      "Repéré seulement si les comptes déposés l'écrivent. En SAS, l'interdiction vise le président et les dirigeants, pas les simples associés."),
-    ("3.2", "Management fees abusifs", ("CHARGES_EXTERNES_HAUSSE",), ("liasse",), (*ABS, *CONVENTIONS),
+    ("3.2", "Management fees abusifs", ("HOLDING_SANS_MOYENS", "CHARGES_EXTERNES_HAUSSE"), ("liasse",), (*ABS, *CONVENTIONS),
      "La liasse ne distingue pas les prestations du groupe : seule la hausse globale des charges externes est visible."),
-    ("3.3", "Loyers surfacturés par une SCI familiale", ("ADRESSE_COMMUNE_DIRIGEANTS", "CHARGES_EXTERNES_HAUSSE"), ("liasse",), (*ABS, *CONVENTIONS),
+    ("3.3", "Loyers surfacturés par une SCI familiale", ("SCI_MEME_ADRESSE", "ADRESSE_COMMUNE_DIRIGEANTS", "CHARGES_EXTERNES_HAUSSE"), ("liasse",), (*ABS, *CONVENTIONS),
      "Le montant du loyer n'est pas publié. Chercher une SCI des dirigeants à l'adresse de la société."),
     ("3.4", "Prêts entre sociétés sans lien de capital", (), (), ("CMF-L511-5", "CMF-L511-7", *ABS),
      "Lire les créances et engagements envers des parties liées dans l'annexe des comptes."),
@@ -274,11 +286,11 @@ GRID = [
      "Opération licite si l'égalité des associés est respectée."),
     ("4.6", "Apports en nature surévalués", ("APPORT_VALEUR_CONTESTEE", "APPORT_NATURE_IMPORTANT"), ("apports",), ("L241-3", "L242-2", *APPORTS),
      "Seule une réserve écrite du commissaire aux apports est détectée. Sinon, comparer la valeur retenue aux comptes de ce qui a été apporté."),
-    ("5.1", "Organisation d'insolvabilité, détournement d'actif", ("SOCIETE_CREEE_AUTOUR_PROCEDURE", "REPRISE_ACTIFS_SOCIETE_LIEE"), ("reseau", "bodacc"), ("L654-2", "L632-1", "CP-314-7"),
+    ("5.1", "Organisation d'insolvabilité, détournement d'actif", ("SOCIETE_CREEE_AUTOUR_PROCEDURE", "FONDS_CEDE_AVANT_PROCEDURE", "SIEGE_ET_DIRIGEANT_MODIFIES", "REPRISE_ACTIFS_SOCIETE_LIEE"), ("reseau", "bodacc"), ("L654-2", "L632-1", "CP-314-7"),
      "L'article 314-7 ne vise que l'insolvabilité organisée pour échapper à une condamnation ; avant une procédure collective, le texte est plutôt la banqueroute."),
-    ("5.2", "Poursuite d'activité en cessation des paiements", ("DETTES_FISCALES_SOCIALES", "PERTES_RECURRENTES"), ("liasse",), ("L631-4", "L653-4"),
+    ("5.2", "Poursuite d'activité en cessation des paiements", ("DETTES_FISCALES_TRESORERIE", "DETTES_FISCALES_SOCIALES", "PERTES_RECURRENTES"), ("liasse",), ("L631-4", "L653-4"),
      "La date de cessation des paiements est fixée par le tribunal."),
-    ("5.3", "Carrousel de sociétés éphémères", ("SOCIETES_EPHEMERES_DIRIGEANT", "SOCIETES_DEFAILLANTES_DIRIGEANT", "TRANSFERTS_SIEGE", "ADRESSE_DOMICILIATION"), ("reseau", "bodacc"), ("L653-4", "L654-2"),
+    ("5.3", "Carrousel de sociétés éphémères", ("PROFIL_SOCIETE_EPHEMERE", "SOCIETES_EPHEMERES_DIRIGEANT", "SOCIETES_DEFAILLANTES_DIRIGEANT", "TRANSFERTS_SIEGE", "ADRESSE_DOMICILIATION"), ("reseau", "bodacc"), ("L653-4", "L654-2"),
      "Une personne placée comme prête-nom n'apparaît qu'une fois : croiser aussi les adresses."),
     ("5.4", "Travail dissimulé", ("CA_SANS_SALARIE_MAIN_OEUVRE", "INCOHERENCE_CA_EFFECTIF"), ("finances",), ("CT-L8221-3", "CT-L8221-5"),
      "L'effectif Sirene a souvent un à deux ans de retard."),
@@ -291,7 +303,7 @@ GRID = [
     ("5.8", "Absence d'approbation annuelle des comptes", ("DEPOT_TARDIF", "COMPTES_NON_DEPOSES"), ("bodacc",), APPROBATION,
      "L'amende vise les SARL (L. 241-5) et les SA (L. 242-10). L'article L. 244-1 n'étend pas ce délit aux SAS."),
 ]
-CONTROLS_VERSION = 2
+CONTROLS_VERSION = 3
 
 
 def coverage(ents: list[Entity]) -> dict[str, int]:
@@ -315,10 +327,14 @@ def coverage(ents: list[Entity]) -> dict[str, int]:
     return out
 
 
+# Points dont la règle ne couvre qu'une petite partie : sans constat, ils restent à contrôler à la main
+PARTIEL = {"1.4", "1.8"}
 # Constats trop indirects pour allumer un point à eux seuls : ils y sont affichés, mais le contrôle reste manuel
 INDIRECT = {
     "1.7": {"STRUCTURE_COMPLEXE"},
-    "2.6": {"DONS_LIBERALITES"},
+    "1.8": {"REMPLACEMENT_COMPLET_DIRECTION"},
+    "2.6": {"DONS_LIBERALITES", "ASSOCIATION_DIRIGEANT_SOCIETE"},
+    "3.1": {"AUTRES_CREANCES_HAUSSE"},
     "3.2": {"CHARGES_EXTERNES_HAUSSE"},
     "3.3": {"ADRESSE_COMMUNE_DIRIGEANTS", "CHARGES_EXTERNES_HAUSSE"},
     "5.3": {"ADRESSE_DOMICILIATION", "TRANSFERTS_SIEGE"},
@@ -343,7 +359,7 @@ def control_grid(inv: Investigation, ents: list[Entity], flags: list[RedFlag], r
         missing = [NEEDS[n] for n in needs if not cov[n]]
         if any(f.severity != "info" and f.code not in INDIRECT.get(pid, ()) for f in hits):
             status = "signal"
-        elif hits or not codes:
+        elif hits or not codes or pid in PARTIEL:
             status = "manuel"
         else:
             status = "donnees_manquantes" if missing else "rien_releve"

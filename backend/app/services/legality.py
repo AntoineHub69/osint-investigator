@@ -27,6 +27,16 @@ RULES_LEGALITY = {
     "APPORT_SANS_COMMISSAIRE": "Apport en nature de plus de 30 000 € lu dans un acte, avec une dispense de commissaire aux apports ou sans rapport trouvé.",
     "APPORT_VALEUR_CONTESTEE": "Réserve d'un commissaire aux apports sur la valeur retenue, relevée dans un acte.",
     "APPORT_NATURE_IMPORTANT": "Information : apport en nature de plus de 30 000 €, avec la valeur retenue à comparer au rapport du commissaire aux apports.",
+    "AUTRES_CREANCES_HAUSSE": "Autres créances en hausse d'au moins 50 % et 50 000 €, au-delà de 10 % du bilan, alors que le chiffre d'affaires progresse de moins de 10 %.",
+    "DETTES_FISCALES_TRESORERIE": "Dettes fiscales et sociales en hausse sur deux exercices de suite pendant que la trésorerie baisse.",
+    "SIEGE_ET_DIRIGEANT_MODIFIES": "Transfert de siège et changement de dirigeant publiés à moins de 45 jours d'écart, dans les 12 mois précédant une procédure collective.",
+    "REMPLACEMENT_COMPLET_DIRECTION": "Société de plus de 5 ans dont toute la direction est remplacée en même temps que le siège est transféré, hors procédure collective.",
+    "FONDS_CEDE_AVANT_PROCEDURE": "Annonce de vente de fonds réunissant deux sociétés d'un même dirigeant, dans les 18 mois précédant la procédure collective de l'une.",
+    "PROFIL_SOCIETE_EPHEMERE": "Société fermée ou en procédure collective moins de 3 ans après sa création, cumulant au moins trois autres indices (capital, effectif, activité, dirigeant ou siège modifié).",
+    "HOLDING_SANS_MOYENS": "Holding ou société de conseil sans salarié connu, au chiffre d'affaires d'au moins 100 000 €, ayant un dirigeant commun avec une société d'exploitation.",
+    "SCI_MEME_ADRESSE": "Information : SCI ou société de location immobilière d'un dirigeant, à la même adresse que la société d'exploitation.",
+    "CAC_ACTIVITE_COMMERCIALE": "Commissaire aux comptes dirigeant une société active dans un secteur étranger au chiffre et à la gestion de patrimoine.",
+    "ASSOCIATION_DIRIGEANT_SOCIETE": "Association recherchée dont un dirigeant dirige aussi une société commerciale : conventions entre elles à contrôler.",
     "CUMUL_MANDATS_SA": "Personne exerçant plus de cinq mandats dans des sociétés anonymes, ou plus de deux directions générales.",
     "ACTIONNAIRE_MAJORITAIRE_NON_DIRIGEANT": "Personne détenant plus de la moitié du capital selon un acte, sans mandat de direction connu dans la société.",
     "DETENTION_SOUS_SEUIL_RBE": "Plusieurs sociétés détenant chacune entre 20 et 25 % du capital, avec un dirigeant commun ou au nombre de trois.",
@@ -44,6 +54,8 @@ REGLEMENTEES = {"80.10Z": ("sécurité privée", "autorisation du CNAPS"), "80.2
                 "49.41A": ("transport routier de fret", "registre des transporteurs"), "49.41B": ("transport routier de fret", "registre des transporteurs"),
                 "49.41C": ("location de camions avec chauffeur", "registre des transporteurs"), "49.42Z": ("déménagement", "registre des transporteurs"),
                 "66.22Z": ("courtage d'assurances", "registre de l'ORIAS"), "68.31Z": ("agence immobilière", "carte professionnelle délivrée par la CCI")}
+HOLDING_CONSEIL = ("64.20Z", "70.10Z", "70.22Z")
+IMMOBILIER = ("68.20A", "68.20B")
 RESERVES = ("reserve_legale", "reserves_statutaires", "reserves_reglementees", "autres_reserves", "report_a_nouveau")
 
 
@@ -85,8 +97,9 @@ def legality_flags(fb, root: Entity | None, entities: list[Entity], relations: l
     rows_by_entity = defaultdict(list)
     for f in fins:
         rows_by_entity[f.entity_id].append(f)
-    collective = defaultdict(list)
+    collective, events_by_entity = defaultdict(list), defaultdict(list)
     for ev in events:
+        events_by_entity[ev.entity_id].append(ev)
         if ev.category == "bodacc_collective" and ev.date:
             collective[ev.entity_id].append(ev)
     companies = [e for e in entities if e.kind == "company"]
@@ -99,11 +112,15 @@ def legality_flags(fb, root: Entity | None, entities: list[Entity], relations: l
         no_staff(fb, e, rows)
         closed_with_negative_equity(fb, e, rows, bool(collective.get(e.id)))
         debit_accounts(fb, e)
+        receivables_and_tax_debts(fb, e)
+        address_and_management(fb, e, events_by_entity.get(e.id, []), collective.get(e.id, []))
+        short_lived_profile(fb, e, rows, events_by_entity.get(e.id, []), collective.get(e.id, []))
     if root is not None and root.kind == "company":
         regulated_activity(fb, root)
     acts_flags(fb, root, {e.id: e for e in entities})
     mandate_and_contribution_flags(fb, root, entities, relations, today)
     network_flags(fb, entities, relations, collective)
+    shared_interest_flags(fb, root, entities, relations, events, rows_by_entity, collective)
 
 
 # ------------------------------------------------------------------ comptes
@@ -198,6 +215,108 @@ def accounts_consistency(fb, e: Entity):
                    f"Exercice clos le {b['date_cloture']} : {_eur(r0)} au bilan contre {_eur(r1)} au compte de résultat. "
                    "Les deux montants devraient être identiques ; une erreur de saisie de la liasse est possible.",
                    e, [{"exercice": b["date_cloture"], "resultat_au_bilan": r0, "resultat_au_compte_de_resultat": r1}], [sid])
+
+
+def receivables_and_tax_debts(fb, e: Entity):
+    from .accounts_audit import _years_apart
+
+    saisis, sid = _saisis(e)
+    normal = [b for b in saisis if b.get("type_bilan") in ("C", None)][-3:]
+    if len(normal) >= 2 and _years_apart(normal[-2].get("date_cloture"), normal[-1].get("date_cloture")) == 1:
+        a, b, when = normal[-2].get("postes") or {}, normal[-1].get("postes") or {}, normal[-1]["date_cloture"]
+        r0, r1, ca0, ca1, total = a.get("autres_creances"), b.get("autres_creances"), a.get("chiffre_affaires"), b.get("chiffre_affaires"), b.get("total_bilan")
+        if (r0 is not None and r1 and r1 >= 1.5 * r0 and r1 - r0 >= 50_000 and total and r1 >= 0.1 * total
+                and ca0 and ca1 is not None and ca1 <= 1.1 * ca0):
+            fb.add("AUTRES_CREANCES_HAUSSE", "legalite", "low", 0.4, f"{e.label} : autres créances portées de {_eur(r0)} à {_eur(r1)} ({when[:4]})",
+                   f"Ce poste représente {r1 / total * 100:.0f} % du bilan, alors que le chiffre d'affaires est passé de {_eur(ca0)} à {_eur(ca1)}. "
+                   "Il réunit la TVA à récupérer, les avances au groupe et les éventuels comptes courants débiteurs : la liasse publiée ne les distingue pas.",
+                   e, [{"exercice": when, "autres_creances": r1, "autres_creances_precedentes": r0, "total_bilan": total}], [sid])
+    rows = [(b["date_cloture"], (b.get("postes") or {}).get("dettes_fiscales_sociales"), (b.get("postes") or {}).get("disponibilites")) for b in normal]
+    if len(rows) == 3 and all(d is not None and c is not None for _, d, c in rows) and all(
+            _years_apart(x[0], y[0]) == 1 for x, y in zip(rows, rows[1:])):
+        (_, d0, c0), (_, d1, _), (when, d2, c2) = rows
+        if d0 < d1 < d2 and d2 >= 1.4 * d0 and d2 - d0 >= 30_000 and c2 <= 0.7 * c0:
+            fb.add("DETTES_FISCALES_TRESORERIE", "legalite", "medium", 0.55,
+                   f"{e.label} : dettes fiscales et sociales en hausse continue pendant que la trésorerie baisse ({when[:4]})",
+                   f"Dettes fiscales et sociales : {_eur(d0)}, {_eur(d1)}, puis {_eur(d2)}. Trésorerie : {_eur(c0)} au départ, {_eur(c2)} à la fin. "
+                   "Un échéancier a pu être accordé.",
+                   e, [{"exercice": w, "dettes_fiscales_sociales": d, "disponibilites": c} for w, d, c in rows], [sid])
+
+
+# ------------------------------------------------------------------ annonces BODACC
+def _admin_changes(events: list[Event]) -> list[Event]:
+    return [ev for ev in events if ev.category == "bodacc_modification" and ev.date and "administration" in normalize(ev.description)]
+
+
+def _seat_moves(e: Entity) -> list[date]:
+    return [d for d in map(_d, ((e.data or {}).get("bodacc") or {}).get("transferts_siege") or []) if d]
+
+
+def address_and_management(fb, e: Entity, events: list[Event], collective: list[Event]):
+    pairs = [(ev, move) for ev in _admin_changes(events) for move in _seat_moves(e) if abs((ev.date - move).days) <= 45]
+    if not pairs:
+        return
+    opened = min((ev.date for ev in collective), default=None)
+    if opened:
+        close = [(ev, m) for ev, m in pairs if 0 <= (opened - max(ev.date, m)).days <= 365]
+        if close:
+            ev, move = close[-1]
+            fb.add("SIEGE_ET_DIRIGEANT_MODIFIES", "legalite", "high", 0.6,
+                   f"{e.label} : siège et dirigeant modifiés peu avant la procédure collective",
+                   f"Changement de dirigeant publié le {ev.date}, transfert de siège publié le {move}, première annonce de procédure collective le {opened}.",
+                   e, [{"changement_dirigeant": str(ev.date), "transfert_siege": str(move), "procedure": str(opened), "url": ev.url}],
+                   [ev.source_id, *(e.source_ids or [])])
+        return
+    created = _d(_ident(e).get("date_creation"))
+    comps = [(_d(g.get("date")), {normalize(r.get("nom")) for r in g.get("roles") or [] if not _is_cac(r.get("role"))})
+             for g in (e.data or {}).get("gouvernance") or []]
+    comps = [(d, names - {""}) for d, names in comps if d and names - {""}]
+    for ev, move in reversed(pairs):
+        before = next((names for d, names in reversed(comps) if d < ev.date), None)
+        after = next((names for d, names in comps if d == ev.date), None)
+        if created and (ev.date - created).days >= 5 * 365 and before and after and not before & after:
+            fb.add("REMPLACEMENT_COMPLET_DIRECTION", "legalite", "low", 0.35,
+                   f"{e.label} : direction entièrement remplacée et siège transféré en même temps ({ev.date})",
+                   "C'est le plus souvent une cession de la société. Le même enchaînement s'observe quand un tiers dépose un faux procès-verbal au greffe : "
+                   "la société peut alors être victime.",
+                   e, [{"date": str(ev.date), "transfert_siege": str(move), "avant": sorted(before), "apres": sorted(after), "url": ev.url}],
+                   [ev.source_id, *(e.source_ids or [])])
+            return
+
+
+def short_lived_profile(fb, e: Entity, rows: list[Financial], events: list[Event], collective: list[Event]):
+    ident = _ident(e)
+    created = _d(ident.get("date_creation"))
+    ends = [d for d in (min((ev.date for ev in collective), default=None), _d(ident.get("date_fermeture"))) if d]
+    if not created or not ends or not 0 <= (min(ends) - created).days <= 3 * 365:
+        return
+    end = min(ends)
+    saisis, sid = _saisis(e)
+    try:
+        capital = next((b["postes"]["capital_social"] for b in reversed(saisis) if (b.get("postes") or {}).get("capital_social")), None) \
+            or float(((e.data or {}).get("bodacc") or {}).get("capital") or 0)
+    except (TypeError, ValueError):
+        capital = 0
+    ca = max((r.metrics.get("chiffre_d_affaires") or 0 for r in rows), default=0)
+    clues = []
+    if 0 < capital <= 1_000:
+        clues.append(f"capital de {_eur(capital)}")
+    if ca >= 300_000:
+        clues.append(f"chiffre d'affaires de {_eur(ca)}")
+    if ident.get("tranche_effectif_salarie") in ("NN", "00"):
+        clues.append("aucun salarié connu")
+    if str(ident.get("activite_principale") or "")[:2] in MAIN_OEUVRE:
+        clues.append(f"secteur à forte main-d'œuvre ({MAIN_OEUVRE[ident['activite_principale'][:2]]})")
+    if any(0 <= (end - d).days <= 365 for d in [ev.date for ev in _admin_changes(events)]):
+        clues.append("dirigeant changé dans l'année précédant la fin")
+    if any(0 <= (end - d).days <= 365 for d in _seat_moves(e)):
+        clues.append("siège transféré dans l'année précédant la fin")
+    if len(clues) >= 3:
+        fb.add("PROFIL_SOCIETE_EPHEMERE", "legalite", "high" if len(clues) >= 5 else "medium", 0.4 + 0.05 * len(clues),
+               f"{e.label} : profil de société éphémère ({len(clues)} indices)",
+               f"Créée le {created}, en procédure collective ou fermée le {end}. Indices réunis : {', '.join(clues)}. "
+               "Une jeune entreprise peut échouer sans fraude : c'est le cumul qui justifie un contrôle.",
+               e, [{"creation": str(created), "fin": str(end), "indices": clues}], [sid, *(r.source_id for r in rows[-1:]), *(e.source_ids or [])])
 
 
 def no_staff(fb, e: Entity, rows: list[Financial]):
@@ -393,6 +512,104 @@ def contributions(fb, ent: Entity, docs: list[dict], filed: list[dict]):
         fb.add("APPORT_SANS_COMMISSAIRE", "legalite", "low", 0.35, f"{ent.label} : aucun commissaire aux apports trouvé pour un apport en nature de {amounts}",
                "Ni les actes lus ni les intitulés des dépôts ne citent son rapport. Il peut se trouver dans un acte non lu ou annexé sous un autre titre.",
                ent, items[:6], sources)
+
+
+# ------------------------------------------------------------------ intérêts communs
+def shared_interest_flags(fb, root: Entity | None, entities: list[Entity], relations: list[Relation], events: list[Event],
+                          rows_by_entity: dict, collective: dict[str, list[Event]]):
+    by_id = {e.id: e for e in entities}
+    heads, past, auditors = defaultdict(set), defaultdict(set), defaultdict(set)
+    for r in relations:
+        if r.source_id not in by_id or r.target_id not in by_id:
+            continue
+        if r.kind == "commissaire_aux_comptes" or _is_cac(r.role):
+            auditors[r.source_id].add(r.target_id)
+        elif r.kind in ("dirigeant", "dirigeant_pm"):
+            heads[r.target_id].add(r.source_id)
+            past[r.target_id].add(r.source_id)
+        elif r.kind == "ancien_dirigeant":
+            past[r.target_id].add(r.source_id)
+    active = [e for e in entities if e.kind == "company" and _ident(e).get("etat_administratif") != "C"]
+    naf = {e.id: str(_ident(e).get("activite_principale") or "") for e in active}
+    trading = [e for e in active if naf[e.id] and naf[e.id][:2] not in ("64", "68", "70", "69", "94")]
+    raised = {f.entity_id for f in fb.items if f.code == "CHARGES_EXTERNES_HAUSSE"}
+    for h in active:
+        if naf[h.id] in HOLDING_CONSEIL:
+            holding_without_means(fb, h, [t for t in trading if t.id != h.id and (h.id in heads[t.id] or heads[h.id] & heads[t.id])],
+                                  rows_by_entity.get(h.id, []), raised)
+        elif naf[h.id] in IMMOBILIER:
+            where = address_signature(((h.data or {}).get("siege") or {}).get("adresse") or _ident(h).get("siege_adresse"))
+            for t in trading:
+                common = heads[h.id] & heads[t.id]
+                if where and common and where == address_signature(((t.data or {}).get("siege") or {}).get("adresse") or _ident(t).get("siege_adresse")):
+                    fb.add("SCI_MEME_ADRESSE", "legalite", "info", 0.7, f"{h.label} et {t.label} : même adresse et même dirigeant",
+                           "La société immobilière est peut-être le bailleur de la société d'exploitation. Le loyer n'est pas publié ; aucune anomalie n'est constatée.",
+                           t, [{"societe_immobiliere": h.label, "siren": h.siren, "dirigeants_communs": sorted(by_id[i].label for i in common)}],
+                           [*(h.source_ids or []), *(t.source_ids or [])])
+    funds_sold(fb, by_id, past, events, collective)
+    for aid, clients in auditors.items():
+        # Mandat propre du commissaire personne physique, ou des dirigeants du cabinet
+        people = [by_id[aid]] if by_id[aid].kind == "person" else [by_id[i] for i in heads[aid] if by_id[i].kind == "person"]
+        for p in people:
+            others = [t for t in trading if p.id in heads[t.id] and t.id not in clients and t.id != aid]
+            if others:
+                fb.add("CAC_ACTIVITE_COMMERCIALE", "legalite", "low", 0.35,
+                       f"{p.label} : activité commerciale à vérifier pour un {'commissaire aux comptes' if p.id == aid else 'dirigeant de cabinet de commissariat aux comptes'}",
+                       f"Dirige aussi {', '.join(t.label for t in others[:4])}. Un dirigeant de cabinet n'est pas toujours commissaire aux comptes lui-même. "
+                       "La conformité de cette incompatibilité au droit européen est discutée devant la Cour de justice (renvoi du Conseil d'État du 2 octobre 2026).",
+                       p, [{"societe": t.label, "siren": t.siren, "naf": naf[t.id]} for t in others[:8]], [*(p.source_ids or []), *(s for t in others for s in t.source_ids or [])])
+    if root is not None and root.kind == "company" and str(_ident(root).get("nature_juridique") or "").startswith("92"):
+        linked = [(t, heads[root.id] & heads[t.id]) for t in trading if t.id != root.id and heads[root.id] & heads[t.id]]
+        if linked:
+            fb.add("ASSOCIATION_DIRIGEANT_SOCIETE", "legalite", "low", 0.35, f"{root.label} : dirigeant(s) également à la tête de {len(linked)} société(s) commerciale(s)",
+                   "Situation légale en elle-même. Si l'association paie l'une de ces sociétés, la convention doit figurer dans un rapport soumis aux adhérents. "
+                   "Aucun paiement n'est constaté ici.",
+                   root, [{"societe": t.label, "siren": t.siren, "dirigeants_communs": sorted(by_id[i].label for i in c)} for t, c in linked[:8]],
+                   [*(root.source_ids or []), *(s for t, _ in linked for s in t.source_ids or [])])
+
+
+def holding_without_means(fb, h: Entity, clients: list[Entity], rows: list[Financial], raised: set[str]):
+    ident = _ident(h)
+    saisis, sid = _saisis(h)
+    ca = next((r.metrics["chiffre_d_affaires"] for r in sorted(rows, key=lambda r: r.fiscal_year_end, reverse=True) if r.metrics.get("chiffre_d_affaires")), None)
+    if not clients or not ca or ca < 100_000 or ident.get("tranche_effectif_salarie") not in ("NN", "00") or ident.get("caractere_employeur") == "O" \
+            or any(((b.get("postes") or {}).get("salaires") or 0) > 0 for b in saisis[-2:]):
+        return
+    both = [t for t in clients if t.id in raised]
+    fb.add("HOLDING_SANS_MOYENS", "legalite", "medium" if both else "low", 0.5 if both else 0.35,
+           f"{h.label} : {_eur(ca)} de chiffre d'affaires sans salarié connu, dirigeant commun avec {len(clients)} société(s) d'exploitation",
+           "Ce chiffre d'affaires peut venir de prestations facturées à ces sociétés ; les comptes publiés ne nomment pas les clients. "
+           + (f"Les charges externes de {', '.join(t.label for t in both[:3])} ont fortement augmenté. " if both else "")
+           + "Un dirigeant non salarié peut assurer lui-même de vraies prestations.",
+           h, [{"societe_exploitation": t.label, "siren": t.siren, "charges_externes_en_hausse": t.id in raised} for t in clients[:8]],
+           [*(r.source_id for r in rows[-1:]), sid, *(h.source_ids or [])])
+
+
+def funds_sold(fb, by_id: dict[str, Entity], past: dict[str, set], events: list[Event], collective: dict[str, list[Event]]):
+    by_siren = {e.siren: e for e in by_id.values() if e.kind == "company" and e.siren}
+    seen = set()
+    for ev in events:
+        if ev.category not in ("bodacc_vente", "bodacc_creation") or not ev.date:
+            continue
+        parties = [by_siren[s] for s in (ev.data or {}).get("registre") or [] if s in by_siren]
+        previous = re.sub(r"\D", "", str((ev.data or {}).get("precedent_exploitant") or ""))
+        parties += [e for s, e in by_siren.items() if s in previous and e not in parties]
+        for seller in parties:
+            opened = min((c.date for c in collective.get(seller.id, [])), default=None)
+            if not opened or not 0 <= (opened - ev.date).days <= 548:
+                continue
+            for buyer in parties:
+                common = past[seller.id] & past[buyer.id]
+                if buyer.id == seller.id or not common or (seller.id, buyer.id) in seen:
+                    continue
+                seen.add((seller.id, buyer.id))
+                sure = seller.siren in previous
+                fb.add("FONDS_CEDE_AVANT_PROCEDURE", "legalite", "high" if sure else "medium", 0.65 if sure else 0.45,
+                       f"{seller.label} et {buyer.label} : vente de fonds publiée {(opened - ev.date).days} jours avant la procédure collective",
+                       f"L'annonce du {ev.date} réunit deux sociétés qui ont eu un dirigeant commun. Première annonce de procédure collective de {seller.label} : {opened}. "
+                       + ("" if sure else "Le sens de la vente n'est pas établi par l'annonce. ") + "Le prix et son paiement sont à vérifier.",
+                       seller, [{"annonce": str(ev.date), "procedure": str(opened), "autre_societe": buyer.label, "siren": buyer.siren,
+                                 "dirigeants_communs": sorted(by_id[i].label for i in common), "url": ev.url}], [ev.source_id, *(seller.source_ids or [])])
 
 
 # ------------------------------------------------------------------ réseau
