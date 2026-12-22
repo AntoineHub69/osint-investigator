@@ -32,7 +32,7 @@ COMPANY = rf"(?:(?:{FORMS}|{FORMS_DOT}|[Ss]ociété)\s+(?:DE\s+|dénommée\s+)?[
 COMPANY_RE = re.compile(COMPANY)
 CAPS_COMPANY_RE = re.compile(rf"(?P<soc>[{UP}][{UP}0-9&'’\-]+(?:\s+[{UP}0-9&'’\-]+){{0,6}})\s+{FORMS}\b")
 LEGAL_FORM_LINE = re.compile(r"\n\s*(?:Société (?:par actions|à responsabilité|anonyme|civile|en nom)|S\.?A\.?S\.?\b|S\.?A\.?R\.?L)", re.I)
-# Mots en capitales qui suivent un nom sans en faire partie (« MICHAUD, Président… », « GIBELIN, Français »)
+# Mots en capitales qui suivent un nom sans en faire partie (« DUPONT, Président… », « MARTIN, Français »)
 NOT_NAME = {"francais", "francaise", "president", "presidente", "vice-president", "membre", "directeur", "directrice", "gerant", "gerante",
             "monsieur", "madame", "mademoiselle", "mme", "mlle", "capital", "ensemble", "ne", "nee", "demeurant", "associe", "associee",
             "liquidateur", "commissaire", "en", "pour", "cette", "article", "resolution", "premiere", "deuxieme", "le", "ci", "total",
@@ -127,7 +127,7 @@ class ActText:
 
 # ------------------------------------------------------------------ personnes et sociétés
 def split_name(raw: str) -> tuple[str, str]:
-    """« Thibaud Robert Michel GIBELIN » -> (GIBELIN, « Thibaud Robert Michel »). Sans capitales : dernier mot = nom."""
+    """« Jean Paul Michel MARTIN » -> (MARTIN, « Jean Paul Michel »). Sans capitales : dernier mot = nom."""
     toks = _clean(raw).replace(",", " ").split()
     cut = next((i for i, t in enumerate(toks) if i >= 2 and (fold(t) in NOT_NAME and toks[i - 1].lower() not in ("de", "du") or re.match(r"(?i)l['’]", t))), None)
     toks = toks[:cut]
