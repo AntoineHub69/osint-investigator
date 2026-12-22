@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import unicodedata
 
 # Seuils de classement d'une ligne OCR (confiance Tesseract, 0-100)
@@ -45,19 +46,19 @@ def render_page_png(pdf_path: str, index: int, out_path: str, dpi: int = 220) ->
         pdf.close()
 
 
+def _unlimit():
+    # Tesseract réserve ~700 Mo d'espace d'adressage (mémoire réellement utilisée : ~50 Mo) :
+    # le plafond d'espace d'adressage du processus de lecture ne lui est pas appliqué.
+    import resource
+
+    _, hard = resource.getrlimit(resource.RLIMIT_AS)
+    resource.setrlimit(resource.RLIMIT_AS, (hard, hard))
+
+
 def tesseract_tsv(image_path: str, timeout: int = 120) -> str:
     env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
-
-    def unlimit():
-        # Tesseract réserve ~700 Mo d'espace d'adressage (mémoire réellement utilisée : ~50 Mo) :
-        # le plafond d'espace d'adressage du processus de lecture ne lui est pas appliqué.
-        import resource
-
-        _, hard = resource.getrlimit(resource.RLIMIT_AS)
-        resource.setrlimit(resource.RLIMIT_AS, (hard, hard))
-
     proc = subprocess.run(["tesseract", image_path, "stdout", "-l", "fra", "--psm", "3", "tsv"],
-                          capture_output=True, timeout=timeout, env=env, preexec_fn=unlimit)
+                          capture_output=True, timeout=timeout, env=env, preexec_fn=_unlimit)
     if proc.returncode != 0:
         raise RuntimeError(f"tesseract : {proc.stderr.decode(errors='replace')[-200:]}")
     return proc.stdout.decode("utf-8", errors="replace")
@@ -141,13 +142,45 @@ def unread_zones(png_path: str, lines: list[dict], cell: int = 24, min_cells: in
     return zones[:12]
 
 
+def sure_ratio(lines: list[dict]) -> float:
+    """Part des mots situés sur une ligne sûre."""
+    total = sum(len(ln["words"]) for ln in lines)
+    return sum(len(ln["words"]) for ln in lines if ln["statut"] == "imprime") / total if total else 0.0
+
+
+def page_rotation(image_path: str) -> int:
+    """Rotation (90, 180, 270) à appliquer pour remettre la page à l'endroit, 0 si elle l'est déjà ou si l'on ne sait pas."""
+    try:
+        proc = subprocess.run(["tesseract", image_path, "stdout", "--psm", "0"], capture_output=True, timeout=60,
+                              env={**os.environ, "OMP_THREAD_LIMIT": "1"}, preexec_fn=_unlimit)
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    m = re.search(rb"Rotate:\s*(\d+)", proc.stdout)
+    return int(m.group(1)) if proc.returncode == 0 and m else 0
+
+
 def ocr_page(pdf_path: str, index: int, dpi: int = 220) -> tuple[list[dict], list[dict]]:
-    """Lignes reconnues et zones encrées non reconnues d'une page."""
+    """Lignes reconnues et zones encrées non reconnues d'une page. Une page mal lue est peut-être numérisée de
+    travers ou à l'envers (tableaux d'annexe) : elle est alors redressée et relue."""
     fd, png = tempfile.mkstemp(suffix=".png")
     os.close(fd)
     try:
         render_page_png(pdf_path, index, png, dpi)
         lines = parse_tsv(tesseract_tsv(png))
+        ratio = sure_ratio(lines)
+        angle = page_rotation(png) if ratio < 0.5 else 0
+        if angle:
+            from PIL import Image
+
+            with Image.open(png) as img:
+                img.load()
+                turned = img.rotate(-angle, expand=True, fillcolor=255)
+            turned.save(png)
+            straight = parse_tsv(tesseract_tsv(png))
+            if sure_ratio(straight) > ratio:
+                lines = straight
+            else:
+                turned.rotate(angle, expand=True).save(png)
         try:
             zones = unread_zones(png, lines)
         except Exception:
@@ -181,7 +214,8 @@ class Page:
     @classmethod
     def native(cls, number: int, text: str) -> "Page":
         p = cls(number, "texte")
-        p.add(text, 100.0, "imprime")
+        # Espaces de fin de ligne et espaces multiples du PDF : sans intérêt, ils gênent la lecture des phrases
+        p.add(re.sub(r"[ \t]*\n[ \t]*", "\n", re.sub(r"[ \t]{2,}", " ", text)), 100.0, "imprime")
         return p
 
     @classmethod
@@ -445,12 +479,15 @@ def uncertain_passages(pages: list[Page], limit: int = 25) -> list[dict]:
 
 
 # ------------------------------------------------------------------ document complet
-def read_document(path: str, max_pages: int = 40, max_ocr_pages: int = 12, owner_siren: str | None = None,
-                  dpi: int = 220) -> dict:
+def read_document(path: str, max_pages: int = 60, max_ocr_pages: int = 40, owner_siren: str | None = None,
+                  dpi: int = 220, time_limit: float | None = None) -> dict:
     """Texte natif quand il existe, OCR sinon (pages limitées), puis opérations sur le capital et
     passages à vérifier. Le résultat ne contient que des extraits, jamais l'image ni le texte complet."""
     from pypdf import PdfReader
 
+    from .act_facts import extract_facts
+
+    started = time.monotonic()
     reader = PdfReader(path)
     n = len(reader.pages)
     pages: list[Page] = []
@@ -463,7 +500,7 @@ def read_document(path: str, max_pages: int = 40, max_ocr_pages: int = 12, owner
         if len(native.strip()) >= NATIVE_TEXT_MIN_CHARS:
             pages.append(Page.native(i + 1, native))
             continue
-        if ocr_done >= max_ocr_pages:
+        if ocr_done >= max_ocr_pages or (time_limit and time.monotonic() - started > time_limit):
             ocr_skipped += 1
             continue
         try:
@@ -482,13 +519,14 @@ def read_document(path: str, max_pages: int = 40, max_ocr_pages: int = 12, owner
         "operations": [o for o in ops if o["statut"] == "lu"],
         "a_verifier": [o for o in ops if o["statut"] == "a_verifier"],
         "passages_a_verifier": passages,
+        "faits": extract_facts(pages, owner_siren),
         "erreurs": errors[:5],
         # Texte exploitable (lignes sûres seulement) pour les analyses existantes (CAC, participations…)
         "_pages_sures": [p.sure_text() for p in pages],
     }
 
 
-def read_document_isolated(path: str, owner_siren: str | None = None, max_ocr_pages: int = 12,
+def read_document_isolated(path: str, owner_siren: str | None = None, max_ocr_pages: int = 40,
                            mem_limit_mb: int = 300, timeout: int = 600) -> dict:
     """Lecture dans un processus séparé, plafonné en mémoire et en temps (Tesseract est lancé par ce processus)."""
     import json
@@ -502,7 +540,7 @@ def read_document_isolated(path: str, owner_siren: str | None = None, max_ocr_pa
         resource.setrlimit(resource.RLIMIT_AS, (b, hard))  # plafond « souple » : levé pour Tesseract seul
 
     proc = subprocess.run(
-        [sys.executable, "-m", "app.services.ocr", path, owner_siren or "", str(max_ocr_pages)],
+        [sys.executable, "-m", "app.services.ocr", path, owner_siren or "", str(max_ocr_pages), str(max(30, timeout - 60))],
         capture_output=True, timeout=timeout, preexec_fn=limit, cwd=__file__.rsplit("/app/", 1)[0],
         # Un seul fil de calcul : sinon numpy (OpenBLAS) réserve assez d'espace d'adressage pour que le rendu
         # des pages suivantes échoue en silence sous le plafond mémoire.
@@ -524,5 +562,6 @@ if __name__ == "__main__":
     import sys
 
     res = read_document(sys.argv[1], owner_siren=(sys.argv[2] if len(sys.argv) > 2 else None) or None,
-                        max_ocr_pages=int(sys.argv[3]) if len(sys.argv) > 3 else 12)
+                        max_ocr_pages=int(sys.argv[3]) if len(sys.argv) > 3 else 40,
+                        time_limit=float(sys.argv[4]) if len(sys.argv) > 4 else None)
     print(json.dumps(res, ensure_ascii=False))

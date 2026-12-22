@@ -415,6 +415,19 @@ elles ne constituent ni une procédure ni une condamnation. « faible » : nom e
 
 <h2>10. Documents et vérifications complémentaires</h2>
 {% if lecture_actes and lecture_actes.societes %}
+{% for s in lecture_actes.societes if s.synthese %}{% set syn = s.synthese %}
+{% if syn.capital or syn.cessions or syn.presents_hors_tableau %}
+<h3>Capital et associés d'après les actes : {{ s.societe }}</h3>
+{% if syn.capital %}<p class="small muted">{{ syn.capital.document }}, déposé le {{ fr(syn.capital.date_document) }}, p. {{ syn.capital.page }} <span class="ref">{{ refs([syn.capital.source_id]) }}</span>. Le capital a pu changer depuis.{% if not syn.capital.complet %} Tableau incomplet : le total lu ne correspond pas au capital.{% endif %}</p>
+<table><tr><th>Associé</th><th class="num">Titres</th><th class="num">Part</th></tr>
+{% for a in syn.capital.associes if a.statut == 'lu' %}<tr><td>{{ a.label }}</td><td class="num">{{ a.nombre }}</td><td class="num">{% if a.pourcentage is not none %}{{ a.pourcentage }} %{% endif %}</td></tr>{% endfor %}</table>{% endif %}
+<ul class="small">
+{% for p in syn.presents_hors_tableau if p.statut == 'lu' %}<li>Associé présent en assemblée, part non précisée : <b>{{ p.label }}</b>{% if p.represente_par %}, représenté(e) par {{ p.represente_par.label }}{% endif %} ({{ p.document }}, p. {{ p.page }}) <span class="ref">{{ refs([p.source_id]) }}</span></li>{% endfor %}
+{% for c in syn.cessions if c.statut == 'lu' %}<li>{{ fr(c.date) if c.date else 'Date non lue' }} : {{ c.cedant.label }} cède {{ c.nombre }} {{ c.nature }}(s) à {{ c.cessionnaire.label }}{% if c.prix is not none %} pour {{ c.prix|eur }}{% endif %} ({{ c.document }}, p. {{ c.page }}) <span class="ref">{{ refs([c.source_id]) }}</span></li>{% endfor %}
+</ul>
+{% endif %}
+{% if syn.a_creuser %}<p class="small"><b>À creuser :</b></p><ul class="small">{% for x in syn.a_creuser %}<li>{{ x.texte }}</li>{% endfor %}</ul>{% endif %}
+{% endfor %}
 <h3>Mentions lues dans les actes déposés (INPI)</h3>
 <p class="small muted">Texte du PDF ou texte dactylographié reconnu avec une bonne confiance (OCR). À rapprocher du document avant toute utilisation.</p>
 <table><tr><th>Société</th><th>Opération</th><th>Extrait</th><th>Document</th></tr>

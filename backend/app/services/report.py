@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
+from .act_links import fr
 from . import ai, financial, network
 from .accounts_audit import _by_year, bfr_series, flows_series
 from .normalize import TRANCHES_EFFECTIFS
@@ -31,7 +32,8 @@ QUALIF = {
 }
 REL_LABEL = {"dirigeant": "Dirigeant", "dirigeant_pm": "Dirigeant personne morale", "ancien_dirigeant": "Ancien dirigeant",
              "participation": "Filiale ou participation (comptes déposés)",
-             "adresse_partagee": "Adresse partagée", "commissaire_aux_comptes": "Commissaire aux comptes", "actionnaire": "Actionnaire", "beneficiaire_effectif": "Bénéficiaire effectif"}
+             "adresse_partagee": "Adresse partagée", "commissaire_aux_comptes": "Commissaire aux comptes", "actionnaire": "Associé ou actionnaire", "ancien_actionnaire": "Ancien associé",
+             "mandat_declare": "Mandat déclaré dans les comptes", "cite_acte": "Société citée dans un acte", "beneficiaire_effectif": "Bénéficiaire effectif"}
 
 
 def _eur(v):
@@ -153,7 +155,8 @@ def force_layout(node_ids: list[str], edges: list[tuple[str, str]], root_id: str
 
 EDGE_STYLE = {"dirigeant": ("#64748b", ""), "dirigeant_pm": ("#7c3aed", ""), "ancien_dirigeant": ("#9ca3af", "4,3"),
               "participation": ("#0e7490", ""), "adresse_partagee": ("#b45309", "2,3"), "commissaire_aux_comptes": ("#cbd5e1", "1,3"),
-              "domiciliation": ("#d97706", "1,2")}
+              "domiciliation": ("#d97706", "1,2"), "actionnaire": ("#00b894", ""), "ancien_actionnaire": ("#00b894", "4,3"),
+              "mandat_declare": ("#64748b", "2,2"), "cite_acte": ("#94a3b8", "1,3")}
 
 
 class _AddressNode:
@@ -238,6 +241,7 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         return "[" + ", ".join(map(str, nums)) + "]" if nums else ""
 
     env.globals["refs"] = refs
+    env.globals["fr"] = fr
     ident = (root.data or {}).get("identite", {}) if root else {}
     fin_rows = [f for f in db.scalars(select(Financial).where(Financial.entity_id == root.id))] if root else []
     fin = financial.analyze(fin_rows, ident) if fin_rows else None

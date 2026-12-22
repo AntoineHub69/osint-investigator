@@ -20,6 +20,8 @@ from .normalize import address_signature
 REL_LABEL = {
     "dirigeant": "dirigeant de", "dirigeant_pm": "dirigeant (personne morale) de", "ancien_dirigeant": "ancien dirigeant de",
     "adresse_partagee": "même adresse que", "commissaire_aux_comptes": "commissaire aux comptes de",
+    "actionnaire": "associé de", "ancien_actionnaire": "ancien associé de", "participation": "détient une part de",
+    "mandat_declare": "mandat déclaré dans", "cite_acte": "cite dans un acte",
 }
 
 

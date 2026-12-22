@@ -121,6 +121,9 @@ export const REL_LABEL: Record<string, string> = {
   adresse_partagee: "Adresse partagée",
   domiciliation: "Même adresse de siège",
   commissaire_aux_comptes: "Commissaire aux comptes",
-  actionnaire: "Actionnaire",
+  actionnaire: "Associé ou actionnaire",
+  ancien_actionnaire: "Ancien associé",
+  mandat_declare: "Mandat déclaré dans les comptes",
+  cite_acte: "Société citée dans un acte",
   beneficiaire_effectif: "Bénéficiaire effectif",
 };

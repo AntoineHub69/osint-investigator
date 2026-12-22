@@ -32,7 +32,9 @@ Statut au 13/12/2026. « Testé en réel » = appelé avec succès depuis l'envi
   le mois et l'année de naissance publiés (pas le jour) : un risque d'homonymie résiduel subsiste.
 - **Bénéficiaires effectifs** : depuis l'arrêt de la CJUE du 22/11/2022, le registre n'est plus public.
   L'accès exige un intérêt légitime ; la plateforme ne les affiche que si un connecteur autorisé les fournit.
-- **Actionnariat** : aucune source ouverte ne publie la répartition du capital des sociétés non cotées.
+- **Actionnariat** : aucune source ouverte ne publie la répartition du capital des sociétés non cotées sous forme de données. La plateforme
+  la relève dans les actes déposés quand ils la détaillent (statuts, cessions de parts de SARL et SCI). Les cessions d'actions de SAS et
+  de SA ne sont pas déposées au greffe : l'entrée d'un actionnaire peut n'apparaître que dans une assemblée, ou nulle part.
   Les liens capitalistiques sont reconstitués à partir des dirigeants personnes morales (holdings),
   des annonces BODACC et, avec un compte INPI, des actes déposés.
 - **Comptes annuels** : les comptes déposés sous option de confidentialité n'apparaissent pas dans le jeu

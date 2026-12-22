@@ -47,6 +47,14 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
   rangées à part « À vérifier à la main », avec extrait et lien vers la page du PDF ; jamais utilisées dans le graphe, les red flags
   ou la synthèse
 
+- ✅ Faits tirés des actes : répartition du capital (total recoupé avec le nombre de titres), cessions (cédant, cessionnaire, prix,
+  date), associés présents en assemblée et leur représentant, nominations et fins de mandat, filiales avec pourcentage, autres
+  mandats déclarés, sociétés citées par SIREN, clauses de rachat, cautions, comptes courants, capitaux propres négatifs.
+  Rubrique « À creuser » : associé absent du dernier tableau, aller-retour de titres, prix qui ne dit pas tout
+- ✅ Liens créés par ces faits (lecture sûre seulement) : associé, ancien associé, participation, mandat déclaré, société citée ;
+  les sociétés découvertes entrent dans la cascade, et les actes des associés et filiales sont lus à leur tour (3 par défaut)
+- ❌ Recherche inverse « quels actes déposés citent telle société » : elle suppose d'avoir indexé tous les actes du registre
+
 ## E. Cartographie
 - ✅ Graphe Cytoscape interactif, filtres par type de lien, recherche, survol, nœuds cliquables vers les fiches
 
@@ -86,7 +94,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Comptes saisis (liasse) : charges exceptionnelles de gestion (dons, libéralités, pénalités), confidentialité (y compris rapport du CAC confidentiel), exercices de durée atypique, dépôts tardifs
 - ✅ Texte des 2 derniers comptes publics (PDF, sans OCR) : rapport du CAC présent ou absent, réserves, refus de certifier, continuité d'exploitation, bloc de signature ou signature électronique, mentions de dons / mécénat / conventions réglementées / comptes courants d'associés
 - ✅ CAC absent alors que 2 des 3 seuils légaux sont dépassés (4 M€ de bilan, 8 M€ de CA, 50 salariés)
-- ⏳ OCR des documents numérisés (trop gourmand pour l'offre gratuite 512 Mo)
+- ✅ OCR des documents numérisés, pages tournées redressées (processus séparé, plafonné en mémoire et en temps)
 
 
 ## Pistes d'investigation (automatisées)

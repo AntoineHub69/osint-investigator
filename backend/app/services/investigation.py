@@ -8,6 +8,7 @@ Parcours en largeur à partir d'une entreprise racine :
 avec profondeur configurable, plafond d'entités, déduplication par clé et
 traçabilité de chaque fait vers la SourceRecord qui l'a produit."""
 import asyncio
+import copy
 import re
 import gc
 import logging
@@ -18,6 +19,7 @@ from datetime import date, datetime, timezone
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from ..config import get_settings
 from ..connectors import registry
@@ -819,10 +821,12 @@ class Investigator:
                                                           "depots": [{k: d.get(k) for k in ("date", "date_cloture", "type_bilan", "confidentialite")}
                                                                      for d in res.data["documents"] if d["kind"] == "comptes"]}}
                 self.db.flush()
-                await self.safe("INPI RNE – analyse des comptes déposés", self.audit_account_pdfs(root, res.data["documents"]),
-                                timeout=180 + self.settings.ocr_budget_min * 60)
+                # Les actes d'abord : ils révèlent des associés et des sociétés que la cascade doit suivre
                 await self.safe("INPI RNE – lecture des actes", self.read_acts(root, res.data["documents"], sid),
                                 timeout=self.settings.ocr_budget_min * 60 + 120)
+                await self.safe("INPI RNE – analyse des comptes déposés", self.audit_account_pdfs(root, res.data["documents"]),
+                                timeout=180 + self.settings.ocr_budget_min * 60)
+                await self.link_acts(root)
                 self.store_lectures(root)
         else:
             msg = "INPI RNE non configuré : actes et comptes PDF non listés (compte gratuit requis)"
@@ -876,7 +880,10 @@ class Investigator:
 
     # ------------------------------------------------------------------ lecture des actes (OCR)
     ACT_TYPES = re.compile(r"cession|apport|capital|statuts|proces[- ]verbal|\bpv\b|decision|transmission|"
-                           r"fusion|souscri|actions?|parts?|nantissement|agrement", re.I)
+                           r"fusion|souscri|actions?|parts?|nantissement|agrement|nomination|demission|associes?|dissolution|liquidation|"
+                           r"prorogation|poursuite d.activite", re.I)
+    # Lus en premier : les actes qui disent qui détient la société
+    ACT_FIRST = re.compile(r"cession|statuts|souscri|apport|capital|associes?", re.I)
 
     def ocr_ok(self) -> bool:
         from .ocr import ocr_available
@@ -912,16 +919,21 @@ class Investigator:
     def add_reading(self, ent: Entity, doc: dict, reading: dict, sid: str):
         """Range le résultat d'une lecture : opérations lues (texte natif ou dactylographié bien reconnu)
         d'un côté, tout ce qui est manuscrit ou incertain de l'autre, chacun avec son document d'origine."""
+        from .act_links import FACT_KEYS
+
         row = self.doc_row(ent, doc, sid)
         pdf = f"/api/investigations/{self.inv.id}/documents/{row.id}/pdf"
         ref = {"document_id": row.id, "document": doc.get("title"), "date_document": doc.get("date"), "pdf": pdf, "source_id": sid,
                "siren_document": ent.siren, "societe_document": ent.label}
         summary = {k: reading.get(k) for k in ("pages_total", "pages_lues", "pages_texte", "pages_ocr", "pages_non_lues",
                                                 "lignes_ocr", "lignes_incertaines", "erreurs")}
+        facts = {k: v for k, v in (reading.get("faits") or {}).items() if k in FACT_KEYS} or None
+        if doc.get("date_cloture"):
+            ref["exercice"] = doc["date_cloture"]
         row.data = {**(row.data or {}), "lecture": {**summary, "operations": len(reading.get("operations") or []),
                                                     "a_verifier": len(reading.get("a_verifier") or [])}}
         b = self.lecture_bucket(ent)
-        b["documents"].append({**ref, **summary, "kind": doc.get("kind")})
+        b["documents"].append({**ref, **summary, "kind": doc.get("kind"), "faits": facts})
         b["operations"] += [{**o, **ref, "pdf": f"{pdf}#page={o['page']}"} for o in reading.get("operations") or []]
         b["a_verifier"] += [{**o, **ref, "pdf": f"{pdf}#page={o['page']}"} for o in reading.get("a_verifier") or []]
         b["passages_a_verifier"] += [{**p, **ref, "pdf": f"{pdf}#page={p['page']}"} for p in reading.get("passages_a_verifier") or []]
@@ -940,7 +952,7 @@ class Investigator:
             with open(path, "rb") as f:
                 sha = hashlib.file_digest(f, "sha256").hexdigest()
             reading = await asyncio.to_thread(read_document_isolated, path, ent.siren,
-                                              self.settings.ocr_max_pages if self.ocr_ok() else 0)
+                                              self.settings.ocr_max_pages if self.ocr_ok() else 0, timeout=self.read_timeout())
         finally:
             if os.path.exists(path):
                 os.unlink(path)
@@ -960,6 +972,7 @@ class Investigator:
         actes = [d for d in documents if d.get("kind") == "acte"
                  and self.ACT_TYPES.search(_norm(" ".join([d.get("title") or "", *[t or "" for t in d.get("types") or []]])))]
         actes.sort(key=lambda d: d.get("date") or "", reverse=True)
+        actes.sort(key=lambda d: not self.ACT_FIRST.search(_norm(" ".join([d.get("title") or "", *[t or "" for t in d.get("types") or []]]))))
         b = self.lecture_bucket(ent)
         b["actes_disponibles"] = sum(1 for d in documents if d.get("kind") == "acte")
         b["actes_capital"] = len(actes)
@@ -983,21 +996,86 @@ class Investigator:
     async def ocr_if_scanned(self, ent: Entity, doc: dict, path: str, sha: str, result: dict) -> dict:
         """Comptes numérisés : OCR, puis analyse (CAC, participations…) sur les seules lignes sûres.
         Les mentions manuscrites ou incertaines vont dans la lecture « à vérifier à la main »."""
-        if result.get("texte_exploitable") or not self.ocr_ok():
-            return result
         from .accounts_audit import analyze_pdf_text
         from .ocr import read_document_isolated
 
-        reading = await asyncio.to_thread(read_document_isolated, path, ent.siren, self.settings.ocr_max_pages)
+        native = bool(result.get("texte_exploitable"))
+        if not native and not self.ocr_ok():
+            return result
+        # Texte natif : pas d'OCR, seuls les faits (filiales, mandats déclarés, cautions) sont relevés
+        try:
+            reading = await asyncio.to_thread(read_document_isolated, path, ent.siren, 0 if native else self.settings.ocr_max_pages,
+                                              timeout=120 if native else self.read_timeout())
+        except Exception as exc:
+            if not native:
+                raise
+            # L'analyse du texte est déjà faite : seul le relevé complémentaire manque
+            self.logline(f"Comptes de {ent.label} : relevé des faits impossible ({type(exc).__name__})", "warning")
+            return result
         sure = reading.pop("_pages_sures", [])
         sid = self.record(ConnectorResult(
-            connector="inpi_rne", source_name="INPI – RNE (comptes déposés, PDF lu par OCR)", url=doc["url"],
+            connector="inpi_rne", source_name="INPI – RNE (comptes déposés, PDF)" if native else "INPI – RNE (comptes déposés, PDF lu par OCR)", url=doc["url"],
             public_url=f"https://data.inpi.fr/entreprises/{ent.siren}", status_code=200, sha256=sha, data=None,
             payload={"date_cloture": doc.get("date_cloture"), **{k: reading.get(k) for k in ("pages_total", "pages_ocr", "lignes_incertaines")}}))
         self.add_reading(ent, doc, reading, sid)
+        if native:
+            return result
         analysis = analyze_pdf_text(sure)
         return {**result, **analysis, "pages_total": result.get("pages_total"), "lecture_ocr": True,
                 "texte_exploitable": analysis["texte_exploitable"]}
+
+    def read_timeout(self) -> int:
+        """Un seul document ne peut pas consommer plus de la moitié du budget de lecture commun."""
+        total = max(1, self.settings.ocr_budget_min) * 60
+        left = (self.ocr_deadline - time.monotonic()) if self.ocr_deadline else total
+        return int(max(120, min(left, total / 2) + 60))
+
+    async def link_acts(self, ent: Entity):
+        """Relie à la cartographie ce que les actes ont révélé. Une erreur ici ne fait jamais échouer l'investigation."""
+        from .act_links import link_facts
+
+        try:
+            await link_facts(self, ent, self.lecture_bucket(ent))
+        except Exception as exc:
+            log.exception("Liens tirés des actes")
+            self.logline(f"Actes de {ent.label} : liens non établis ({type(exc).__name__})", "warning")
+
+    async def read_linked_acts(self, root: Entity):
+        """Lit aussi les actes des sociétés entrées au capital de la cible (ou détenues par elle) : c'est souvent là que
+        se trouve le maillon suivant. Limité à quelques sociétés et au budget de lecture commun."""
+        if not registry.inpi.is_configured():
+            return
+        order = {"actionnaire": 0, "ancien_actionnaire": 0, "dirigeant_pm": 1, "participation": 2}
+        targets: dict[str, int] = {}
+        for r in self.db.scalars(select(Relation).where(Relation.investigation_id == self.inv.id, Relation.kind.in_(order))):
+            if root.id in (r.source_id, r.target_id):
+                other = r.target_id if r.source_id == root.id else r.source_id
+                targets[other] = min(order[r.kind], targets.get(other, 9))
+        by_id = {e.id: e for e in self.entities.values()}
+        linked = [by_id[i] for i in sorted(targets, key=targets.get) if i in by_id and by_id[i].kind == "company" and by_id[i].siren]
+        done, known = 0, set(self.entities)
+        for ent in linked:
+            if done >= self.settings.ocr_linked_companies or not self.ocr_ok() or self.memory_tight():
+                break
+            if ent.siren in self.lectures:
+                continue
+            res = await self.safe(f"INPI documents {ent.siren}", registry.inpi.attachments(ent.siren), timeout=STEP_TIMEOUT)
+            if not res:
+                continue
+            done += 1
+            await self.safe(f"Lecture des actes {ent.siren}", self.read_acts(ent, res.data["documents"], self.record(res)),
+                            timeout=self.settings.ocr_budget_min * 60 + 120)
+            await self.link_acts(ent)
+        if done:
+            self.store_lectures(root)
+        # La cascade est terminée : les sociétés découvertes ici n'ont encore ni identité ni dirigeants
+        new = [e for e in list(self.entities.values()) if e.kind == "company" and e.siren and e.key not in known
+               and not (e.data or {}).get("identite")]
+        for ent in new[:self.settings.ocr_linked_companies * 2]:
+            if self.memory_tight():
+                break
+            await self.safe(f"Société découverte dans un acte {ent.siren}", self.process_company(ent.siren, ent.depth), timeout=STEP_TIMEOUT)
+        self.db.commit()
 
     def store_lectures(self, root: Entity):
         from .ocr import ocr_available
@@ -1005,7 +1083,8 @@ class Investigator:
         root.data = {**root.data, "lecture_actes": {
             "ocr_disponible": bool(self.settings.ocr_enabled and ocr_available()),
             "budget_atteint": self.ocr_budget_hit, "budget_min": self.settings.ocr_budget_min,
-            "societes": list(self.lectures.values())}}
+            "societes": copy.deepcopy(list(self.lectures.values()))}}
+        flag_modified(root, "data")  # les lectures sont complétées sur place : la comparaison ne verrait aucun changement
         self.db.flush()
 
     async def cascade(self) -> float:
@@ -1385,6 +1464,9 @@ class Investigator:
                                 not str(((e.data or {}).get("identite") or {}).get("activite_principale") or "").startswith(("64", "70.10"))))
         await self.safe("Remontée des holdings", self.climb_holdings(own), timeout=STEP_TIMEOUT * 4)
         root.data = {**root.data, "participations": await self.scan_participations(own)}
+        for ent in own:
+            if ent.siren in self.lectures:
+                await self.link_acts(ent)
         self.store_lectures(root)
         self.db.commit()
 
@@ -1461,6 +1543,7 @@ class Investigator:
 
         started = await self.cascade()
         self.db.commit()
+        await self.safe("Actes des sociétés liées", self.read_linked_acts(root), timeout=self.settings.ocr_budget_min * 60 + 300)
         await self.safe("Remontée des holdings", self.climb_holdings([root]), timeout=STEP_TIMEOUT * 4)
         self.log_source_stats(started)
         self.set_progress(72)
@@ -1820,6 +1903,8 @@ async def read_one_document(inv_id: str, doc_id: str) -> None:
         try:
             reading, sid = await inv_.read_pdf_url(ent, doc)
             inv_.add_reading(ent, doc, reading, sid)
+            inv_.entities = {e.key: e for e in db.scalars(select(Entity).where(Entity.investigation_id == inv_id))}
+            await inv_.link_acts(ent)
             inv_.logline(f"Lecture à la demande de « {row.title[:60]} » : {len(reading['operations'])} opération(s) lue(s), "
                          f"{len(reading['a_verifier'])} mention(s) à vérifier à la main")
         except Exception as exc:
