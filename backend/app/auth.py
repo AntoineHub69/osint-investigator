@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import hashlib
 import hmac
 import os
@@ -25,6 +26,7 @@ from .config import get_settings
 from .db import SessionLocal
 from .models import User
 
+log = logging.getLogger(__name__)
 COOKIE = "osint_session"
 TTL = 14 * 24 * 3600
 PUBLIC_PATHS = {"/api/health", "/api/auth/login", "/api/auth/me"}
@@ -76,6 +78,10 @@ def users_exist() -> bool:
         return hit[1]
     with SessionLocal() as db:
         val = (db.scalar(select(func.count()).select_from(User)) or 0) > 0
+    if not val and get_settings().admin_email and get_settings().admin_password:
+        bootstrap_admin()  # filet de sécurité si la création au démarrage a échoué (base en veille, etc.)
+        with SessionLocal() as db:
+            val = (db.scalar(select(func.count()).select_from(User)) or 0) > 0
     _users_exist_cache["v"] = (time.time(), val)
     return val
 
@@ -103,6 +109,7 @@ def bootstrap_admin() -> None:
     with SessionLocal() as db:
         if db.scalar(select(User).where(User.email == email)):
             return
+        log.info("Création du compte administrateur %s", email)
         db.add(User(email=email, name="Administrateur", password_hash=hash_password(s.admin_password), is_admin=True))
         db.commit()
     reset_cache()

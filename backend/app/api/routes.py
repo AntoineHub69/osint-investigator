@@ -437,6 +437,39 @@ def press(inv_id: str, db: Session = Depends(get_db)):
     out = sorted(targets.values(), key=lambda t: (not t["is_root"], t["kind"] != "company", t["label"]))
     return {"cibles": out, "total": len(docs)}
 
+@router.get("/investigations/{inv_id}/public-contracts")
+def public_contracts(inv_id: str, db: Session = Depends(get_db)):
+    """Marchés publics (DECP) de la cible et des sociétés liées, acheteurs identifiés et alertes de conflit d'intérêts."""
+    inv = get_inv(db, inv_id)
+    ents = {e.id: e for e in db.scalars(select(Entity).where(Entity.investigation_id == inv_id))}
+    root = next((e for e in ents.values() if e.is_root), None)
+    summary = (root.data or {}).get("commande_publique") if root else None
+    if summary is None:  # investigation antérieure : marchés de la cible seulement, s'ils ont été lus
+        decp = ((root.data or {}).get("decp") if root else None)
+        if not decp:
+            return {"disponible": False}
+        summary = {"societes": [{"entity_id": root.id, "label": root.label, "siren": root.siren, "cible": True,
+                                 "lien": "Société enquêtée", "total": decp.get("total"), "source_id": decp.get("source_id")}],
+                   "acheteurs": {}, "ancien_format": True}
+    buyers = summary.get("acheteurs") or {}
+    societes = []
+    for s in summary.get("societes") or []:
+        e = ents.get(s["entity_id"])
+        decp = ((e.data or {}).get("decp") if e else None) or {}
+        societes.append({**s, "montant_total": decp.get("montant_total", s.get("montant_total")),
+                         "par_nature": decp.get("par_nature") or [], "tronque": decp.get("tronque"),
+                         "principaux_acheteurs": [{**b, "niveau": (buyers.get(b.get("siren")) or {}).get("niveau"),
+                                                   "commune": (buyers.get(b.get("siren")) or {}).get("libelle_commune")}
+                                                  for b in decp.get("principaux_acheteurs") or []][:15],
+                         "marches": decp.get("marches") or []})
+    codes = ("ELU_ACHETEUR_MARCHES", "ELU_MARCHES_PUBLICS", "LOBBY_MARCHES_PUBLICS")
+    flags = [{**flag_out(f), "entity_label": ents[f.entity_id].label if f.entity_id in ents else None}
+             for f in db.scalars(select(RedFlag).where(RedFlag.investigation_id == inv.id, RedFlag.code.in_(codes)))]
+    flags.sort(key=lambda f: (-SEV_ORDER.get(f["severity"], 0), -f["confidence"]))
+    return {"disponible": True, **{k: v for k, v in summary.items() if k not in ("societes", "acheteurs")},
+            "societes": societes, "acheteurs_identifies": len(buyers), "alertes": flags}
+
+
 def inpi_document(db: Session, inv_id: str, doc_id: str) -> Document:
     from ..connectors.inpi import BASE as INPI_BASE
 

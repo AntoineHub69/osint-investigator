@@ -48,3 +48,22 @@ def test_login_flow():
         db.query(User).delete()
         db.commit()
     auth.reset_cache()
+
+
+def test_bootstrap_from_env(monkeypatch):
+    init_db()
+    with SessionLocal() as db:
+        db.query(User).delete()
+        db.commit()
+    auth.reset_cache()
+    s = get_settings()
+    monkeypatch.setattr(s, "admin_email", " Chef@Exemple.fr ")
+    monkeypatch.setattr(s, "admin_password", "motdepasse-solide")
+    assert auth.users_exist() is True  # créé à la volée si besoin
+    c = TestClient(app)
+    assert c.get("/api/auth/me").json()["admin_configure"] is True
+    assert c.post("/api/auth/login", json={"email": "chef@exemple.fr", "password": "motdepasse-solide"}).status_code == 200
+    with SessionLocal() as db:
+        db.query(User).delete()
+        db.commit()
+    auth.reset_cache()

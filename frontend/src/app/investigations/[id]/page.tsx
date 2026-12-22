@@ -14,8 +14,11 @@ import FinancialPanel from "@/components/FinancialPanel";
 import SectorPanel from "@/components/SectorPanel";
 import PersonProfile from "@/components/PersonProfile";
 import PressPanel from "@/components/PressPanel";
+import ContractsPanel from "@/components/ContractsPanel";
 import H2aPanel from "@/components/H2aPanel";
+import SanctionsPanel from "@/components/SanctionsPanel";
 import ActsPanel from "@/components/ActsPanel";
+import ChangesPanel from "@/components/ChangesPanel";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
 const BODACC_LIB: Record<string, string> = {
@@ -27,7 +30,7 @@ const BODACC_LIB: Record<string, string> = {
 const TABS = [
   ["synthese", "Synthèse"], ["redflags", "Red flags"], ["carto", "Cartographie"], ["finances", "Finances"],
   ["personnes", "Dirigeants"], ["societes", "Sociétés liées"], ["timeline", "Chronologie"],
-  ["presse", "Presse et web"], ["h2a", "Auditeurs (H2A)"], ["actes", "Actes"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
+  ["marches", "Marchés publics"], ["presse", "Presse et web"], ["sanctions", "Sanctions"], ["h2a", "Auditeurs (H2A)"], ["actes", "Actes"], ["historique", "Historique"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
 ] as const;
 
 export default function Page({ params }: { params: Promise<{ id: string }> }) {
@@ -58,11 +61,13 @@ function InvestigationPage({ id }: { id: string }) {
   const { data: graph } = useSWR<any>(tab === "carto" || tab === "personnes" || tab === "societes" ? key("graph") : null, fetcher);
   const { data: fin, mutate: mutateFin } = useSWR<any>(tab === "finances" || tab === "synthese" ? key("financials") : null, fetcher);
   const { data: timeline } = useSWR<any[]>(tab === "timeline" ? key("timeline") : null, fetcher);
-  const { data: docs, mutate: mutateDocs } = useSWR<any[]>(tab === "documents" ? key("documents") : null, fetcher,
+  const { data: docs, mutate: mutateDocs } = useSWR<any[]>(tab === "documents" || tab === "sanctions" ? key("documents") : null, fetcher,
     { refreshInterval: (d) => (d?.some((x: any) => x.data?.lecture?.en_cours) ? 4000 : 0) });
   const { data: sources } = useSWR<any[]>(tab === "sources" ? key("sources") : null, fetcher);
   const { data: press } = useSWR<any>(tab === "presse" ? key("press") : null, fetcher);
+  const { data: contracts } = useSWR<any>(tab === "marches" ? key("public-contracts") : null, fetcher);
   const { data: hyp } = useSWR<any>(tab === "synthese" ? key("hypotheses") : null, fetcher);
+  const { data: changes } = useSWR<any>(tab === "historique" ? key("changes") : null, fetcher);
   const onSelect = useCallback((eid: string) => router.push(`/investigations/${id}/entities/${eid}`), [id, router]);
   const setTab = (t: string) => router.replace(`/investigations/${id}?tab=${t}`, { scroll: false });
 
@@ -72,7 +77,7 @@ function InvestigationPage({ id }: { id: string }) {
   const isPerson = root?.kind === "person";
   const profile = root?.data?.profil_personne;
   const tabs = isPerson
-    ? TABS.filter(([k]) => k !== "finances").map(([k, l]) => [k, k === "personnes" ? "Codirigeants" : k === "societes" ? "Sociétés" : k === "synthese" ? "Fiche personne" : l] as const)
+    ? TABS.filter(([k]) => k !== "finances" && k !== "historique").map(([k, l]) => [k, k === "personnes" ? "Codirigeants" : k === "societes" ? "Sociétés" : k === "synthese" ? "Fiche personne" : l] as const)
     : TABS;
 
   return (
@@ -247,9 +252,12 @@ function InvestigationPage({ id }: { id: string }) {
           {tab === "personnes" && graph && <EntityList graph={graph} kind="person" invId={id} />}
           {tab === "societes" && graph && <EntityList graph={graph} kind="company" invId={id} />}
           {tab === "timeline" && <div className="card p-6">{timeline ? <Timeline events={timeline} invId={id} /> : "Chargement…"}</div>}
+          {tab === "marches" && <ContractsPanel data={contracts} invId={id} />}
           {tab === "presse" && <PressPanel data={press} invId={id} />}
+          {tab === "sanctions" && <SanctionsPanel data={root?.data?.sanctions} h2a={root?.data?.h2a} docs={docs} invId={id} />}
           {tab === "h2a" && <H2aPanel data={root?.data?.h2a} invId={id} />}
           {tab === "actes" && <ActsPanel lecture={root?.data?.lecture_actes} invId={id} />}
+          {tab === "historique" && <ChangesPanel data={changes} siren={inv.root_siren} />}
           {tab === "documents" && (docs ? <DocumentsTable docs={docs} invId={id} onChange={() => { mutateDocs(); mutate(); }} /> : <p>Chargement…</p>)}
           {tab === "sources" && <SourcesTable sources={sources || []} invId={id} />}
           {tab === "journal" && <div className="card p-5"><LogList log={inv.log} /></div>}

@@ -15,7 +15,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 ## B. Connecteurs
 - ✅ Annuaire des entreprises · ✅ BODACC · ✅ Ratios INPI/BCE · ✅ GDELT presse · ✅ Google Actualités (presse française, plusieurs années)
 - 🟡 INSEE Sirene · 🟡 INPI RNE · 🟡 Judilibre · ✅ architecture d'extension (Pappers prêt, désactivé)
-- ✅ AMF (sanctions et transactions) · ✅ Registre national des gels des avoirs · ✅ DECP (marchés publics)
+- ✅ AMF (sanctions et transactions) · ✅ Registre national des gels des avoirs · ✅ Sanctions financières de l'UE (liste consolidée) · ✅ DECP (marchés publics)
 - ✅ BOAMP (avis d'attribution) · ❌ ACPR (site fermé aux accès automatisés : lien direct) · 🟡 BALO (compte PISTE) · ⏳ Légifrance · ✅ HATVP (répertoire des représentants d'intérêts) · ✅ Répertoire national des élus · ❌ Bénéficiaires effectifs (accès réservé par la loi)
 
 ## C. Investigation en cascade
@@ -95,7 +95,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 3. ✅ Dépôt des comptes par exercice : public, confidentiel, publié au BODACC ou aucune trace — ⏳ injonction de déposer : greffe
 4. ✅ Parcours des dirigeants : mandats, sociétés cessées ou éphémères, procédures, sanctions personnelles publiées au BODACC (faillite personnelle, interdiction de gérer) — ⏳ fichier des interdits de gérer : non public
 5. ✅ BFR et dettes fiscales et sociales depuis les comptes saisis INPI — ⏳ privilèges Trésor/URSSAF : greffe (payant)
-6. ✅ Marchés publics (DECP, titulaire principal) — ✅ sanctions AMF et gels des avoirs criblés automatiquement · ⏳ ACPR
+6. ✅ Marchés publics (DECP, titulaire ou co-titulaire, cible et sociétés des dirigeants) — ✅ sanctions AMF et gels des avoirs criblés automatiquement · ⏳ ACPR
 
 
 ## Sanctions (criblage automatique)
@@ -104,7 +104,11 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
   est citée, « moyenne » pour un nom plus long (filiale) ou une personne (l'AMF ne publie pas la date de naissance)
 - ✅ Registre national des gels des avoirs (DG Trésor, open data) : correspondance exacte du nom, puis contrôle du prénom
   et du mois de naissance ; une date divergente écarte l'homonyme
-- ✅ Red flags `SANCTION_AMF` et `GEL_AVOIRS`, documents « sanction » dans la bibliothèque
+- ✅ Liste consolidée des sanctions financières de l'UE : dénomination exacte (hors forme juridique) pour les sociétés,
+  nom + prénom sur chaque alias pour les personnes, date de naissance divergente = homonyme écarté, concordante = risque faible
+- ✅ Onglet « Sanctions » : bilan source par source (interrogée, inaccessible, à consulter, non configurée), ce que chaque
+  liste couvre et ne couvre pas, et l'avertissement « un résultat vide ne prouve pas l'absence de sanction » (repris dans le PDF)
+- ✅ Red flags `SANCTION_AMF`, `GEL_AVOIRS` et `SANCTION_UE`, documents « sanction » dans la bibliothèque
 
 ## Comparaison de deux investigations
 - ✅ Page « Comparer » : sociétés communes (SIREN), personnes communes (nom + prénom + mois de naissance),
@@ -115,9 +119,25 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 
 ## Surveillance
 - ✅ Entreprises suivies (page « Surveillance », bouton « Surveiller » sur une investigation)
-- ✅ Alertes : changement de dirigeants (arrivées et départs), cessation, procédure collective, conciliation, radiation, nouvelle annonce BODACC
+- ✅ Alertes : changement de dirigeants (arrivées et départs), capital, siège, dénomination, comptes déposés, cessation, procédure collective, conciliation, radiation, nouvelle annonce BODACC
 - ✅ Vérification quotidienne par GitHub Actions (gratuit, compatible avec la mise en veille de Render) et à la demande
 - 🟡 E-mails d'alerte : serveur SMTP à configurer (Brevo gratuit)
+
+
+## Historique et journal des changements (décembre 2026)
+- ✅ L'état de chaque société est conservé à chaque passage (fin d'investigation, sociétés liées comprises, et vérification de
+  surveillance) : dénomination, forme juridique, activité, état administratif, siège, dirigeants, dernier capital publié au BODACC,
+  procédures collectives, comptes déposés, radiations (tables `company_snapshots` et `company_changes`, indépendantes des investigations)
+- ✅ Chaque passage est comparé au dernier état connu, quelle que soit son origine : une vérification de surveillance détecte aussi ce
+  qui a changé depuis la dernière investigation, et inversement. Le premier passage sert de référence
+- ✅ Changements détectés : arrivée et départ de dirigeants, augmentation ou réduction de capital, transfert du siège (SIRET) ou
+  changement d'adresse, nouvelle procédure collective, nouveaux comptes déposés, radiation, cessation, dénomination, forme, activité
+- ✅ Pas de faux changement : un champ inconnu (source indisponible) n'est jamais comparé ; procédures, comptes et radiations ne sont
+  comparés qu'après une lecture complète du BODACC (la première vérification de surveillance lit tout l'historique)
+- ✅ Alertes : chaque changement d'une société surveillée devient une alerte (et un e-mail pour la surveillance)
+- ✅ Interface : onglet « Historique » d'une investigation (état connu, journal, changements des sociétés liées, passages) et page
+  « Changements » (journal global filtrable par SIREN, type et gravité). API : `/api/changes`, `/api/companies/{siren}/history`,
+  `/api/investigations/{id}/changes`
 
 
 ## Conflits d'intérêts et financements (décembre 2026)
@@ -137,3 +157,21 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Fiche personne : CA, résultat, effectif et NAF de chaque société ; filtre « Sans activité apparente » (CA < 10 000 €, aucun salarié) ;
   encart « Fonctions publiques et influence »
 - ⏳ Subventions nominatives des collectivités (SCDL), aides à la presse, propriétaires des médias, veille sectorielle des procédures collectives
+
+
+## Commande publique (décembre 2026)
+- ✅ DECP : jeu « decp-2022-marches-valides » (format 2024, mis à jour en continu) à partir du 1er janvier 2024 et jeu « decp-v3 »
+  (arrêté en février 2024) avant cette date, sans double compte ; titulaire et co-titulaires (groupements) ; totaux, période,
+  répartition par nature et par acheteur calculés par l'API même quand la liste des marchés est tronquée
+- ✅ Société enquêtée et jusqu'à 15 sociétés du réseau (dirigées par un élu d'abord, puis sociétés des dirigeants, actives d'abord) ;
+  organismes publics et associatifs du réseau écartés
+- ✅ Acheteurs identifiés par l'Annuaire des entreprises (40 au plus, plus gros montants d'abord) : nom, commune, département, région,
+  intercommunalité et, pour les collectivités, liste de leurs élus
+- ✅ Règle `ELU_ACHETEUR_MARCHES` : un dirigeant de la société attributaire figure parmi les élus de la collectivité acheteuse
+  (nom, prénoms, mois de naissance), sans dépendre du Répertoire national des élus
+- ✅ Règle `ELU_MARCHES_PUBLICS` étendue à toutes les sociétés du réseau et fondée sur les codes officiels (commune, SIREN d'EPCI,
+  département, région) : « collectivité de l'élu » (élevé) ou « acheteur situé sur son territoire » (moyen) ; rapprochement par nom
+  conservé pour le BOAMP et les investigations antérieures
+- ✅ Règle `LOBBY_MARCHES_PUBLICS` : société attributaire inscrite à la HATVP, cliente ou dirigée par un représentant d'intérêts
+- ✅ Onglet « Marchés publics » (alertes, tableau par société, principaux acheteurs, marchés avec procédure et offre unique signalée),
+  section du rapport PDF, piste « Sources complémentaires » ; API `GET /api/investigations/{id}/public-contracts`

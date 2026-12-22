@@ -340,8 +340,8 @@ def money_flows(c: Context) -> dict:
     decp = (root.data or {}).get("decp") if root else None
     if decp and decp.get("total"):
         total = sum((x.get("total") or 0) for x in decp.get("par_nature") or [])
-        constats.append({"texte": f"Commande publique : {decp['total']} marché(s) public(s) en titulaire principal"
-                         + (f", {_eur(total)} au total" if total else "") + " (détail dans « Sources complémentaires »)"})
+        constats.append({"texte": f"Commande publique : {decp['total']} marché(s) public(s) attribué(s) (titulaire ou co-titulaire)"
+                         + (f", {_eur(total)} au total" if total else "") + " (détail dans l'onglet « Marchés publics »)"})
     if rows:
         statut = "alerte" if any(x.get("alerte") for x in constats) else "rien_signale"
         resume = f"Subventions, distributions et comptes courants lus sur {len(rows)} exercice(s) (comptes saisis INPI)"
@@ -367,14 +367,18 @@ def other_sources(c: Context) -> dict:
     constats = []
     if decp:
         if decp.get("total"):
-            total = sum((x.get("total") or 0) for x in decp.get("par_nature") or [])
-            constats.append({"texte": f"{decp['total']} marché(s) public(s) attribué(s) comme titulaire principal"
-                             + (f", {total:,.0f} € au total".replace(",", " ") if total else "")})
+            constats.append({"texte": f"{decp['total']} marché(s) public(s) attribué(s) comme titulaire ou co-titulaire"
+                             + (f", {decp['montant_total']:,.0f} € au total".replace(",", " ") if decp.get("montant_total") else "")
+                             + (f" ({decp['periode']['debut']} – {decp['periode']['fin']})" if (decp.get("periode") or {}).get("debut") else "")})
             for m in (decp.get("marches") or [])[:5]:
-                constats.append({"texte": f"{m.get('datenotification')} – {m.get('acheteur_nom')} – {(m.get('objet') or '')[:120]}"
+                constats.append({"texte": f"{m.get('datenotification')} – {m.get('acheteur_nom') or m.get('acheteur_id')} – {(m.get('objet') or '')[:120]}"
                                  + (f" – {m['montant']:,.0f} €".replace(",", " ") if m.get("montant") else "")})
         else:
-            constats.append({"texte": "Aucun marché public trouvé en tant que titulaire principal (DECP)"})
+            constats.append({"texte": "Aucun marché public trouvé en tant que titulaire ou co-titulaire (DECP)"})
+    commande = (root.data or {}).get("commande_publique") if root else None
+    for x in [x for x in (commande or {}).get("societes") or [] if not x.get("cible") and x.get("total")][:5]:
+        constats.append({"texte": f"Société liée {x['label']} ({x['lien']}) : {x['total']} marché(s) public(s)"
+                         + (f", {x['montant_total']:,.0f} €".replace(",", " ") if x.get("montant_total") else "")})
     boamp = (root.data or {}).get("boamp") if root else None
     if boamp:
         if boamp.get("retenus"):
@@ -397,19 +401,20 @@ def other_sources(c: Context) -> dict:
                          + (" — homonymie possible, à vérifier" if d.homonym_risk != "faible" else ""),
                          "url": d.url, "date": str(d.date) if d.date else None, "alerte": True})
     if screened and not sanctions:
-        constats.append({"texte": "Aucune correspondance dans les sanctions AMF ni dans le registre des gels des avoirs "
-                         "(entreprise, sociétés liées et dirigeants criblés automatiquement)"})
+        constats.append({"texte": "Aucune correspondance dans les sanctions AMF, le registre des gels des avoirs ni la liste "
+                         "consolidée des sanctions de l'UE (entreprise, sociétés liées et dirigeants criblés automatiquement). "
+                         "Cela ne prouve pas l'absence de sanction : voir l'onglet Sanctions pour ce que ces listes ne couvrent pas."})
     statut = "alerte" if sanctions else ("rien_signale" if decp or screened else "partiel")
     return {
         "id": "sources", "titre": "Sources complémentaires : marchés publics, sanctions, gels des avoirs",
         "statut": statut,
-        "resume": ("Marchés publics (DECP), sanctions AMF et gels des avoirs vérifiés automatiquement"
+        "resume": ("Marchés publics (DECP), sanctions AMF, gels des avoirs et sanctions de l'UE vérifiés automatiquement"
                    if screened else "Marchés publics vérifiés automatiquement (DECP) ; sanctions et gels des avoirs à consulter"),
         "constats": constats,
         "a_faire": [("Lire les décisions citées pour confirmer l'identité des personnes visées." if sanctions else
-                     "Relancer l'investigation pour cribler automatiquement les sanctions AMF et les gels des avoirs." if not screened else
+                     "Relancer l'investigation pour cribler automatiquement les sanctions AMF, les gels des avoirs et les sanctions de l'UE." if not screened else
                      "Aucune action : criblage automatique sans résultat."),
-                    "Sanctions de l'ACPR (banque, assurance) : consultation manuelle pour l'instant.",
+                    "Sanctions de l'ACPR (banque, assurance, paiement, crypto-actifs) : consultation manuelle, le site refuse les accès automatisés.",
                     "Les groupements sont couverts par le BOAMP (recherche par nom : vérifier qu'il s'agit bien de la même société)."],
         "liens": [
             {"label": "Recherche de la personne (Annuaire des entreprises)",
@@ -417,10 +422,11 @@ def other_sources(c: Context) -> dict:
         ] if root and root.kind == "person" else [
             {"label": "Fiche RNE (actes et comptes)", "url": f"https://data.inpi.fr/entreprises/{siren}"},
             {"label": "Annuaire des entreprises", "url": f"https://annuaire-entreprises.data.gouv.fr/entreprise/{siren}"},
-            {"label": "Marchés publics (DECP)", "url": f"https://data.economie.gouv.fr/explore/dataset/decp-v3-marches-valides/table/?q={siren}"},
+            {"label": "Marchés publics (DECP)", "url": f"https://data.economie.gouv.fr/explore/dataset/decp-2022-marches-valides/table/?q={siren}"},
             {"label": "AMF (rubrique Sanctions et transactions)", "url": "https://www.amf-france.org/fr"},
             {"label": "BOAMP (avis de marchés)", "url": f"https://www.boamp.fr/pages/recherche/?q={(root.label if root else '')}"},
-            {"label": "ACPR (rubrique Commission des sanctions)", "url": "https://acpr.banque-france.fr/"},
+            {"label": "ACPR (rubrique Commission des sanctions)", "url": "https://acpr.banque-france.fr/fr/sanctions"},
+            {"label": "Carte des sanctions de l'UE", "url": "https://www.sanctionsmap.eu/"},
             {"label": "Registre des gels des avoirs", "url": "https://gels-avoirs.dgtresor.gouv.fr/"},
         ],
     }

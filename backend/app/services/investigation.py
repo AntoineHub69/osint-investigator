@@ -74,6 +74,8 @@ class Investigator:
         self.lectures: dict[str, dict] = {}
         self.ocr_deadline: float | None = None
         self.ocr_budget_hit = False
+        # Historique : annonces BODACC réduites aux champs comparés, par SIREN, avec l'étendue de la lecture
+        self.history_bodacc: dict[str, tuple[list[dict], str]] = {}
 
     # ------------------------------------------------------------------ utilitaires
     def logline(self, message: str, level: str = "info"):
@@ -86,13 +88,8 @@ class Investigator:
         log.info("[%s] %s", self.inv.id[:8], message)
 
     async def complementary_checks(self, root: Entity):
-        """Vérifications ciblées : marchés publics (DECP) et sanctions personnelles des dirigeants (BODACC)."""
-        res = await self.safe("Marchés publics (DECP)", registry.decp.marches(root.siren), timeout=60) if root.siren else None
-        if res:
-            sid = self.record(res)
-            root.data = {**root.data, "decp": {**res.data, "source_id": sid}}
-            if res.data["total"]:
-                self.logline(f"Marchés publics : {res.data['total']} marché(s) attribué(s) en tant que titulaire")
+        """Vérifications ciblées : sanctions personnelles des dirigeants (BODACC). Les marchés publics sont lus plus tard
+        (public_contracts), une fois les élus identifiés."""
         # Dirigeants personnes physiques de la racine en priorité, puis des sociétés liées (12 au plus)
         rels = list(self.db.scalars(select(Relation).where(Relation.investigation_id == self.inv.id,
                                                            Relation.kind.in_(("dirigeant", "ancien_dirigeant")))))
@@ -435,6 +432,11 @@ class Investigator:
         if not res:
             return
         sid = self.record(res)
+        if ent.siren:
+            self.history_bodacc[ent.siren] = ([
+                {"id": a.get("id"), "date": a.get("date"), "famille": a.get("famille"), "famille_lib": a.get("famille_lib"),
+                 "jugement": {"nature": (a.get("jugement") or {}).get("nature")}, "url": a.get("url"), "capital": a.get("capital"),
+                 "date_cloture_comptes": a.get("date_cloture_comptes")} for a in res.data], "complet" if full else "procedures")
         gouvernance = []
         for a in res.data:
             when = to_date(a.get("date"))
@@ -654,6 +656,18 @@ class Investigator:
             self.db.rollback()
             self.logline(f"Croisement élus / représentants d'intérêts impossible ({type(exc).__name__}: {exc})", "error")
 
+    async def public_contracts(self, root: Entity):
+        """Marchés publics de la cible et des sociétés de ses dirigeants, acheteurs identifiés (rapprochement avec les élus)."""
+        from . import public_contracts
+
+        try:
+            public_contracts.log_summary(self, await public_contracts.collect(self, root))
+            self.db.commit()
+        except Exception as exc:  # ne doit jamais faire échouer l'investigation
+            self.db.rollback()
+            log.exception("commande publique")
+            self.logline(f"Marchés publics (DECP) impossibles à lire ({type(exc).__name__}: {exc})", "error")
+
     async def press_and_judicial(self, root: Entity):
         if root.kind == "person":
             # Personne : presse seulement (les décisions de justice sont pseudonymisées pour les personnes physiques)
@@ -676,7 +690,11 @@ class Investigator:
             targets += [PressTarget(p, "person", self.press_person_name(p), [name], surname=(p.data or {}).get("nom")) for p in persons]
             await self.press_web(targets)
         if self.options["judicial"] and registry.judilibre.is_configured():
+            from .sanctions import set_source
             res = await self.safe(f"Judilibre « {name} »", registry.judilibre.search(name))
+            set_source(root, "judilibre", statut="ok" if res else "inaccessible", recherche=name,
+                       correspondances=len(res.data) if res else 0, total=(res.payload or {}).get("total") if res else None,
+                       **({} if res else {"erreur": "Judilibre n'a pas répondu ou a refusé les identifiants PISTE (voir le journal)."}))
             if res:
                 sid = self.record(res)
                 for dec in res.data:
@@ -1225,6 +1243,37 @@ class Investigator:
         self.db.commit()
         return report
 
+    def record_history(self):
+        """Conserve l'état de chaque société collectée et inscrit au journal les changements depuis le passage précédent."""
+        from . import history
+
+        root_changes, total, companies = [], 0, 0
+        try:
+            for ent in list(self.entities.values()):
+                if ent.kind != "company" or not ent.siren or not (ent.data or {}).get("identite"):
+                    continue
+                annonces, scope = self.history_bodacc.get(ent.siren, (None, "complet"))
+                state = history.state_from_entity(ent.data, annonces, scope)
+                if not state:
+                    continue
+                changes = history.record(self.db, ent.siren, state, "enquete", self.inv.id, label=ent.label)
+                companies += 1
+                total += len(changes)
+                if ent.is_root:
+                    root_changes = changes
+            self.db.commit()
+        except Exception as exc:  # l'historique ne doit jamais faire échouer l'investigation
+            self.db.rollback()
+            self.logline(f"Historique des changements impossible ({type(exc).__name__}: {exc})", "warning")
+            return
+        if root_changes:
+            prev = root_changes[0].previous_at
+            self.logline(f"Changements depuis le passage du {prev.strftime('%d/%m/%Y') if prev else '?'} : "
+                         + " ; ".join(c.title for c in root_changes[:6]) + (" ; …" if len(root_changes) > 6 else ""), "warning")
+        self.logline(f"Historique : état de {companies} société(s) enregistré, {total} changement(s) détecté(s) "
+                     "depuis les passages précédents")
+        self.history_bodacc.clear()
+
     # ------------------------------------------------------------------ investigation sur une personne
     async def run_person(self):
         """Racine = personne physique. Mandats au RNE (via l'Annuaire), mandats passés publiés au BODACC,
@@ -1344,14 +1393,17 @@ class Investigator:
         try:
             from .sanctions import screen
             found = await screen(self, root)
-            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs), "
-                         f"{found['amf'] + found['gels']} correspondance(s)", "warning" if found['amf'] + found['gels'] else "info")
+            n = found['amf'] + found['gels'] + found['ue']
+            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs, liste consolidée de l'UE), "
+                         f"{n} correspondance(s) ; ACPR à consulter manuellement", "warning" if n else "info")
         except Exception as exc:
             self.db.rollback()
             self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
         await self.h2a_check(root)
         self.public_roles(root)
+        await self.public_contracts(root)
         await self.press_and_judicial(root)
+        self.record_history()
         self.set_progress(85)
 
         flags = detect_red_flags(self.db, inv)
@@ -1416,13 +1468,15 @@ class Investigator:
         try:
             from .sanctions import screen
             found = await screen(self, root)
-            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs), "
-                         f"{found['amf'] + found['gels']} correspondance(s)", "warning" if found['amf'] + found['gels'] else "info")
+            n = found['amf'] + found['gels'] + found['ue']
+            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs, liste consolidée de l'UE), "
+                         f"{n} correspondance(s) ; ACPR à consulter manuellement", "warning" if n else "info")
         except Exception as exc:  # le criblage ne doit jamais faire échouer l'investigation
             self.db.rollback()
             self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
         await self.h2a_check(root)
         self.public_roles(root)
+        await self.public_contracts(root)
         try:
             from .benchmark import benchmark_entity
             bench = await asyncio.wait_for(benchmark_entity(self.db, root), 90)
@@ -1443,6 +1497,7 @@ class Investigator:
                 self.db.commit()
 
         await self.press_and_judicial(root)
+        self.record_history()
         self.set_progress(85)
 
         flags = detect_red_flags(self.db, inv)

@@ -78,6 +78,20 @@ def test_full_investigation(real_annuaire, real_bodacc, real_ratios):
         assert len(fin["analysis"]["series"]) == 5
         pdf = client.get(f"/api/investigations/{inv_id}/report.pdf")
         assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+        # Historique : l'état de DANONE est conservé ; un second passage identique ne signale aucun changement
+        hist = client.get(f"/api/investigations/{inv_id}/changes").json()
+        assert hist["passages"] >= 1 and hist["etat_connu"]["denomination"] == "DANONE"
+        assert hist["etat_connu"]["depots_comptes"], "comptes déposés relevés au BODACC"
+        before = len(client.get("/api/changes?siren=552032534").json())
+        rerun = Investigation(title="t2", query="552032534", depth=1, options={"press": False, "judicial": False})
+        with SessionLocal() as db:
+            db.add(rerun)
+            db.commit()
+        with respx.mock(assert_all_called=False) as router:
+            _mock(router, real_annuaire, real_bodacc, real_ratios)
+            asyncio.run(run_investigation(rerun.id))
+        assert len(client.get("/api/changes?siren=552032534").json()) == before
+        assert client.get("/api/companies/552032534/history").json()["passages"] >= 2
         open("/tmp/rapport-test.pdf", "wb").write(pdf.content)
 
 

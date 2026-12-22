@@ -57,7 +57,10 @@ async def startup():
     from .services.investigation import launch, resume_interrupted
 
     init_db()
-    auth.bootstrap_admin()
+    try:
+        auth.bootstrap_admin()
+    except Exception:  # ne jamais empêcher le démarrage ; nouvel essai à la première requête
+        logging.getLogger(__name__).exception("Création du compte administrateur impossible au démarrage")
     for inv_id in resume_interrupted():  # investigations qui attendaient leur tour
         launch(inv_id)
     if get_settings().referentials_autoload:
