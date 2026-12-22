@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 from ..models import Entity, Event, Financial, Relation
+from .act_facts import role_family
+from .act_links import same_holder
 from .financial import comparable_rows
 from .legal import form_of
 from .normalize import TRANCHES_EFFECTIFS, address_signature, split_prenoms
@@ -21,6 +23,10 @@ RULES_LEGALITY = {
     "CHARGES_EXTERNES_HAUSSE": "Autres achats et charges externes en hausse d'au moins 40 % et 50 000 € alors que le chiffre d'affaires progresse de moins de 5 %.",
     "COMPTE_COURANT_DEBITEUR": "Mention, dans les comptes déposés, d'un compte courant d'associé débiteur ou d'avances consenties à un dirigeant.",
     "CAUTION_DONNEE": "Caution donnée par la société, relevée dans un acte ou des comptes lus.",
+    "MANDAT_EXPIRE": "Mandat à durée limitée lu dans un acte, échu depuis plus de six mois, sans renouvellement trouvé, pour une personne toujours au registre.",
+    "APPORT_SANS_COMMISSAIRE": "Apport en nature de plus de 30 000 € lu dans un acte, avec une dispense de commissaire aux apports ou sans rapport trouvé.",
+    "APPORT_VALEUR_CONTESTEE": "Réserve d'un commissaire aux apports sur la valeur retenue, relevée dans un acte.",
+    "APPORT_NATURE_IMPORTANT": "Information : apport en nature de plus de 30 000 €, avec la valeur retenue à comparer au rapport du commissaire aux apports.",
     "CUMUL_MANDATS_SA": "Personne exerçant plus de cinq mandats dans des sociétés anonymes, ou plus de deux directions générales.",
     "ACTIONNAIRE_MAJORITAIRE_NON_DIRIGEANT": "Personne détenant plus de la moitié du capital selon un acte, sans mandat de direction connu dans la société.",
     "DETENTION_SOUS_SEUIL_RBE": "Plusieurs sociétés détenant chacune entre 20 et 25 % du capital, avec un dirigeant commun ou au nombre de trois.",
@@ -57,6 +63,9 @@ def _ident(e: Entity) -> dict:
     return d.get("identite") or d.get("profil_mandat") or {}
 
 
+SEUIL_APPORT = 30_000  # articles D. 223-6-1 et D. 227-3 du Code de commerce
+
+
 def _is_cac(role: str | None) -> bool:
     return "commissaire aux comptes" in normalize(role)
 
@@ -71,7 +80,8 @@ def _streak(flags: list[tuple[int, bool]]) -> list[int]:
     return out[::-1]
 
 
-def legality_flags(fb, root: Entity | None, entities: list[Entity], relations: list[Relation], events: list[Event], fins: list[Financial]):
+def legality_flags(fb, root: Entity | None, entities: list[Entity], relations: list[Relation], events: list[Event], fins: list[Financial],
+                   today: date | None = None):
     rows_by_entity = defaultdict(list)
     for f in fins:
         rows_by_entity[f.entity_id].append(f)
@@ -92,6 +102,7 @@ def legality_flags(fb, root: Entity | None, entities: list[Entity], relations: l
     if root is not None and root.kind == "company":
         regulated_activity(fb, root)
     acts_flags(fb, root, {e.id: e for e in entities})
+    mandate_and_contribution_flags(fb, root, entities, relations, today)
     network_flags(fb, entities, relations, collective)
 
 
@@ -272,6 +283,116 @@ def acts_flags(fb, root: Entity | None, by_id: dict[str, Entity]):
                        "Ce montage (« coup d'accordéon ») sert le plus souvent à apurer des pertes. Vérifier si tous les associés ont pu souscrire.",
                        ent, [{"document": o.get("document"), "page": o.get("page"), "operation": o.get("resume")} for o in group[:6]],
                        [o.get("source_id") for o in group])
+
+
+def mandate_and_contribution_flags(fb, root: Entity | None, entities: list[Entity], relations: list[Relation], today: date | None):
+    by_id = {e.id: e for e in entities}
+    heads = defaultdict(list)
+    for r in relations:
+        if r.kind in ("dirigeant", "dirigeant_pm", "commissaire_aux_comptes") and r.source_id in by_id:
+            heads[r.target_id].append(r)
+    for s in ((root.data or {}).get("lecture_actes") or {}).get("societes") or [] if root is not None else []:
+        ent = by_id.get(s.get("entity_id"))
+        if ent is None or _ident(ent).get("etat_administratif") == "C":
+            continue
+        docs = sorted((d for d in s.get("documents") or [] if d.get("faits")), key=lambda d: d.get("date_document") or "")
+        filed = s.get("depots_actes") or []
+        expired_mandates(fb, ent, docs, filed, heads.get(ent.id, []), by_id, today or date.today())
+        contributions(fb, ent, docs, filed)
+
+
+def _expiry(decided: date, duree: dict) -> date | None:
+    """Échéance la plus tardive compatible avec l'acte : une date de dépôt suit la décision, et un mandat compté en
+    exercices prend fin à l'assemblée qui approuve les comptes, jusqu'à six mois après la clôture."""
+    last = _d(duree.get("dernier_exercice"))
+    if last:
+        return last + timedelta(days=183)
+    if not duree.get("nombre"):
+        return None
+    return decided + timedelta(days=round(365.25 * duree["nombre"]) + (183 if duree["unite"] == "exercices" else 0))
+
+
+def expired_mandates(fb, ent: Entity, docs: list[dict], filed: list[dict], heads: list[Relation], by_id: dict[str, Entity], today: date):
+    decisions = [(d, m) for d in docs if d.get("date_document") for m in d["faits"].get("mandats") or []
+                 if m.get("action") in ("nomination", "renouvellement")]
+    rules = [(d, r) for d in docs for r in d["faits"].get("durees_mandats") or [] if r.get("statut") == "lu"]
+    for rel in heads:
+        who = by_id[rel.source_id]
+        data = who.data or {}
+        ref = ({"type": "societe", "label": who.label, "siren": who.siren} if who.kind == "company" else
+               {"type": "personne", "nom": data.get("nom") or who.label, "prenoms": data.get("prenoms"), "naissance": (data.get("date_de_naissance") or "")[:7]})
+        family = role_family(rel.role) or ("commissaire aux comptes" if rel.kind == "commissaire_aux_comptes" else None)
+        own = [(d, m) for d, m in decisions if same_holder(ref, m["qui"]) and role_family(m.get("fonction")) == family]
+        if not family or not own:
+            continue
+        doc, m = own[-1]
+        if m.get("statut") != "lu":
+            continue  # la dernière décision est mal lue : rien ne peut être affirmé
+        duree, origin = m.get("duree"), "l'acte"
+        if not duree:
+            rule = next(((d, r) for d, r in reversed(rules) if r["fonction"] == family), None)
+            if rule:
+                duree, origin = rule[1]["duree"], "les statuts"
+            elif family == "commissaire aux comptes":
+                duree, origin = {"nombre": 6, "unite": "exercices"}, "la loi"
+        decided = _d(doc["date_document"])
+        end = _expiry(decided, duree) if duree and decided else None
+        if not end or (today - end).days <= 183:
+            continue
+        # Un acte déposé depuis, dont le titre touche aux mandats, peut contenir le renouvellement même s'il n'a pas été compris
+        if any(str(x.get("date") or "")[:10] > str(decided) and re.search(r"renouvel|nomination|mandat|changement", normalize(x.get("titre"))) for x in filed):
+            continue
+        length = (f"jusqu'à l'approbation des comptes clos le {duree['dernier_exercice']}" if duree.get("dernier_exercice")
+                  else f"{duree['nombre']} {duree['unite']}")
+        unread = max(0, len(filed) - sum(1 for d in docs if d.get("kind") == "acte"))
+        fb.add("MANDAT_EXPIRE", "legalite", "low", 0.45 if origin == "l'acte" else 0.35,
+               f"{ent.label} : mandat de {who.label} ({m['fonction']}) apparemment échu, sans renouvellement trouvé",
+               f"{'Renouvellement' if m['action'] == 'renouvellement' else 'Nomination'} dans un acte déposé le {decided}. Durée selon {origin} : {length}, "
+               f"soit une échéance estimée au plus tard au {end}. Cette personne figure toujours au registre. Un renouvellement à l'identique "
+               "n'est pas toujours déposé au greffe : son absence ne prouve pas qu'il n'a pas eu lieu."
+               + (f" {unread} acte(s) déposé(s) n'ont pas été lus." if unread else ""),
+               ent, [{"document": doc.get("document"), "page": m.get("page"), "extrait": m.get("extrait"), "echeance_estimee": str(end)}],
+               [doc.get("source_id"), *(rel.source_ids or [])])
+
+
+def contributions(fb, ent: Entity, docs: list[dict], filed: list[dict]):
+    form = form_of(ent)
+    if form not in ("SARL", "SA", "SAS"):
+        return  # les autres formes ne sont pas soumises à ce contrôle
+    found = {}
+    for d in docs:
+        for a in d["faits"].get("apports_nature") or []:
+            if a.get("statut") == "lu" and a["valeur"] > SEUIL_APPORT:
+                found.setdefault(a["valeur"], (d, a))  # les statuts mis à jour répètent les apports d'origine
+    audit = [(d, c) for d in docs for c in d["faits"].get("commissaire_apports") or [] if c.get("statut") == "lu"]
+    for d, c in audit:
+        if c["constat"] == "reserve":
+            fb.add("APPORT_VALEUR_CONTESTEE", "legalite", "high", 0.5, f"{ent.label} : réserve sur la valeur d'un apport",
+                   "Formulation relevée dans un acte qui cite un commissaire aux apports. Lire la conclusion complète du rapport avant toute interprétation.",
+                   ent, [{"document": d.get("document"), "page": c.get("page"), "extrait": c.get("extrait")}], [d.get("source_id")])
+    if not found:
+        return
+    items = [{"document": d.get("document"), "page": a.get("page"), "valeur": a["valeur"], "biens": ", ".join(a.get("biens") or []) or None,
+              "extrait": a.get("extrait")} for d, a in found.values()]
+    sources = [d.get("source_id") for d, _ in found.values()]
+    amounts = ", ".join(_eur(v) for v in sorted(found, reverse=True)[:4])
+    fb.add("APPORT_NATURE_IMPORTANT", "legalite", "info", 0.6, f"{ent.label} : apport en nature de {amounts}",
+           "Valeur retenue dans l'acte. Elle se compare au rapport du commissaire aux apports et aux comptes de la société ou de l'activité apportée. "
+           "Aucune anomalie n'est constatée.", ent, items[:6], sources)
+    if any(c["constat"] == "intervention" for _, c in audit) or any(
+            re.search(r"commissaires? (?:aux apports|a la fusion|a la scission)", normalize(x.get("titre"))) for x in filed):
+        return
+    waived = next(((d, c) for d, c in audit if c["constat"] == "dispense"), None)
+    if waived and form != "SA":
+        fb.add("APPORT_SANS_COMMISSAIRE", "legalite", "medium", 0.5, f"{ent.label} : apport en nature de {amounts} avec dispense de commissaire aux apports",
+               f"Les associés peuvent se dispenser d'un commissaire aux apports si aucun apport ne dépasse {_eur(SEUIL_APPORT)} et si l'ensemble ne dépasse pas "
+               "la moitié du capital. La valeur lue peut réunir plusieurs apports plus petits.",
+               ent, items[:6] + [{"document": waived[0].get("document"), "page": waived[1].get("page"), "extrait": waived[1].get("extrait")}],
+               [*sources, waived[0].get("source_id")])
+    else:
+        fb.add("APPORT_SANS_COMMISSAIRE", "legalite", "low", 0.35, f"{ent.label} : aucun commissaire aux apports trouvé pour un apport en nature de {amounts}",
+               "Ni les actes lus ni les intitulés des dépôts ne citent son rapport. Il peut se trouver dans un acte non lu ou annexé sous un autre titre.",
+               ent, items[:6], sources)
 
 
 # ------------------------------------------------------------------ réseau

@@ -878,10 +878,11 @@ class Investigator:
 
     # ------------------------------------------------------------------ lecture des actes (OCR)
     ACT_TYPES = re.compile(r"cession|apport|capital|statuts|proces[- ]verbal|\bpv\b|decision|transmission|"
-                           r"fusion|souscri|actions?|parts?|nantissement|agrement|nomination|demission|associes?|dissolution|liquidation|"
+                           r"fusion|souscri|actions?|parts?|nantissement|agrement|nomination|renouvel|mandat|changement de|demission|associes?|dissolution|liquidation|"
                            r"prorogation|poursuite d.activite", re.I)
     # Lus en premier : les actes qui disent qui détient la société
     ACT_FIRST = re.compile(r"cession|statuts|souscri|apport|capital|associes?", re.I)
+    ACT_MANDATES = re.compile(r"renouvel|nomination|mandat|changement de|commissaires? aux apports", re.I)
 
     def ocr_ok(self) -> bool:
         from .ocr import ocr_available
@@ -976,7 +977,13 @@ class Investigator:
         b = self.lecture_bucket(ent)
         b["actes_disponibles"] = sum(1 for d in documents if d.get("kind") == "acte")
         b["actes_capital"] = len(actes)
-        for doc in actes[:self.settings.ocr_docs_per_company]:
+        # Liste des dépôts : un renouvellement ou un rapport de commissaire aux apports peut y figurer sans avoir été lu
+        b["depots_actes"] = [{"date": (d.get("date") or "")[:10], "titre": d.get("title")} for d in documents if d.get("kind") == "acte"]
+        limit = self.settings.ocr_docs_per_company
+        # En plus des actes sur le capital : les derniers portant sur les mandats, et les rapports sur les apports
+        extra = [d for d in actes[limit:] if self.ACT_MANDATES.search(_norm(d.get("title") or ""))]
+        extra.sort(key=lambda d: d.get("date") or "", reverse=True)
+        for doc in actes[:limit] + extra[:self.settings.ocr_mandate_docs]:
             if not self.ocr_ok() and self.ocr_budget_hit:
                 b.setdefault("non_lus", []).append({"document": doc.get("title"), "date": doc.get("date"),
                                                     "document_id": self.doc_row(ent, doc, list_sid).id})

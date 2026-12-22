@@ -412,7 +412,7 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
     for ent in entities:
         if ent.kind == "company" and (ent.is_root or (ent.data or {}).get("comptes_inpi")):
             audit_accounts(fb, ent, relations, [f for f in fins if f.entity_id == ent.id])
-    legality_flags(fb, root, entities, relations, events, fins)
+    legality_flags(fb, root, entities, relations, events, fins, today)
     if root:
         leads_flags(fb, db, inv, root)
 
