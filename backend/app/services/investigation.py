@@ -468,6 +468,7 @@ class Investigator:
                     {"date": a.get("date"), "nature": (a.get("jugement") or {}).get("nature"), "url": a.get("url")}
                     for a in res.data if a["famille"] == "collective"
                 ],
+                "capital": next((a["capital"] for a in sorted(res.data, key=lambda a: a.get("date") or "", reverse=True) if a.get("capital")), None),
                 "radiations": [a.get("date") for a in res.data if a["famille"] == "radiation"],
                 "transferts_siege": [
                     a.get("date") for a in res.data if "transfert" in normalize(a.get("descriptif")) and "siege" in normalize(a.get("descriptif"))

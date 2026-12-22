@@ -202,4 +202,8 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Actes : durée des mandats (décision, statuts, ou six exercices pour le commissaire aux comptes), renouvellements, apports en nature
   chiffrés, intervention, dispense ou réserve du commissaire aux apports ; quatre règles (`MANDAT_EXPIRE`, `APPORT_SANS_COMMISSAIRE`,
   `APPORT_VALEUR_CONTESTEE`, `APPORT_NATURE_IMPORTANT`) ; deux actes de plus lus par société sur ces sujets (`OCR_MANDATE_DOCS`)
+- ✅ Signaux inspirés d'affaires publiques et de la méthode manuelle : autres créances en hausse, dettes fiscales en hausse et trésorerie en
+  baisse, siège et dirigeant modifiés avant une procédure, direction entièrement remplacée, fonds vendu à une société liée avant une
+  procédure, profil de société éphémère, holding sans moyens, SCI à la même adresse, activité commerciale d'un commissaire aux comptes,
+  association dont un dirigeant dirige une société ; clause des statuts limitant les pouvoirs du dirigeant (onglet Actes)
 - ⏳ Suivi automatique des modifications de textes par l'API Légifrance (compte PISTE)
