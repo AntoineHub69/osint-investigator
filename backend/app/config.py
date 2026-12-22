@@ -54,6 +54,9 @@ class Settings(BaseSettings):
 
     # Garde-fous du moteur d'investigation
     max_depth: int = 3
+    # Remontée des holdings au-delà de la profondeur : niveaux de « dirigeant personne morale » suivis vers le haut
+    holding_max_levels: int = 6
+    holding_max_companies: int = 25
     # Ressources (valeurs adaptées à une instance gratuite de 512 Mo)
     concurrency: int = 4                  # collectes simultanées au sein d'une investigation
     cascade_budget_min: int = 25          # durée maximale de la cascade (minutes)
