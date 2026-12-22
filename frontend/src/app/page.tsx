@@ -22,7 +22,7 @@ export default function Dashboard() {
         </div>
       </section>
 
-      {error && <div className="card p-4 text-sm text-red-600">API injoignable : {error.message}</div>}
+      {error && !data && <div className="card p-4 text-sm text-red-600">{error.message}</div>}
 
       <section className="grid grid-cols-2 gap-4 md:grid-cols-4">
         {[
