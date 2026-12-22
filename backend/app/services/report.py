@@ -285,6 +285,7 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         "docs_press_unverified": sum(1 for d in docs if d.kind == "presse" and d.homonym_risk not in ("faible", "moyen")),
         "docs_judiciaires": [d for d in docs if d.kind == "decision"],
         "docs_registre": [d for d in docs if d.kind in ("acte", "comptes")],
+        "recoupements_actes": (root.data or {}).get("recoupements_actes") if root else None,
         "lecture_actes": (root.data or {}).get("lecture_actes") if root else None,
         "web_url": (get_settings().public_web_url or "").rstrip("/"),
         "qualif": QUALIF,

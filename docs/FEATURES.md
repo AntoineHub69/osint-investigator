@@ -53,7 +53,9 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
   Rubrique « À creuser » : associé absent du dernier tableau, aller-retour de titres, prix qui ne dit pas tout
 - ✅ Liens créés par ces faits (lecture sûre seulement) : associé, ancien associé, participation, mandat déclaré, société citée ;
   les sociétés découvertes entrent dans la cascade, et les actes des associés et filiales sont lus à leur tour (3 par défaut)
-- ❌ Recherche inverse « quels actes déposés citent telle société » : elle suppose d'avoir indexé tous les actes du registre
+- 🟡 Recherche inverse « quels actes citent telle société ou personne » (page « Actes lus ») : index local des actes déjà lus, commun à
+  toutes les investigations et conservé après leur suppression. Chaque investigation y recoupe son réseau. Ne couvre pas les actes
+  du registre que la plateforme n'a pas lus
 
 ## E. Cartographie
 - ✅ Graphe Cytoscape interactif, filtres par type de lien, recherche, survol, nœuds cliquables vers les fiches
