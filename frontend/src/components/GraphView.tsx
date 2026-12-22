@@ -16,6 +16,9 @@ const EDGE_COLORS: Record<string, string> = {
   domiciliation: "#b45309",
   commissaire_aux_comptes: "#f2a600",
   actionnaire: "#00b894",
+  ancien_actionnaire: "#7fcfb8",
+  mandat_declare: "#64748b",
+  cite_acte: "#cbd5e1",
   beneficiaire_effectif: "#00b894",
 };
 
@@ -28,7 +31,7 @@ export default function GraphView({ graph, onSelect }: { graph: any; onSelect: (
   const cyRef = useRef<cytoscape.Core | null>(null);
   const [filters, setFilters] = useState<Record<string, boolean>>({
     dirigeant: true, dirigeant_pm: true, participation: true, ancien_dirigeant: true, adresse_partagee: true,
-    domiciliation: true, commissaire_aux_comptes: true,
+    domiciliation: true, commissaire_aux_comptes: true, actionnaire: true, ancien_actionnaire: true, mandat_declare: true, cite_acte: true,
   });
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<Mode>("reseau");
@@ -56,8 +59,8 @@ export default function GraphView({ graph, onSelect }: { graph: any; onSelect: (
         { selector: "node[risk >= 30]", style: { "border-color": "#dc2626", "border-width": 3 } },
         { selector: "edge", style: { width: 1.2, "curve-style": "bezier", "line-color": "#94a3b8", "target-arrow-shape": "triangle", "target-arrow-color": "#94a3b8", "arrow-scale": 0.7 } },
         ...Object.entries(EDGE_COLORS).map(([k, c]) => ({ selector: `edge[kind="${k}"]`, style: { "line-color": c, "target-arrow-color": c } })),
-        { selector: 'edge[kind="dirigeant_pm"], edge[kind="participation"]', style: { width: 2 } },
-        { selector: 'edge[kind="ancien_dirigeant"], edge[kind="adresse_partagee"]', style: { "line-style": "dashed" } },
+        { selector: 'edge[kind="dirigeant_pm"], edge[kind="participation"], edge[kind="actionnaire"]', style: { width: 2 } },
+        { selector: 'edge[kind="ancien_dirigeant"], edge[kind="adresse_partagee"], edge[kind="ancien_actionnaire"], edge[kind="cite_acte"]', style: { "line-style": "dashed" } },
         { selector: 'edge[kind="domiciliation"]', style: { "line-style": "dotted", "target-arrow-shape": "none" } },
         { selector: ".faded", style: { opacity: 0.12 } },
         { selector: ".hidden", style: { display: "none" } },
@@ -187,8 +190,8 @@ export default function GraphView({ graph, onSelect }: { graph: any; onSelect: (
         <section className="card p-5">
           <h2 className="font-semibold">Chaînes de contrôle</h2>
           <p className="mt-1 text-xs text-slate-500">
-            Holdings remontées par les dirigeants personnes morales (une société qui en préside une autre), filiales par les participations citées dans les comptes déposés.
-            Le registre ne publie pas la répartition du capital : une présidence ne prouve pas une détention majoritaire.
+            Holdings remontées par les dirigeants personnes morales (une société qui en préside une autre), filiales par les participations citées dans les comptes déposés, associés par les actes lus (part et date indiquées sur le lien).
+            Hors actes lus, la répartition du capital n'est pas publiée : une présidence ne prouve pas une détention majoritaire.
           </p>
           {!hasControl && <p className="mt-3 text-sm text-slate-500">Aucune holding ni participation relevée dans les sources consultées.</p>}
           {chains.amont?.length > 0 && (

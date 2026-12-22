@@ -3,6 +3,7 @@ import Link from "next/link";
 import { FileText, PenLine } from "lucide-react";
 import { apiFile, dateFr } from "@/lib/api";
 import { SourceRefs } from "@/components/Blocks";
+import ActFacts from "@/components/ActFacts";
 
 const LECTURE: Record<string, string> = { texte: "texte du PDF", ocr: "lecture OCR, dactylographié" };
 
@@ -53,8 +54,10 @@ export default function ActsPanel({ lecture, invId }: { lecture: any; invId: str
             </span>
           </div>
 
+          <ActFacts societe={s} invId={invId} />
+
           <div className="card p-5">
-            <h3 className="mb-1 text-sm font-semibold">Mentions lues dans les actes</h3>
+            <h3 className="mb-1 text-sm font-semibold">Mentions de montants contre titres</h3>
             <p className="mb-3 text-xs text-slate-500">Texte du PDF ou texte dactylographié reconnu avec une bonne confiance. À rapprocher du document pour toute utilisation.</p>
             {(s.operations || []).length ? (
               <ul className="space-y-3">
@@ -136,7 +139,7 @@ export default function ActsPanel({ lecture, invId }: { lecture: any; invId: str
           )}
         </section>
       ))}
-      {nbVerif === 0 && societes.length > 0 && <p className="text-xs text-slate-500">Aucun passage manuscrit ou incertain repéré dans les pages lues.</p>}
+      {nbVerif === 0 && societes.length > 0 && <p className="text-xs text-slate-500">Aucun passage manuscrit repéré dans les pages lues.</p>}
     </div>
   );
 }

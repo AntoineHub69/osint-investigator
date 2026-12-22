@@ -20,7 +20,7 @@ from .normalize import address_signature, is_masked
 # Liens orientés de l'amont (qui contrôle) vers l'aval (qui est contrôlé)
 CONTROL_KINDS = ("dirigeant_pm", "participation", "actionnaire")
 CONTROL_LABEL = {"dirigeant_pm": "dirigeant personne morale", "participation": "participation citée dans les comptes",
-                 "actionnaire": "actionnaire"}
+                 "actionnaire": "associé d'après un acte déposé"}
 DOMICILIATION_NAF = "82.11"
 
 

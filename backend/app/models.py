@@ -90,7 +90,8 @@ class Relation(Base):
     investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
     source_id: Mapped[str] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
     target_id: Mapped[str] = mapped_column(ForeignKey("entities.id", ondelete="CASCADE"))
-    # dirigeant | dirigeant_pm | adresse_partagee | ancien_dirigeant | actionnaire | beneficiaire_effectif
+    # dirigeant | dirigeant_pm | adresse_partagee | ancien_dirigeant | actionnaire | ancien_actionnaire | participation
+    # mandat_declare | cite_acte | commissaire_aux_comptes | beneficiaire_effectif
     kind: Mapped[str] = mapped_column(String(40))
     role: Mapped[str] = mapped_column(String(200), default="")
     data: Mapped[dict] = mapped_column(JSONType, default=dict)

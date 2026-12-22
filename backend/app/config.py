@@ -76,9 +76,10 @@ class Settings(BaseSettings):
     elus_all_municipal_councillors: bool = False
     # Lecture des actes et comptes numérisés (OCR Tesseract) : budget par investigation
     ocr_enabled: bool = True
-    ocr_budget_min: int = 10          # durée maximale cumulée de lecture des PDF par investigation
-    ocr_max_pages: int = 12           # pages numérisées lues par document
-    ocr_docs_per_company: int = 3     # actes lus par société (les plus récents touchant au capital)
+    ocr_budget_min: int = 15          # durée maximale cumulée de lecture des PDF par investigation
+    ocr_max_pages: int = 40           # pages numérisées lues par document
+    ocr_docs_per_company: int = 6     # actes lus par société (les plus récents touchant au capital)
+    ocr_linked_companies: int = 3     # sociétés associées ou détenues dont les actes sont lus aussi
 
     @property
     def llm_endpoint(self) -> tuple[str | None, str | None, str]:
