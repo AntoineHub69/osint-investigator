@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..connectors import registry
 from ..db import get_db
-from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
+from ..models import ActCitation, Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
 from ..services import ai, financial, investigation as engine
 from ..services.http import HttpError
 from ..services.redflags import RULES_DOC
@@ -471,40 +471,64 @@ def public_contracts(inv_id: str, db: Session = Depends(get_db)):
 
 
 def inpi_document(db: Session, inv_id: str, doc_id: str) -> Document:
-    from ..connectors.inpi import BASE as INPI_BASE
-
     get_inv(db, inv_id)
     d = db.get(Document, doc_id)
     if not d or d.investigation_id != inv_id:
         raise HTTPException(404, "Document introuvable")
-    if not (d.url or "").startswith(INPI_BASE + "/"):
+    check_inpi(d.url)
+    return d
+
+
+def check_inpi(url: str | None) -> None:
+    from ..connectors.inpi import BASE as INPI_BASE
+
+    if not (url or "").startswith(INPI_BASE + "/"):
         raise HTTPException(400, "Seuls les actes et comptes déposés à l'INPI sont servis ici")
     if not registry.inpi.is_configured():
         raise HTTPException(503, "Identifiants INPI non configurés (INPI_USERNAME et INPI_PASSWORD)")
-    return d
 
 
 @router.get("/investigations/{inv_id}/documents/{doc_id}/pdf")
 async def document_pdf(inv_id: str, doc_id: str, db: Session = Depends(get_db)):
     """PDF d'origine (acte ou comptes INPI) : téléchargé avec les identifiants du serveur et affiché tel quel."""
+    d = inpi_document(db, inv_id, doc_id)
+    return await inpi_pdf(d.url, (d.data or {}).get("id") or d.id)
+
+
+@router.get("/actes/citations")
+def act_citations(q: str = Query(min_length=2, max_length=200), db: Session = Depends(get_db)):
+    """Recherche inverse : quels actes déjà lus citent cette société (SIREN ou nom) ou cette personne."""
+    from ..services.act_index import search
+
+    return search(db, q)
+
+
+@router.get("/actes/citations/{citation_id}/pdf")
+async def act_citation_pdf(citation_id: str, db: Session = Depends(get_db)):
+    c = db.get(ActCitation, citation_id)
+    if not c:
+        raise HTTPException(404, "Acte relu ou retiré de l'index : relancez la recherche")
+    check_inpi(c.doc_url)
+    return await inpi_pdf(c.doc_url, c.id)
+
+
+async def inpi_pdf(url: str, name: str) -> FileResponse:
     import os
     import tempfile
 
     from starlette.background import BackgroundTask
 
-    d = inpi_document(db, inv_id, doc_id)
     fd, path = tempfile.mkstemp(suffix=".pdf")
     os.close(fd)
     try:
-        await registry.inpi.download_pdf(d.url, path)
+        await registry.inpi.download_pdf(url, path)
     except HttpError as exc:
         os.unlink(path)
         raise HTTPException(502, f"INPI : {exc}")
     except Exception:
         os.unlink(path)
         raise
-    name = f"{(d.data or {}).get('id') or d.id}.pdf"
-    return FileResponse(path, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}"'},
+    return FileResponse(path, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}.pdf"'},
                         background=BackgroundTask(os.unlink, path))
 
 

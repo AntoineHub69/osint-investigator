@@ -164,6 +164,30 @@ class Document(Base):
     source_id: Mapped[str | None] = mapped_column(String(32))
 
 
+class ActCitation(Base):
+    """Société ou personne citée dans un acte déjà lu. Commun à toutes les investigations : sans clé étrangère,
+    l'index survit à la relance ou à la suppression de celle qui a lu le document."""
+
+    __tablename__ = "act_citations"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    doc_url: Mapped[str] = mapped_column(String(500), index=True)
+    doc_kind: Mapped[str] = mapped_column(String(40))
+    doc_title: Mapped[str] = mapped_column(String(500))
+    doc_date: Mapped[str | None] = mapped_column(String(10))
+    owner_siren: Mapped[str | None] = mapped_column(String(9), index=True)  # société qui a déposé l'acte
+    owner_label: Mapped[str] = mapped_column(String(300))
+    type: Mapped[str] = mapped_column(String(10))  # societe | personne
+    label: Mapped[str] = mapped_column(String(300))
+    name_key: Mapped[str] = mapped_column(String(200), index=True)
+    siren: Mapped[str | None] = mapped_column(String(9), index=True)
+    naissance: Mapped[str | None] = mapped_column(String(7))  # AAAA-MM
+    role: Mapped[str] = mapped_column(String(200))
+    statut: Mapped[str] = mapped_column(String(12))  # lu | a_verifier
+    page: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 class HttpCache(Base):
     __tablename__ = "http_cache"
 

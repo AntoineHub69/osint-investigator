@@ -414,6 +414,12 @@ elles ne constituent ni une procédure ni une condamnation. « faible » : nom e
 {% endfor %}
 
 <h2>10. Documents et vérifications complémentaires</h2>
+{% if recoupements_actes %}
+<h3>Cités dans des actes lus lors d'autres investigations</h3>
+<table><tr><th>Cité</th><th>Rôle</th><th>Acte</th></tr>
+{% for c in recoupements_actes %}<tr><td>{{ c.entite }}{% if not c.certain %}<br><span class="muted small">identité ou lecture à vérifier</span>{% endif %}</td><td>{{ c.role }}</td>
+  <td class="small">{{ c.societe }} ({{ c.siren_societe }})<br>{{ c.document }}, {{ fr(c.date_document) }}{% if c.page %}, p. {{ c.page }}{% endif %}</td></tr>{% endfor %}</table>
+{% endif %}
 {% if lecture_actes and lecture_actes.societes %}
 {% for s in lecture_actes.societes if s.synthese %}{% set syn = s.synthese %}
 {% if syn.capital or syn.cessions or syn.presents_hors_tableau %}

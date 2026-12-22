@@ -919,6 +919,7 @@ class Investigator:
     def add_reading(self, ent: Entity, doc: dict, reading: dict, sid: str):
         """Range le résultat d'une lecture : opérations lues (texte natif ou dactylographié bien reconnu)
         d'un côté, tout ce qui est manuscrit ou incertain de l'autre, chacun avec son document d'origine."""
+        from .act_index import index_reading
         from .act_links import FACT_KEYS
 
         row = self.doc_row(ent, doc, sid)
@@ -932,6 +933,7 @@ class Investigator:
             ref["exercice"] = doc["date_cloture"]
         row.data = {**(row.data or {}), "lecture": {**summary, "operations": len(reading.get("operations") or []),
                                                     "a_verifier": len(reading.get("a_verifier") or [])}}
+        index_reading(self.db, ent, doc, facts)
         b = self.lecture_bucket(ent)
         b["documents"].append({**ref, **summary, "kind": doc.get("kind"), "faits": facts})
         b["operations"] += [{**o, **ref, "pdf": f"{pdf}#page={o['page']}"} for o in reading.get("operations") or []]
@@ -1039,6 +1041,27 @@ class Investigator:
         except Exception as exc:
             log.exception("Liens tirés des actes")
             self.logline(f"Actes de {ent.label} : liens non établis ({type(exc).__name__})", "warning")
+
+    def cross_acts(self, root: Entity):
+        """Recoupe le réseau avec les actes lus lors d'autres investigations (index local)."""
+        from .act_index import cross_check
+
+        try:
+            found = cross_check(self, root)
+        except Exception as exc:
+            log.exception("Index des actes")
+            self.logline(f"Recoupement avec les actes déjà lus impossible ({type(exc).__name__})", "warning")
+            return
+        for c in found:
+            if c["certain"] and c["siren_societe"]:
+                owner, _ = self.upsert_entity("company", company_key(c["siren_societe"]), c["societe"],
+                                              self.db.get(Entity, c["entity_id"]).depth + 1, None, siren=c["siren_societe"])
+                self.add_relation(owner, self.db.get(Entity, c["entity_id"]), "cite_acte", f"Cité dans un acte : {c['role']}"[:200],
+                                  pdf=c["pdf"], index=True)
+        root.data = {**root.data, "recoupements_actes": found}
+        if found:
+            self.logline(f"Actes lus lors d'autres investigations : {len(found)} citation(s) de sociétés ou personnes de ce réseau")
+        self.db.commit()
 
     async def read_linked_acts(self, root: Entity):
         """Lit aussi les actes des sociétés entrées au capital de la cible (ou détenues par elle) : c'est souvent là que
@@ -1468,6 +1491,7 @@ class Investigator:
             if ent.siren in self.lectures:
                 await self.link_acts(ent)
         self.store_lectures(root)
+        self.cross_acts(root)
         self.db.commit()
 
         # 5. Interdictions de gérer, faillites personnelles, sanctions AMF, gels des avoirs
@@ -1544,6 +1568,7 @@ class Investigator:
         started = await self.cascade()
         self.db.commit()
         await self.safe("Actes des sociétés liées", self.read_linked_acts(root), timeout=self.settings.ocr_budget_min * 60 + 300)
+        self.cross_acts(root)
         await self.safe("Remontée des holdings", self.climb_holdings([root]), timeout=STEP_TIMEOUT * 4)
         self.log_source_stats(started)
         self.set_progress(72)

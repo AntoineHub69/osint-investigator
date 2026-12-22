@@ -18,6 +18,7 @@ import ContractsPanel from "@/components/ContractsPanel";
 import H2aPanel from "@/components/H2aPanel";
 import SanctionsPanel from "@/components/SanctionsPanel";
 import ActsPanel from "@/components/ActsPanel";
+import { ActCrossings } from "@/components/ActCitations";
 import ChangesPanel from "@/components/ChangesPanel";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
@@ -256,7 +257,7 @@ function InvestigationPage({ id }: { id: string }) {
           {tab === "presse" && <PressPanel data={press} invId={id} />}
           {tab === "sanctions" && <SanctionsPanel data={root?.data?.sanctions} h2a={root?.data?.h2a} docs={docs} invId={id} />}
           {tab === "h2a" && <H2aPanel data={root?.data?.h2a} invId={id} />}
-          {tab === "actes" && <ActsPanel lecture={root?.data?.lecture_actes} invId={id} />}
+          {tab === "actes" && <div className="space-y-6"><ActCrossings items={root?.data?.recoupements_actes} /><ActsPanel lecture={root?.data?.lecture_actes} invId={id} /></div>}
           {tab === "historique" && <ChangesPanel data={changes} siren={inv.root_siren} />}
           {tab === "documents" && (docs ? <DocumentsTable docs={docs} invId={id} onChange={() => { mutateDocs(); mutate(); }} /> : <p>Chargement…</p>)}
           {tab === "sources" && <SourcesTable sources={sources || []} invId={id} />}

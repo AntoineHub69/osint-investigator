@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import useSWR from "swr";
 import { api, fetcher } from "@/lib/api";
-import { LogOut, LayoutDashboard, FolderSearch, Database, Sparkles, Settings, ScanSearch, GitCompare, Bell, History } from "lucide-react";
+import { LogOut, LayoutDashboard, FileSearch, FolderSearch, Database, Sparkles, Settings, ScanSearch, GitCompare, Bell, History } from "lucide-react";
 import clsx from "clsx";
 
 const NAV = [
@@ -11,6 +11,7 @@ const NAV = [
   { href: "/investigations", label: "Investigations", icon: FolderSearch },
   { href: "/comparer", label: "Comparer", icon: GitCompare },
   { href: "/surveillance", label: "Surveillance", icon: Bell },
+  { href: "/actes", label: "Actes lus", icon: FileSearch },
   { href: "/changements", label: "Changements", icon: History },
   { href: "/sources", label: "Sources", icon: Database },
   { href: "/ia", label: "Analyse IA", icon: Sparkles },
