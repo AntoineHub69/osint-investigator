@@ -143,12 +143,28 @@
 <div class="flag {{ f.severity }}">
   <span class="sev sev-{{ f.severity }}">{{ sev_label[f.severity] }}</span>
   <b>{{ f.title }}</b> <span class="muted small">· confiance {{ (f.confidence * 100)|round|int }} % · {{ f.category }}</span> <span class="ref">{{ refs(f.source_ids) }}</span>
+  {% if f.entity_id in by_id and not by_id[f.entity_id].is_root %}<div class="small muted">Entité : {{ by_id[f.entity_id].label }}</div>{% endif %}
   <div>{{ f.description }}</div>
+  {% set lg = legal[f.id] %}
+  {% if lg.a_verifier %}<div class="small"><b>À vérifier :</b> {{ lg.a_verifier }}</div>{% endif %}
+  {% if lg.textes %}<div class="small"><b>Textes :</b> {% for t in lg.textes %}<a href="{{ t.url }}">{{ t.ref }}</a> {{ t.texte }}{% if not loop.last %} ; {% endif %}{% endfor %}</div>{% endif %}
   {% if f.evidence %}<div class="small muted">Justificatifs :
     {% for ev in f.evidence[:6] %}{% for k, v in ev.items() if v is not none %}{{ k }}: {{ v if v is not mapping else '…' }}{% if not loop.last %}, {% endif %}{% endfor %}{% if not loop.last %} | {% endif %}{% endfor %}
   </div>{% endif %}
 </div>
 {% endfor %}
+
+<h3>Grille de contrôle de légalité</h3>
+<p class="small muted">{{ grille.avertissement }} Textes relus le {{ fr(grille.textes_verifies_le) }}.{% if grille.a_actualiser %} Grille non recalculée depuis l'ajout des derniers contrôles : un point « rien relevé » peut ne pas avoir été contrôlé.{% endif %}</p>
+<table>
+  <thead><tr><th>Point</th><th>État</th><th>Textes</th><th>Limite du contrôle</th></tr></thead>
+  {% for p in grille.points %}
+  <tr><td>{{ p.id }} {{ p.titre }}</td>
+    <td>{% if p.statut == 'signal' %}<b>{{ p.signaux|length }} signal(aux)</b>{% else %}{{ statut_grille[p.statut] }}{% if p.manquant %} : {{ p.manquant|join(', ') }}{% endif %}{% endif %}</td>
+    <td class="small">{% for t in p.textes %}<a href="{{ t.url }}">{{ t.ref }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td>
+    <td class="small">{{ p.limite }}</td></tr>
+  {% endfor %}
+</table>
 
 <h2>4. Analyse financière</h2>
 {% if fin %}

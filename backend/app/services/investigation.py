@@ -817,9 +817,7 @@ class Investigator:
                         url=doc["url"], date=to_date(doc.get("date") or doc.get("date_cloture")), publisher="INPI – RNE",
                         qualification="information", homonym_risk="faible", data=doc, source_id=sid,
                     ))
-                root.data = {**root.data, "comptes_inpi": {"bilans_saisis": res.data["bilans_saisis"], "source_id": sid,
-                                                          "depots": [{k: d.get(k) for k in ("date", "date_cloture", "type_bilan", "confidentialite")}
-                                                                     for d in res.data["documents"] if d["kind"] == "comptes"]}}
+                self.store_accounts(root, res.data, sid)
                 self.db.flush()
                 # Les actes d'abord : ils révèlent des associés et des sociétés que la cascade doit suivre
                 await self.safe("INPI RNE – lecture des actes", self.read_acts(root, res.data["documents"], sid),
@@ -1086,7 +1084,9 @@ class Investigator:
             if not res:
                 continue
             done += 1
-            await self.safe(f"Lecture des actes {ent.siren}", self.read_acts(ent, res.data["documents"], self.record(res)),
+            sid = self.record(res)
+            self.store_accounts(ent, res.data, sid)
+            await self.safe(f"Lecture des actes {ent.siren}", self.read_acts(ent, res.data["documents"], sid),
                             timeout=self.settings.ocr_budget_min * 60 + 120)
             await self.link_acts(ent)
         if done:
@@ -1099,6 +1099,47 @@ class Investigator:
                 break
             await self.safe(f"Société découverte dans un acte {ent.siren}", self.process_company(ent.siren, ent.depth), timeout=STEP_TIMEOUT)
         self.db.commit()
+
+    @staticmethod
+    def store_accounts(ent: Entity, data: dict, sid: str):
+        """Comptes détaillés (liasse) et dates de dépôt : ils alimentent les contrôles de légalité de chaque société."""
+        ent.data = {**(ent.data or {}), "comptes_inpi": {
+            "bilans_saisis": data.get("bilans_saisis") or [], "source_id": sid,
+            "depots": [{k: d.get(k) for k in ("date", "date_cloture", "type_bilan", "confidentialite")}
+                       for d in data.get("documents") or [] if d["kind"] == "comptes"]}}
+
+    async def read_linked_accounts(self, root: Entity):
+        """Comptes détaillés des sociétés les plus proches de la cible, pour que la même recherche contrôle aussi leur
+        situation. D'abord celles que dirigent les mêmes personnes, puis les autres sociétés reliées directement."""
+        limit = self.settings.linked_accounts_companies
+        if limit <= 0 or not registry.inpi.is_configured():
+            return
+        by_id = {e.id: e for e in self.entities.values()}
+        kinds = ("dirigeant", "dirigeant_pm", "actionnaire", "participation")
+        rels = list(self.db.scalars(select(Relation).where(Relation.investigation_id == self.inv.id, Relation.kind.in_(kinds))))
+        heads = {r.source_id for r in rels if r.target_id == root.id} | {root.id}
+        score = Counter()
+        for r in rels:
+            if r.source_id in heads:
+                score[r.target_id] += 2
+            if r.target_id == root.id:
+                score[r.source_id] += 1
+        targets = [by_id[i] for i, _ in score.most_common() if i in by_id and i != root.id]
+        targets = [e for e in targets if e.kind == "company" and e.siren and not (e.data or {}).get("comptes_inpi")
+                   and not str(((e.data or {}).get("identite") or {}).get("nature_juridique") or "").startswith(("4", "7", "9"))]
+        read = 0
+        for ent in targets[:limit]:
+            if self.memory_tight():
+                self.logline("Mémoire du serveur proche de sa limite : comptes détaillés des autres sociétés liées non lus", "warning")
+                break
+            res = await self.safe(f"INPI documents {ent.siren}", registry.inpi.attachments(ent.siren), timeout=LINKED_STEP_TIMEOUT, breaker=True)
+            if res:
+                self.store_accounts(ent, res.data, self.record(res))
+                read += 1
+                self.db.commit()
+        if targets:
+            self.logline(f"Comptes détaillés de {read} société(s) liée(s) obtenus pour les contrôles de légalité"
+                         + (f" ({len(targets) - limit} autre(s) au-delà du plafond de {limit})" if len(targets) > limit else ""))
 
     def store_lectures(self, root: Entity):
         from .ocr import ocr_available
@@ -1266,6 +1307,7 @@ class Investigator:
                 item["statut"] = "indisponible"
                 continue
             sid = self.record(res)
+            self.store_accounts(ent, res.data, sid)
             await self.safe(f"Lecture des actes {ent.siren}", self.read_acts(ent, res.data["documents"], sid),
                             timeout=self.settings.ocr_budget_min * 60 + 120)
             comptes = sorted([d for d in res.data["documents"] if d["kind"] == "comptes"],
@@ -1487,6 +1529,7 @@ class Investigator:
                                 not str(((e.data or {}).get("identite") or {}).get("activite_principale") or "").startswith(("64", "70.10"))))
         await self.safe("Remontée des holdings", self.climb_holdings(own), timeout=STEP_TIMEOUT * 4)
         root.data = {**root.data, "participations": await self.scan_participations(own)}
+        await self.safe("Comptes des sociétés liées", self.read_linked_accounts(root), timeout=LINKED_STEP_TIMEOUT * 10)
         for ent in own:
             if ent.siren in self.lectures:
                 await self.link_acts(ent)
@@ -1570,6 +1613,7 @@ class Investigator:
         await self.safe("Actes des sociétés liées", self.read_linked_acts(root), timeout=self.settings.ocr_budget_min * 60 + 300)
         self.cross_acts(root)
         await self.safe("Remontée des holdings", self.climb_holdings([root]), timeout=STEP_TIMEOUT * 4)
+        await self.safe("Comptes des sociétés liées", self.read_linked_accounts(root), timeout=LINKED_STEP_TIMEOUT * 10)
         self.log_source_stats(started)
         self.set_progress(72)
         await self.complementary_checks(root)

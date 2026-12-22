@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session
 
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation
 from .financial import comparable_rows
+from .legal import CONTROLS_VERSION
+from .legality import RULES_LEGALITY, legality_flags
 from .normalize import TRANCHES_EFFECTIFS
 from .qualify import normalize
 
@@ -69,6 +71,7 @@ RULES_DOC = {
     "SUBVENTIONS_ELEVEES": "Subventions d'exploitation reçues (liasse) d'au moins 50 000 € et 10 % du chiffre d'affaires.",
     "DISTRIBUTION_SUPERIEURE_RESULTAT": "Sortie de capitaux propres (dividendes estimés) supérieure au bénéfice de l'exercice précédent, ou pendant des pertes.",
     "FINANCEMENT_ASSOCIES_ELEVE": "Emprunts et dettes financières divers (comptes courants d'associés notamment) supérieurs à 30 % du bilan.",
+    **RULES_LEGALITY,
 }
 
 
@@ -405,8 +408,11 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
                    ent, [{"titre": d.title, "url": d.url, "date": str(d.date), "decision_pdf": (d.data or {}).get("pdf")}],
                    [d.source_id])
 
-    if root and root.kind == "company":
-        audit_accounts(fb, root, relations, [f for f in fins if f.entity_id == root.id])
+    # Société recherchée, et sociétés liées dont les comptes détaillés ont été obtenus au passage
+    for ent in entities:
+        if ent.kind == "company" and (ent.is_root or (ent.data or {}).get("comptes_inpi")):
+            audit_accounts(fb, ent, relations, [f for f in fins if f.entity_id == ent.id])
+    legality_flags(fb, root, entities, relations, events, fins)
     if root:
         leads_flags(fb, db, inv, root)
 
@@ -419,6 +425,8 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
             scores[f.entity_id] += SEVERITY_WEIGHT[f.severity] * f.confidence * 5
     for e in entities:
         e.risk_score = round(min(scores.get(e.id, 0), 100), 1)
+    if root:
+        root.data = {**(root.data or {}), "controles_legaux": {"version": CONTROLS_VERSION, "date": today.isoformat()}}
     db.commit()
     return fb.items
 
@@ -764,14 +772,15 @@ def audit_accounts(fb: FlagBuilder, root: Entity, relations: list[Relation], fin
     tb = postes.get("total_bilan")
     tranche = TRANCHES_EFFECTIFS.get(((data.get("identite") or {}).get("tranche_effectif_salarie")) or "")
     eff = tranche[0] if tranche and tranche[0] else None
-    over = cac_thresholds_exceeded(tb, ca, eff)
+    cloture = (last or {}).get("date_cloture") if postes.get("chiffre_affaires") or tb else str(rows[-1].fiscal_year_end) if rows else None
+    over = cac_thresholds_exceeded(tb, ca, eff, cloture)
     cac_attendu = has_cac or len(over) >= 2
     if len(over) >= 2 and not has_cac:
         fb.add("CAC_ABSENT_SEUILS", "gouvernance", "medium", 0.55,
                "Aucun commissaire aux comptes identifié malgré le dépassement des seuils",
-               "Seuils dépassés (2 sur 3 suffisent, art. L.823-2-2 et D.221-5 C. com.) : " + " ; ".join(over)
+               "Seuils dépassés (2 sur 3 suffisent, art. D. 221-5 C. com.) : " + " ; ".join(over)
                + ". Aucun CAC n'apparaît dans l'Annuaire, le RNE ni les relations collectées. À vérifier : un CAC peut "
-               "être nommé sans figurer dans ces sources, et les seuils s'apprécient sur deux exercices consécutifs.",
+               "être nommé sans figurer dans ces sources, et l'effectif retenu est celui de la tranche Sirene.",
                root, [{"seuils_depasses": over, "exercice": (last or {}).get("date_cloture") or (str(rows[-1].fiscal_year_end) if rows else None)}],
                [sid_inpi, *(r.source_id for r in rows[-1:])])
 

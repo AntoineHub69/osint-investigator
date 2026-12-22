@@ -20,6 +20,23 @@ export function SourceRefs({ ids, invId }: { ids?: string[]; invId: string }) {
   );
 }
 
+/** Textes à vérifier (Légifrance, H2A). L'objet et la date de la version s'affichent au survol. */
+export function LegalRefs({ refs }: { refs?: any[] }) {
+  if (!refs?.length) return null;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-slate-500">
+      <span>Textes :</span>
+      {refs.map((t) => (
+        <a key={t.texte + t.ref} href={t.url} target="_blank" rel="noreferrer"
+          title={`${t.texte}, ${t.ref} : ${t.objet}${t.version ? ` (version du ${dateFr(t.version)})` : ""}`}
+          className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700 hover:border-teal-600 hover:text-teal-700">
+          {t.ref}{t.texte === "Code de commerce" || t.ref.startsWith("NEP") ? "" : ` ${t.texte}`}
+        </a>
+      ))}
+    </div>
+  );
+}
+
 export function RedFlagCard({ f, invId }: { f: any; invId: string }) {
   const sev = SEVERITY[f.severity] || SEVERITY.info;
   return (
@@ -31,6 +48,8 @@ export function RedFlagCard({ f, invId }: { f: any; invId: string }) {
         <SourceRefs ids={f.source_ids} invId={invId} />
       </div>
       <p className="mt-1 text-sm text-slate-700">{f.description}</p>
+      {f.a_verifier && <p className="mt-1 text-sm text-slate-600"><span className="font-medium">À vérifier :</span> {f.a_verifier}</p>}
+      <LegalRefs refs={f.textes} />
       {f.entity_label && f.entity_id && (
         <Link href={`/investigations/${invId}/entities/${f.entity_id}`} className="mt-1 inline-block text-xs text-teal-700 hover:underline">
           Entité : {f.entity_label}

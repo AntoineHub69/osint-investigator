@@ -13,7 +13,8 @@ from ..db import get_db
 from ..models import ActCitation, Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
 from ..services import ai, financial, investigation as engine
 from ..services.http import HttpError
-from ..services.redflags import RULES_DOC
+from ..services.legal import control_grid, flag_legal
+from ..services.redflags import RULES_DOC, detect_red_flags
 
 router = APIRouter(prefix="/api")
 BIRTH_HELP = ("Date de naissance non reconnue. Écrivez par exemple « juillet 1959 », « 07/1959 » ou « 1959 », "
@@ -65,8 +66,8 @@ def rel_out(r: Relation) -> dict:
             "data": r.data, "source_ids": r.source_ids}
 
 
-def flag_out(f: RedFlag) -> dict:
-    return {"id": f.id, "entity_id": f.entity_id, "code": f.code, "category": f.category, "severity": f.severity,
+def flag_out(f: RedFlag, ent: Entity | None = None) -> dict:
+    return {**flag_legal(f, ent), "id": f.id, "entity_id": f.entity_id, "code": f.code, "category": f.category, "severity": f.severity,
             "confidence": f.confidence, "title": f.title, "description": f.description, "evidence": f.evidence,
             "source_ids": f.source_ids, "rule": RULES_DOC.get(f.code)}
 
@@ -343,7 +344,7 @@ def entity_detail(inv_id: str, entity_id: str, db: Session = Depends(get_db)):
             for r in rels if (r.target_id if r.source_id == entity_id else r.source_id) in others
         ],
         "events": [event_out(x) for x in db.scalars(select(Event).where(Event.entity_id == entity_id).order_by(Event.date.desc()))],
-        "red_flags": [flag_out(x) for x in db.scalars(select(RedFlag).where(RedFlag.entity_id == entity_id))],
+        "red_flags": [flag_out(x, e) for x in db.scalars(select(RedFlag).where(RedFlag.entity_id == entity_id))],
         "documents": [doc_out(x) for x in db.scalars(select(Document).where(Document.entity_id == entity_id).order_by(Document.date.desc()))],
         "financials": financial.analyze(fins, (e.data or {}).get("identite")) if fins else None,
         "sources": [source_out(s) for s in db.scalars(select(SourceRecord).where(SourceRecord.id.in_(source_ids)))],
@@ -399,10 +400,30 @@ def timeline(inv_id: str, db: Session = Depends(get_db)):
 @router.get("/investigations/{inv_id}/redflags")
 def redflags(inv_id: str, db: Session = Depends(get_db)):
     get_inv(db, inv_id)
-    ents = {e.id: e.label for e in db.scalars(select(Entity).where(Entity.investigation_id == inv_id))}
+    ents = {e.id: e for e in db.scalars(select(Entity).where(Entity.investigation_id == inv_id))}
     flags = list(db.scalars(select(RedFlag).where(RedFlag.investigation_id == inv_id)))
     flags.sort(key=lambda f: (-SEV_ORDER.get(f.severity, 0), -f.confidence))
-    return [{**flag_out(f), "entity_label": ents.get(f.entity_id)} for f in flags]
+    return [{**flag_out(f, ents.get(f.entity_id)), "entity_label": ents[f.entity_id].label if f.entity_id in ents else None} for f in flags]
+
+
+@router.get("/investigations/{inv_id}/legality")
+def legality(inv_id: str, db: Session = Depends(get_db)):
+    """Grille de contrôle : état de chaque point (signal, rien relevé, données manquantes, contrôle manuel) et textes à vérifier."""
+    inv = get_inv(db, inv_id)
+    ents = list(db.scalars(select(Entity).where(Entity.investigation_id == inv_id)))
+    flags = list(db.scalars(select(RedFlag).where(RedFlag.investigation_id == inv_id)))
+    ratios = set(db.scalars(select(Financial.entity_id).where(Financial.investigation_id == inv_id)))
+    return control_grid(inv, ents, flags, ratios)
+
+
+@router.post("/investigations/{inv_id}/legality")
+def legality_refresh(inv_id: str, db: Session = Depends(get_db)):
+    """Applique les règles actuelles aux données déjà collectées, sans interroger de nouveau les sources."""
+    inv = get_inv(db, inv_id)
+    if inv.status != "done":
+        raise HTTPException(409, "Investigation non terminée")
+    detect_red_flags(db, inv)
+    return legality(inv_id, db)
 
 
 @router.get("/investigations/{inv_id}/documents")
@@ -463,7 +484,7 @@ def public_contracts(inv_id: str, db: Session = Depends(get_db)):
                                                   for b in decp.get("principaux_acheteurs") or []][:15],
                          "marches": decp.get("marches") or []})
     codes = ("ELU_ACHETEUR_MARCHES", "ELU_MARCHES_PUBLICS", "LOBBY_MARCHES_PUBLICS")
-    flags = [{**flag_out(f), "entity_label": ents[f.entity_id].label if f.entity_id in ents else None}
+    flags = [{**flag_out(f, ents.get(f.entity_id)), "entity_label": ents[f.entity_id].label if f.entity_id in ents else None}
              for f in db.scalars(select(RedFlag).where(RedFlag.investigation_id == inv.id, RedFlag.code.in_(codes)))]
     flags.sort(key=lambda f: (-SEV_ORDER.get(f["severity"], 0), -f["confidence"]))
     return {"disponible": True, **{k: v for k, v in summary.items() if k not in ("societes", "acheteurs")},

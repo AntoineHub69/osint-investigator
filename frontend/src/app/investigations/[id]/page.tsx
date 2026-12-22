@@ -20,6 +20,7 @@ import SanctionsPanel from "@/components/SanctionsPanel";
 import ActsPanel from "@/components/ActsPanel";
 import { ActCrossings } from "@/components/ActCitations";
 import ChangesPanel from "@/components/ChangesPanel";
+import LegalityPanel, { LegalitySummary } from "@/components/LegalityPanel";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
 const BODACC_LIB: Record<string, string> = {
@@ -29,7 +30,7 @@ const BODACC_LIB: Record<string, string> = {
 };
 
 const TABS = [
-  ["synthese", "Synthèse"], ["redflags", "Red flags"], ["carto", "Cartographie"], ["finances", "Finances"],
+  ["synthese", "Synthèse"], ["legalite", "Légalité"], ["redflags", "Red flags"], ["carto", "Cartographie"], ["finances", "Finances"],
   ["personnes", "Dirigeants"], ["societes", "Sociétés liées"], ["timeline", "Chronologie"],
   ["marches", "Marchés publics"], ["presse", "Presse et web"], ["sanctions", "Sanctions"], ["h2a", "Auditeurs (H2A)"], ["actes", "Actes"], ["historique", "Historique"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
 ] as const;
@@ -58,7 +59,8 @@ function InvestigationPage({ id }: { id: string }) {
   const { run, error: actionError, busy, clear } = useAction();
   const done = inv?.status === "done";
   const key = (p: string) => (done ? `/api/investigations/${id}/${p}` : null);
-  const { data: flags } = useSWR<any[]>(key("redflags"), fetcher);
+  const { data: flags, mutate: mutateFlags } = useSWR<any[]>(key("redflags"), fetcher);
+  const { data: legality, mutate: mutateLegality } = useSWR<any>(tab === "synthese" || tab === "legalite" ? key("legality") : null, fetcher);
   const { data: graph } = useSWR<any>(tab === "carto" || tab === "personnes" || tab === "societes" ? key("graph") : null, fetcher);
   const { data: fin, mutate: mutateFin } = useSWR<any>(tab === "finances" || tab === "synthese" ? key("financials") : null, fetcher);
   const { data: timeline } = useSWR<any[]>(tab === "timeline" ? key("timeline") : null, fetcher);
@@ -184,6 +186,7 @@ function InvestigationPage({ id }: { id: string }) {
 
           {tab === "synthese" && (
             <div className="grid gap-6 lg:grid-cols-3">
+              <div className="lg:col-span-3"><LegalitySummary data={legality} onOpen={() => setTab("legalite")} /></div>
               {isPerson && (
                 <div className="lg:col-span-3">
                   <PersonProfile profile={profile} invId={id} press={inv.options?.press !== false} />
@@ -234,6 +237,14 @@ function InvestigationPage({ id }: { id: string }) {
                 </section>}
               </div>
             </div>
+          )}
+
+          {tab === "legalite" && (
+            <LegalityPanel data={legality} flags={flags} invId={id} busy={busy}
+              onRefresh={run(async () => {
+                await mutateLegality(api(`/api/investigations/${id}/legality`, { method: "POST" }), { revalidate: false });
+                await Promise.all([mutateFlags(), mutate()]);
+              })} />
           )}
 
           {tab === "redflags" && (
