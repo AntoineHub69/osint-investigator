@@ -60,7 +60,7 @@ def test_audit_rules():
 
 
 def test_thresholds():
-    assert len(cac_thresholds_exceeded(5e6, 9e6, None)) == 2
+    assert len(cac_thresholds_exceeded(6e6, 11e6, None)) == 2
     assert cac_thresholds_exceeded(1e6, 1e6, 10) == []
 
 

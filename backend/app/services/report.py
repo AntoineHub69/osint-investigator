@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
 from .act_links import fr
-from . import ai, financial, network
+from . import ai, financial, legal, network
 from .accounts_audit import _by_year, bfr_series, flows_series
 from .normalize import TRANCHES_EFFECTIFS
 
@@ -270,6 +270,9 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         "siege": (root.data or {}).get("siege", {}) if root else {},
         "tranche": tranche[2] if tranche else None,
         "flags": flags,
+        "legal": {f.id: legal.flag_legal(f, by_id.get(f.entity_id)) for f in flags},
+        "grille": legal.control_grid(inv, ents, flags, set(db.scalars(select(Financial.entity_id).where(Financial.investigation_id == inv.id)))),
+        "statut_grille": {"signal": "Signal", "rien_releve": "Rien relevé", "donnees_manquantes": "Données manquantes", "manuel": "Contrôle manuel"},
         "sev_label": SEV_LABEL,
         "fin": fin,
         "persons": persons[:40],

@@ -95,7 +95,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 ## Audit des comptes et actes déposés (INPI RNE)
 - ✅ Comptes saisis (liasse) : charges exceptionnelles de gestion (dons, libéralités, pénalités), confidentialité (y compris rapport du CAC confidentiel), exercices de durée atypique, dépôts tardifs
 - ✅ Texte des 2 derniers comptes publics (PDF, sans OCR) : rapport du CAC présent ou absent, réserves, refus de certifier, continuité d'exploitation, bloc de signature ou signature électronique, mentions de dons / mécénat / conventions réglementées / comptes courants d'associés
-- ✅ CAC absent alors que 2 des 3 seuils légaux sont dépassés (4 M€ de bilan, 8 M€ de CA, 50 salariés)
+- ✅ CAC absent alors que 2 des 3 seuils légaux sont dépassés (5 M€ de bilan, 10 M€ de CA, 50 salariés ; 4 M€ et 8 M€ pour les exercices ouverts avant 2024)
 - ✅ OCR des documents numérisés, pages tournées redressées (processus séparé, plafonné en mémoire et en temps)
 
 
@@ -185,3 +185,18 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Règle `LOBBY_MARCHES_PUBLICS` : société attributaire inscrite à la HATVP, cliente ou dirigée par un représentant d'intérêts
 - ✅ Onglet « Marchés publics » (alertes, tableau par société, principaux acheteurs, marchés avec procédure et offre unique signalée),
   section du rapport PDF, piste « Sources complémentaires » ; API `GET /api/investigations/{id}/public-contracts`
+
+## Contrôle de légalité (décembre 2026)
+- ✅ Lancé automatiquement à la fin de chaque recherche, sur la société et tout son réseau : grille de 35 points (dirigeants, organes de
+  contrôle, flux et abus de biens sociaux, comptes, banqueroute et travail dissimulé)
+- ✅ Chaque point porte un état : signal, rien relevé, donnée manquante ou contrôle manuel, avec la limite du contrôle automatique
+- ✅ Textes associés aux alertes : articles relus un par un dans la base LEGI (décembre 2026) et liés à Légifrance, avec ce qu'il
+  reste à vérifier ; une alerte est un indice, jamais une infraction établie
+- ✅ 15 règles : capitaux propres sous la moitié du capital, distribution avec des capitaux insuffisants, ouverture incohérente avec la
+  clôture précédente, hausse des charges externes, compte courant débiteur, caution donnée, cumul de mandats en SA, actionnaire
+  majoritaire absent de la direction, détention juste sous 25 %, lien entre CAC et dirigeant, société créée autour d'une procédure,
+  chiffre d'affaires sans salarié, activité réglementée, fermeture avec capitaux négatifs, réduction puis augmentation de capital
+- ✅ Comptes détaillés INPI lus aussi pour les sociétés liées les plus proches (`LINKED_ACCOUNTS_COMPANIES`, 8 par défaut)
+- ✅ Onglet « Légalité », résumé dans la synthèse, section du rapport PDF ; API `GET` et `POST /api/investigations/{id}/legality`
+  (le `POST` réapplique les règles aux données déjà collectées)
+- ⏳ Suivi automatique des modifications de textes par l'API Légifrance (compte PISTE)

@@ -15,9 +15,10 @@ from __future__ import annotations
 import re
 import unicodedata
 
-# Seuils de désignation obligatoire d'un CAC (art. L.823-2-2 et D.221-5 C. com., loi PACTE) :
-# 2 des 3 critères dépassés. Ils peuvent évoluer : affichés comme indicatifs.
-CAC_SEUILS = {"total_bilan": 4_000_000, "chiffre_affaires": 8_000_000, "effectif": 50}
+# Seuils de désignation obligatoire d'un CAC (art. D. 221-5 C. com.) : 2 des 3 critères dépassés à la clôture.
+# Relevés par le décret n° 2024-152 du 28 février 2024 pour les exercices ouverts à compter du 1er janvier 2024.
+CAC_SEUILS = {"total_bilan": 5_000_000, "chiffre_affaires": 10_000_000, "effectif": 50}
+CAC_SEUILS_AVANT_2024 = {"total_bilan": 4_000_000, "chiffre_affaires": 8_000_000, "effectif": 50}
 
 # Codes de la liasse (pages 2050-2053 normal, 2033 simplifié) retenus
 CODES_NORMAL = {
@@ -31,6 +32,9 @@ CODES_NORMAL = {
     "DU": "emprunts_bancaires", "DX": "dettes_fournisseurs", "DY": "dettes_fiscales_sociales", "EA": "autres_dettes",
     # Argent public, distributions et financements d'associés
     "FO": "subventions_exploitation", "DJ": "subventions_investissement", "DK": "provisions_reglementees",
+    # Cohérence entre exercices et charges
+    "DD": "reserve_legale", "DE": "reserves_statutaires", "DF": "reserves_reglementees", "DG": "autres_reserves",
+    "DH": "report_a_nouveau", "DI": "resultat_bilan", "FW": "charges_externes", "FY": "salaires",
     "DB": "primes_emission", "DV": "dettes_financieres_diverses", "GJ": "produits_participations",
 }
 CODES_SIMPLIFIE = {"232": "total_produits_exploitation", "226": "subventions_exploitation", "290": "produits_exceptionnels",
@@ -112,7 +116,13 @@ PATTERNS = {
                   r"le commissaire aux comptes\s*:?\s*[a-z]", r"\bsigne le\b"],
     "conventions": [r"conventions? reglementees?"],
     "comptes_courants": [r"comptes? courants? d'associes?"],
+    "compte_courant_debiteur": [
+        r"comptes? courants?(?: d['’]associes?)? debiteurs?",
+        r"(?:avances?|prets?)(?: et (?:avances?|credits?))? (?:consentie?s?|accordee?s?|allouee?s?) (?:a|au|aux) "
+        r"(?:dirigeants?|gerante?s?|presidente?|associes?|administrateurs?|membres des organes)"],
 }
+# Mentions d'une rubrique vide ou d'un rappel de la loi : elles ne constatent rien
+NEGATED = re.compile(r"\bneant\b|\baucune?s?\b|sans objet|non applicable|\bpas de\b|interdi|\bn['’](?:a|ont) ")
 _COMPILED = {k: [re.compile(p) for p in v] for k, v in PATTERNS.items()}
 
 
@@ -178,6 +188,8 @@ def analyze_pdf_text(pages: list[str]) -> dict:
                 continue
             for r in regs:
                 for m in r.finditer(t):
+                    if key == "compte_courant_debiteur" and NEGATED.search(t[max(0, m.start() - 80):m.end() + 80]):
+                        continue
                     found[key].append({"page": i, "extrait": _excerpt(t, m)})
                     if len(found[key]) >= 6:
                         break
@@ -217,14 +229,16 @@ def extract_pdf(path: str, max_pages: int = 80) -> dict:
     return out
 
 
-def cac_thresholds_exceeded(total_bilan, ca, effectif) -> list[str]:
+def cac_thresholds_exceeded(total_bilan, ca, effectif, cloture: str | None = None) -> list[str]:
+    """Seuils dépassés à la clôture donnée (AAAA-MM-JJ) ; sans date, seuils actuels."""
+    seuils = CAC_SEUILS_AVANT_2024 if cloture and str(cloture)[:10] < "2024-12-31" else CAC_SEUILS
     over = []
-    if total_bilan and total_bilan > CAC_SEUILS["total_bilan"]:
-        over.append(f"total bilan {total_bilan:,.0f} € > 4 M€".replace(",", " "))
-    if ca and ca > CAC_SEUILS["chiffre_affaires"]:
-        over.append(f"chiffre d'affaires {ca:,.0f} € > 8 M€".replace(",", " "))
-    if effectif and effectif > CAC_SEUILS["effectif"]:
-        over.append(f"effectif ≈ {effectif:.0f} > 50")
+    if total_bilan and total_bilan > seuils["total_bilan"]:
+        over.append(f"total bilan {total_bilan:,.0f} € > {seuils['total_bilan'] // 1_000_000} M€".replace(",", " "))
+    if ca and ca > seuils["chiffre_affaires"]:
+        over.append(f"chiffre d'affaires {ca:,.0f} € > {seuils['chiffre_affaires'] // 1_000_000} M€".replace(",", " "))
+    if effectif and effectif > seuils["effectif"]:
+        over.append(f"effectif ≈ {effectif:.0f} > {seuils['effectif']}")
     return over
 
 

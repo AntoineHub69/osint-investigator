@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     ocr_max_pages: int = 40           # pages numérisées lues par document
     ocr_docs_per_company: int = 6     # actes lus par société (les plus récents touchant au capital)
     ocr_linked_companies: int = 3     # sociétés associées ou détenues dont les actes sont lus aussi
+    linked_accounts_companies: int = 8  # sociétés liées dont les comptes détaillés (liasse INPI) sont contrôlés aussi
 
     @property
     def llm_endpoint(self) -> tuple[str | None, str | None, str]:
