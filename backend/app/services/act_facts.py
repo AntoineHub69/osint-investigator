@@ -2,7 +2,8 @@
 
 - associés et répartition du capital (préambule d'une cession, statuts, liste des souscripteurs, feuille de présence) ;
 - cessions de titres : cédant, cessionnaire, nombre, prix, même quand ils sont dans des articles différents ;
-- nominations, démissions et fins de mandat, avec la fonction ;
+- nominations, renouvellements, démissions et fins de mandat, avec la fonction et la durée ;
+- apports en nature, valeur retenue et intervention d'un commissaire aux apports ;
 - autres mandats déclarés par les dirigeants dans les rapports annuels ;
 - sociétés citées (SIREN), filiales avec la quote-part détenue ;
 - mentions d'alerte (capitaux propres négatifs, prorogation de délai, clause de rachat, caution…).
@@ -356,15 +357,50 @@ def find_transfers(act: ActText, owner: str | None) -> tuple[list[dict], dict | 
 
 
 # ------------------------------------------------------------------ mandats
+RENEWAL_RE = re.compile(r"\brenouvel(?:er|le|lent|lement|ee?s?)\b(?=[^.;]{0,80}(?:mandat|fonctions?|qualite))")
+DECISION_RE = re.compile(r"\b(?:nommer|nomme|designer?|renouvel(?:er|le|lement))\b|\b\w+ resolution\b")
+TERM_RE = re.compile(rf"\b(?:duree|periode)(?: \w+){{0,3}}? (?:de |est fixee a |fixee a |est de )(?P<n>{COUNT})\s*(?:\(\s*\w+\s*\)\s*)?(?P<u>ans?|annees?|exercices?)\b")
+NO_TERM_RE = re.compile(r"\bduree (?:indeterminee|illimitee|non limitee|non determinee)|\bsans (?:limitation|limite) de duree|\bpour la duree de la societe")
+TERM_YEAR_RE = re.compile(rf"(?:issue|jusqu|expir|prendr|fin\b)[^;]{{0,160}}?comptes[^;]{{0,40}}?exercice[^;]{{0,40}}?(?:{DATE}|\b(?P<y>20\d\d)\b)")
+ROLE_RE = re.compile(r"\b(?:presidente?|gerante?s?|directeurs? generaux|directeur general|administrateurs|membres du (?:conseil de surveillance|directoire))\b")
+
+
+def role_family(role: str | None) -> str | None:
+    r = fold(role or "")
+    for family, words in (("commissaire aux comptes", ("commissaire",)), ("gérant", ("gerant",)), ("directeur général", ("directeur",)),
+                          ("administrateur", ("administrat", "conseil", "directoire", "membre")), ("président", ("president",))):
+        if any(w in r for w in words):
+            return family
+    return None
+
+
+def term(folded: str) -> dict | None:
+    """Durée d'un mandat : nombre d'années ou d'exercices, dernier exercice à approuver, ou durée indéterminée."""
+    out = {}
+    n = TERM_RE.search(folded)
+    count = _count(n.group("n")) if n else None
+    if count and count <= 20:
+        out = {"nombre": count, "unite": "exercices" if n.group("u").startswith("exercice") else "ans"}
+    y = TERM_YEAR_RE.search(folded)
+    if y:
+        out["dernier_exercice"] = f"{y.group('y')}-12-31" if y.group("y") else parse_date(y.group(0)[-40:]) or parse_date(y.group(0))
+        if not out["dernier_exercice"]:
+            out.pop("dernier_exercice")
+    if not out and NO_TERM_RE.search(folded):
+        out = {"indeterminee": True}
+    return out or None
+
+
 def find_mandates(act: ActText, owner: str | None) -> list[dict]:
     out, seen = [], set()
 
-    def add(action, who, fonction, a, b, name_span, date=None):
+    def add(action, who, fonction, a, b, name_span, date=None, duree=None):
         k = (action, key_of(who), fold(fonction or ""))
         if k in seen:
             return
         seen.add(k)
-        out.append({"action": action, "qui": who, "fonction": fonction, "date": date, **act.ref(a, b, name_span)})
+        out.append({"action": action, "qui": who, "fonction": fonction, "date": date, **({"duree": duree} if duree else {}),
+                    **act.ref(a, b, name_span)})
 
     for m in re.finditer(r"\b(?:nommer|nomme|designer?)\b", act.folded):
         if re.search(r"\b(?:a|ete|est|sont|convient de|ainsi)\s+$", act.folded[max(0, m.start() - 14):m.start()]):
@@ -387,7 +423,23 @@ def find_mandates(act: ActText, owner: str | None) -> list[dict]:
             who, span = person(p.group("nom")), p.span("nom")
         else:
             continue
-        add("nomination", who, f.group(1), m.start(), blk_end, span)
+        # La durée peut suivre le nom de la personne remplacée ; elle ne doit pas venir de la décision suivante
+        following = DECISION_RE.search(act.folded, span[1], end)
+        add("nomination", who, f.group(1), m.start(), blk_end, span, duree=term(act.folded[m.end():following.start() if following else end]))
+    for m in RENEWAL_RE.finditer(act.folded):
+        if re.search(r"\bne (?:pas|point)\s+$|\bnon[- ]$", act.folded[max(0, m.start() - 14):m.start()]):
+            continue
+        following = DECISION_RE.search(act.folded, m.end(), m.end() + 600)
+        end = following.start() if following else min(len(act.text), m.end() + 600)
+        p, c = PERSON_RE.search(act.text, m.end(), end), COMPANY_RE.search(act.text, m.end(), end)
+        f = FUNC_RE.search(act.folded, m.end(), end)
+        if not f or not (p or c):
+            continue
+        if c and (not p or c.start() < p.start()):
+            who, span = _company(c.group("soc"), _siren_in(act.text[c.end():min(end, c.end() + 400)], owner)), c.span("soc")
+        else:
+            who, span = person(p.group("nom")), p.span("nom")
+        add("renouvellement", who, f.group(1), m.start(), max(span[1], f.end()), span, duree=term(act.folded[m.end():end]))
     for m in re.finditer(r"fin d(?:es|e ses) fonctions de (" + FUNCTIONS + r")(?P<mid>[^.;]{0,60}?) de ", act.folded):
         p = PERSON_RE.match(act.text, m.end()) or PERSON_RE.search(act.text, m.end(), m.end() + 15)
         if p:
@@ -407,6 +459,83 @@ def find_mandates(act: ActText, owner: str | None) -> list[dict]:
             add("démission", person(cands[-1].group("nom")), m.group(1), cands[-1].start(), m.end(), cands[-1].span("nom"))
     named = {key_of(x["qui"]) for x in out if x["fonction"]}
     return [x for x in out if x["fonction"] or (x["action"] != "remplacement" and key_of(x["qui"]) not in named)]
+
+
+def role_terms(act: ActText) -> list[dict]:
+    """Durée des mandats fixée par les statuts, pour une fonction et non pour une personne nommée."""
+    out = []
+    for m in ROLE_RE.finditer(act.folded):
+        a, b = _sentence(act.folded, m.start())
+        sent = act.folded[a:b]
+        duree = term(sent)
+        if not duree or not re.search(r"\bnommee?s?\b|\belue?s?\b|designee?s?\b|fonctions|mandat", sent) or PERSON_RE.search(act.text, a, b):
+            continue
+        role = role_family(m.group(0))
+        if not any(x["fonction"] == role for x in out):
+            out.append({"fonction": role, "duree": duree, **act.ref(a, b, m.span())})
+    return out
+
+
+# ------------------------------------------------------------------ apports en nature
+IN_KIND_RE = re.compile(r"\bapports?\s+en\s+nature\b")
+IN_KIND_VALUE = re.compile(rf"\b(?:evalue\w*|estime\w*|valorise\w*|valeur|montant|total\w*)\b(?P<gap>[^.;]{{0,90}}?)(?<![\d,.])(?P<n>{NUM})\s*(?:€|euros?\b|eur\b)")
+IN_KIND_GOODS = [("fonds de commerce", r"fonds (?:de commerce|artisanal|liberal)"), ("titres", r"\b(?:parts sociales|actions|titres) (?:de la|de l'|d'une|qu)"),
+                 ("immeuble", r"\bimmeubles?\b|ensemble immobilier|\bterrains?\b"), ("marque", r"\bmarques?\b"), ("brevet", r"\bbrevets?\b"),
+                 ("logiciel", r"\blogiciels?\b|site internet"), ("matériel", r"\bmateriels?\b|\bvehicules?\b|\boutillage\b"), ("clientèle", r"\bclientele\b"),
+                 ("créance", r"\bcreances?\b")]
+CAA_RE = re.compile(r"\bcommissaires? aux apports\b")
+CAA_WAIVED = re.compile(r"\bdispens\w+|pas ete (?:\w+ ){0,3}(?:designe|nomme|fait appel|recouru)|\bsans (?:recourir|recours|designation|l'intervention|intervention)|"
+                        r"(?:decide\w*|unanimite)[^.;]{0,60}(?:ne pas|pas obligatoire|pas lieu)|pas ete necessaire")
+CAA_ACTING = re.compile(r"(?:rapport|conclusions?) (?:etabli par |de |du |des |d')?[^.;]{0,60}commissaires? aux apports|"
+                        r"(?:designe|nomme)\w*[^.;]{0,120}commissaires? aux apports|commissaires? aux apports[^.;]{0,60}(?:a etabli|designe|nomme|a conclu)")
+CAA_GENERIC = re.compile(r"\ben cas d|\bpeu(?:t|vent) decider|\bs'il y a lieu|\ble cas echeant|\blorsqu|\bsi la valeur|\btoute? (?:augmentation|apport)|\bsera(?:it|ient)?\b|\bdoi(?:t|vent)\b")
+CAA_RESERVE = re.compile(r"\bne (?:suis|sommes) pas en mesure (?:de |d')[^.;]{0,80}(?:conclure|prononcer|apprecier)[^.;]{0,120}|"
+                         r"\bvaleur[^.;]{0,80}(?:est|parait|semble|apparait) surevaluee?")
+
+
+def _sentence(folded: str, pos: int, reach: int = 450) -> tuple[int, int]:
+    """Bornes de la phrase qui contient `pos`. Le point d'un nombre ou d'une initiale ne la coupe pas."""
+    a, b = max(0, pos - reach), min(len(folded), pos + reach)
+    cuts = [a, *(a + m.end() for m in re.finditer(r"(?<!\bm)[.;](?=\s)|\n\n", folded[a:b])), b]
+    i = bisect_right(cuts, pos) - 1
+    return cuts[i], cuts[min(i + 1, len(cuts) - 1)]
+
+
+def in_kind(act: ActText) -> list[dict]:
+    """Apports en nature chiffrés. Une clause générale des statuts (sans valeur) n'est pas un apport."""
+    out = []
+    for m in IN_KIND_RE.finditer(act.folded):
+        before, after = act.folded[max(0, m.start() - 30):m.start()], act.folded[m.end():m.end() + 30]
+        if re.search(r"\b(?:aucun|sans|ni|pas d'|en cas d'?e?)\s*$", before) or re.match(r"[\s:.\-]*neant", after):
+            continue
+        cash = re.search(r"apports?\s+en\s+numeraire", act.folded[m.end():m.end() + 500])
+        end = m.end() + (cash.start() if cash else 500)
+        v = next((x for x in IN_KIND_VALUE.finditer(act.folded, m.end(), min(end, len(act.folded))) if "nominal" not in x.group("gap")
+                  and "capital" not in x.group("gap")), None)
+        value = to_number(v.group("n")) if v else None
+        if not value or any(x["valeur"] == value for x in out):
+            continue
+        seg = act.folded[_sentence(act.folded, m.start())[0]:_sentence(act.folded, v.start())[1]]
+        out.append({"valeur": value, "biens": [k for k, rx in IN_KIND_GOODS if re.search(rx, seg)], **act.ref(m.start(), v.end(), v.span("n"))})
+    return out
+
+
+def contribution_auditor(act: ActText) -> list[dict]:
+    """Commissaire aux apports : rapport ou désignation, dispense décidée, ou réserve sur la valeur."""
+    out = {}
+    for m in CAA_RE.finditer(act.folded):
+        a, b = _sentence(act.folded, m.start())
+        sent = act.folded[a:b]
+        waived = CAA_WAIVED.search(sent)
+        if CAA_GENERIC.search(sent[:waived.start()] if waived else sent):
+            continue
+        kind = "dispense" if waived else "intervention" if CAA_ACTING.search(sent) else None
+        if kind:
+            out.setdefault(kind, {"constat": kind, **act.ref(a, b, m.span())})
+    r = CAA_RESERVE.search(act.folded) if CAA_RE.search(act.folded) else None
+    if r:
+        out["reserve"] = {"constat": "reserve", **act.ref(r.start(), r.end())}
+    return list(out.values())
 
 
 OTHER_ROLE = re.compile(rf"(?P<r>PDG|[Pp]résident(?:e)?|[Cc]o-?gérante?|[Gg]érante?|[Dd]irecteur général|[Aa]dministrateur)\s+(?:de\s+)?(?:la\s+|l['’])?"
@@ -570,7 +699,8 @@ def extract_facts(pages: list[Page], owner_siren: str | None = None) -> dict:
         x.pop("_pos")
     return {"pieces": pieces, "repartitions": tables, "associes_presents": present, "cessions": transfers, "mandats": mandates,
             "autres_mandats": declared_mandates(act), "societes_citees": cited_companies(act, owner_siren),
-            "filiales": subsidiaries(act), "mentions": alerts(act),
+            "filiales": subsidiaries(act), "mentions": alerts(act), "durees_mandats": role_terms(act),
+            "apports_nature": in_kind(act), "commissaire_apports": contribution_auditor(act),
             "etat_civil": [{k: s[k] for k in ("nom", "prenoms", "naissance", "conjoint_nom", "page")} for s in states if s["statut"] == "lu"]}
 
 

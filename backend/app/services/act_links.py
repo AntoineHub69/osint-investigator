@@ -17,7 +17,8 @@ from .normalize import company_key, person_key, person_label, split_prenoms
 from .qualify import normalize
 
 FORM_WORDS = re.compile(r"\b(sas|sasu|sarl|eurl|sa|sci|snc|sc|societe|ste)\b")
-FACT_KEYS = ("repartitions", "associes_presents", "cessions", "mandats", "autres_mandats", "societes_citees", "filiales", "mentions")
+FACT_KEYS = ("repartitions", "associes_presents", "cessions", "mandats", "autres_mandats", "societes_citees", "filiales", "mentions",
+             "durees_mandats", "apports_nature", "commissaire_apports")
 
 
 def name_key(name: str | None) -> str:

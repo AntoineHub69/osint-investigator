@@ -199,4 +199,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Comptes détaillés INPI lus aussi pour les sociétés liées les plus proches (`LINKED_ACCOUNTS_COMPANIES`, 8 par défaut)
 - ✅ Onglet « Légalité », résumé dans la synthèse, section du rapport PDF ; API `GET` et `POST /api/investigations/{id}/legality`
   (le `POST` réapplique les règles aux données déjà collectées)
+- ✅ Actes : durée des mandats (décision, statuts, ou six exercices pour le commissaire aux comptes), renouvellements, apports en nature
+  chiffrés, intervention, dispense ou réserve du commissaire aux apports ; quatre règles (`MANDAT_EXPIRE`, `APPORT_SANS_COMMISSAIRE`,
+  `APPORT_VALEUR_CONTESTEE`, `APPORT_NATURE_IMPORTANT`) ; deux actes de plus lus par société sur ces sujets (`OCR_MANDATE_DOCS`)
 - ⏳ Suivi automatique des modifications de textes par l'API Légifrance (compte PISTE)

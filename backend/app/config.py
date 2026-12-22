@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     ocr_budget_min: int = 15          # durée maximale cumulée de lecture des PDF par investigation
     ocr_max_pages: int = 40           # pages numérisées lues par document
     ocr_docs_per_company: int = 6     # actes lus par société (les plus récents touchant au capital)
+    ocr_mandate_docs: int = 2         # actes lus en plus sur les mandats et les rapports du commissaire aux apports
     ocr_linked_companies: int = 3     # sociétés associées ou détenues dont les actes sont lus aussi
     linked_accounts_companies: int = 8  # sociétés liées dont les comptes détaillés (liasse INPI) sont contrôlés aussi
 

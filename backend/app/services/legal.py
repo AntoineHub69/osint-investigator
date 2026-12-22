@@ -27,6 +27,15 @@ ARTICLES = {
     "L223-34": (COM, "L. 223-34", "LEGIARTI000006223287", "2003-01-04", "SARL : réduction du capital et égalité des associés"),
     "L223-35": (COM, "L. 223-35", "LEGIARTI000038838163", "2019-07-20", "SARL : désignation d'un commissaire aux comptes"),
     "L223-42": (COM, "L. 223-42", "LEGIARTI000047292166", "2023-03-10", "SARL : capitaux propres inférieurs à la moitié du capital"),
+    "L210-9": (COM, "L. 210-9", "LEGIARTI000006222441", "2003-01-04", "Irrégularité d'une nomination publiée : ni la société ni les tiers ne peuvent s'en prévaloir pour échapper à leurs engagements"),
+    "L223-18": (COM, "L. 223-18", "LEGIARTI000031013015", "2015-08-07", "SARL : gérants nommés pour la durée de la société, sauf disposition des statuts"),
+    "L223-33": (COM, "L. 223-33", "LEGIARTI000033613910", "2016-12-10", "SARL : apports en nature lors d'une augmentation de capital"),
+    "L225-14": (COM, "L. 225-14", "LEGIARTI000006223547", "2003-01-04", "Sociétés par actions : évaluation des apports en nature à la constitution"),
+    "L225-147-1": (COM, "L. 225-147-1", "LEGIARTI000042339675", "2020-09-17", "Sociétés par actions : apports dispensés d'une nouvelle évaluation"),
+    "L227-1": (COM, "L. 227-1", "LEGIARTI000048535177", "2023-12-07", "SAS : dispense de commissaire aux apports à la constitution"),
+    "D227-3": (COM, "D. 227-3", "LEGIARTI000034494298", "2017-04-27", "SAS : seuil de 30 000 € par apport en nature"),
+    "L227-5": (COM, "L. 227-5", "LEGIARTI000006227032", "2003-01-04", "SAS : les statuts fixent les conditions de direction"),
+    "L821-44": (COM, "L. 821-44", "LEGIARTI000048525298", "2023-12-07", "Commissaire aux comptes : mandat de six exercices"),
     "L225-18": (COM, "L. 225-18", "LEGIARTI000051322385", "2025-03-13", "SA : durée du mandat des administrateurs, six ans au plus"),
     "L225-21": (COM, "L. 225-21", "LEGIARTI000006223614", "2003-01-04", "SA : cinq mandats d'administrateur au plus"),
     "L225-38": (COM, "L. 225-38", "LEGIARTI000029329315", "2014-08-02", "SA : conventions réglementées"),
@@ -100,10 +109,10 @@ NEP = {
 }
 
 # Articles qui ne valent que pour certaines formes : ils ne sont cités que si la forme de la société correspond
-SARL_ONLY = {"L223-9", "D223-6-1", "L223-19", "L223-21", "L223-26", "L223-34", "L223-35", "L223-42", "L232-22", "L241-3", "L241-5", "L241-9"}
+SARL_ONLY = {"L223-9", "L223-18", "L223-33", "D223-6-1", "L223-19", "L223-21", "L223-26", "L223-34", "L223-35", "L223-42", "L232-22", "L241-3", "L241-5", "L241-9"}
 SA_ONLY = {"L225-18", "L225-21", "L225-38", "L225-43", "L225-54-1", "L225-67", "L225-77", "L225-94-1", "L225-100", "L225-218", "L242-10"}
-SAS_ONLY = {"L227-9", "L227-9-1", "L227-10", "L227-12", "L244-1", "L244-4"}
-ACTIONS_ONLY = {"L225-147", "L225-204", "L225-248", "L232-23", "L242-2", "L242-6", "L245-16"}
+SAS_ONLY = {"L227-1", "L227-5", "D227-3", "L227-9", "L227-9-1", "L227-10", "L227-12", "L244-1", "L244-4"}
+ACTIONS_ONLY = {"L225-14", "L225-147", "L225-147-1", "L225-204", "L225-248", "L232-23", "L242-2", "L242-6", "L245-16"}
 
 ABS = ("L241-3", "L242-6", "L244-1")
 PERTE_MOITIE = ("L223-42", "L225-248")
@@ -111,12 +120,18 @@ DEPOT = ("L232-22", "L232-23", "R247-3", "L123-5-1", "L611-2")
 APPROBATION = ("L223-26", "L225-100", "L227-9", "L241-5", "L242-10")
 PRETS_DIRIGEANT = ("L223-21", "L225-43", "L227-12", *ABS)
 SEUILS_CAC = ("L223-35", "L225-218", "L227-9-1", "D221-5", "D821-172", "L821-6")
+MANDATS = ("L223-18", "L225-18", "L227-5", "L821-44", "L210-9")
+APPORTS = ("L223-9", "D223-6-1", "L223-33", "L227-1", "D227-3", "L225-14", "L225-147", "L225-147-1")
 CONVENTIONS = ("L223-19", "L225-38", "L227-10")
 
 # code du signal : (textes à vérifier, ce qui reste à vérifier)
 RULE_LEGAL: dict[str, tuple[tuple[str, ...], str]] = {
     "SANCTION_DIRIGEANT": (("L653-2", "L653-8", "L654-15"), "Identité de la personne (date de naissance au jugement), durée de l'interdiction et date de fin, relèvement éventuel."),
     "ACTIONNAIRE_MAJORITAIRE_NON_DIRIGEANT": (("L241-9", "L244-4", "CMF-L561-46", "CMF-R561-1"), "Qui signe les actes, préside les assemblées et engage la société ; répartition du capital à jour."),
+    "MANDAT_EXPIRE": (MANDATS, "Procès-verbaux d'assemblée postérieurs à l'échéance, tacite reconduction prévue par les statuts, modification de la durée depuis l'acte lu."),
+    "APPORT_SANS_COMMISSAIRE": (APPORTS, "Valeur de chaque apport pris séparément, part dans le capital, rapport annexé aux statuts, cas de dispense (entrepreneur individuel qui apporte son activité, actifs déjà évalués)."),
+    "APPORT_VALEUR_CONTESTEE": ((*APPORTS, "L241-3", "L242-2"), "Conclusion complète du rapport et valeur finalement retenue par les associés."),
+    "APPORT_NATURE_IMPORTANT": (APPORTS, "Méthode d'évaluation, conclusion du commissaire aux apports, dépréciation éventuelle dans les comptes suivants."),
     "CUMUL_MANDATS_SA": (("L225-21", "L225-54-1", "L225-67", "L225-77", "L225-94-1"), "Dates de chaque mandat et exceptions légales : sociétés contrôlées, sociétés non cotées."),
     "DETENTION_SOUS_SEUIL_RBE": (("CMF-R561-1", "CMF-L561-46", "CMF-L574-5"), "Associés de chaque holding et bénéficiaires déclarés : le seuil de 25 % se calcule en additionnant les détentions indirectes."),
     "CAC_LIEN_DIRIGEANT": (("L821-27", "L821-31", "L821-33"), "Lien réel entre les personnes (un nom de famille commun ne prouve rien), dates des mandats."),
@@ -201,6 +216,7 @@ FAMILLES = {
 NEEDS = {
     "reseau": "mandats des dirigeants", "bodacc": "annonces BODACC", "finances": "ratios financiers publics",
     "liasse": "comptes détaillés (INPI)", "comptes_texte": "texte des comptes déposés (INPI)", "actes": "actes déposés (INPI)",
+    "mandats_actes": "durée des mandats, lue dans un acte", "apports": "actes déposés, relus pour les apports en nature",
 }
 # (point, intitulé, signaux qui le couvrent, données nécessaires, textes, limite ou contrôle à faire à la main)
 GRID = [
@@ -212,8 +228,8 @@ GRID = [
      "Le plafond ne vise que les SA, pas les SAS ni les SARL. Des exceptions existent pour les sociétés contrôlées."),
     ("1.4", "Incompatibilité professionnelle", (), (), ("CGFP-L123-1", "L821-27"),
      "La profession d'un dirigeant n'est pas publiée au registre. À rechercher : annuaires des ordres, Journal officiel."),
-    ("1.5", "Mandat expiré non renouvelé", (), (), ("L225-18",),
-     "Lire la durée du mandat dans les statuts, puis chercher le procès-verbal de renouvellement dans l'onglet Actes."),
+    ("1.5", "Mandat expiré non renouvelé", ("MANDAT_EXPIRE",), ("mandats_actes",), MANDATS,
+     "Contrôlé seulement si un acte lu donne la nomination et la durée. Un renouvellement à l'identique n'est pas toujours déposé au greffe."),
     ("1.6", "Omission ou fausse déclaration de bénéficiaires effectifs", (), (), ("CMF-L561-46", "CMF-L574-5", "CMF-R561-1"),
      "Registre fermé au public. Une demande d'accès motivée par un intérêt légitime peut être déposée auprès de l'INPI."),
     ("1.7", "Montage en cascade sous le seuil de 25 %", ("DETENTION_SOUS_SEUIL_RBE", "STRUCTURE_COMPLEXE"), ("actes",), ("CMF-R561-1", "CMF-L561-46"),
@@ -228,8 +244,8 @@ GRID = [
      "Un même nom de famille n'est qu'un indice."),
     ("2.4", "Absence de commissaire aux comptes obligatoire", ("CAC_ABSENT_SEUILS", "RAPPORT_CAC_ABSENT"), ("liasse",), SEUILS_CAC,
      "Le dépassement de deux seuils à la clôture d'un seul exercice suffit ; le délai de deux exercices ne joue que pour sortir de l'obligation."),
-    ("2.5", "Absence de commissaire aux apports", (), (), ("L223-9", "D223-6-1", "L225-147"),
-     "Comparer dans l'onglet Actes les apports en nature et la présence d'un rapport de commissaire aux apports."),
+    ("2.5", "Absence de commissaire aux apports", ("APPORT_SANS_COMMISSAIRE",), ("apports",), APPORTS,
+     "Limité aux actes lus et aux apports de plus de 30 000 €. La règle de la moitié du capital reste à contrôler à la main."),
     ("2.6", "Conventions réglementées dissimulées", ("DONS_LIBERALITES",), ("comptes_texte",), CONVENTIONS,
      "Une convention non déclarée est par nature absente des documents : comparer le rapport spécial aux liens de la cartographie."),
     ("3.1", "Compte courant d'associé débiteur", ("COMPTE_COURANT_DEBITEUR",), ("comptes_texte",), PRETS_DIRIGEANT,
@@ -256,8 +272,8 @@ GRID = [
      "Contrôlé pour la société recherchée. Le défaut de dépôt est une contravention ; l'ordonnance d'injonction est au greffe."),
     ("4.5", "Coup d'accordéon", ("REDUCTION_PUIS_AUGMENTATION",), ("actes",), ("L223-34", "L225-204"),
      "Opération licite si l'égalité des associés est respectée."),
-    ("4.6", "Apports en nature surévalués", (), (), ("L241-3", "L242-2", "L223-9", "L225-147"),
-     "Comparer la valeur retenue dans l'acte au rapport du commissaire aux apports."),
+    ("4.6", "Apports en nature surévalués", ("APPORT_VALEUR_CONTESTEE", "APPORT_NATURE_IMPORTANT"), ("apports",), ("L241-3", "L242-2", *APPORTS),
+     "Seule une réserve écrite du commissaire aux apports est détectée. Sinon, comparer la valeur retenue aux comptes de ce qui a été apporté."),
     ("5.1", "Organisation d'insolvabilité, détournement d'actif", ("SOCIETE_CREEE_AUTOUR_PROCEDURE", "REPRISE_ACTIFS_SOCIETE_LIEE"), ("reseau", "bodacc"), ("L654-2", "L632-1", "CP-314-7"),
      "L'article 314-7 ne vise que l'insolvabilité organisée pour échapper à une condamnation ; avant une procédure collective, le texte est plutôt la banqueroute."),
     ("5.2", "Poursuite d'activité en cessation des paiements", ("DETTES_FISCALES_SOCIALES", "PERTES_RECURRENTES"), ("liasse",), ("L631-4", "L653-4"),
@@ -275,7 +291,7 @@ GRID = [
     ("5.8", "Absence d'approbation annuelle des comptes", ("DEPOT_TARDIF", "COMPTES_NON_DEPOSES"), ("bodacc",), APPROBATION,
      "L'amende vise les SARL (L. 241-5) et les SA (L. 242-10). L'article L. 244-1 n'étend pas ce délit aux SAS."),
 ]
-CONTROLS_VERSION = 1
+CONTROLS_VERSION = 2
 
 
 def coverage(ents: list[Entity]) -> dict[str, int]:
@@ -292,6 +308,10 @@ def coverage(ents: list[Entity]) -> dict[str, int]:
     root = next((e for e in ents if e.is_root), None)
     lectures = ((root.data or {}).get("lecture_actes") or {}).get("societes") if root else None
     out["actes"] = sum(1 for s in lectures or [] if any(x.get("kind") == "acte" and x.get("faits") for x in s.get("documents") or []))
+    facts = [[x["faits"] for x in s.get("documents") or [] if x.get("kind") == "acte" and x.get("faits")] for s in lectures or []]
+    out["mandats_actes"] = sum(1 for docs in facts if any(m.get("duree") for f in docs for m in f.get("mandats") or [])
+                               or any(f.get("durees_mandats") for f in docs) and any(f.get("mandats") for f in docs))
+    out["apports"] = sum(1 for docs in facts if any("apports_nature" in f for f in docs))  # absent des lectures anciennes
     return out
 
 

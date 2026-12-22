@@ -16,6 +16,17 @@ function Source({ r }: { r: { pdf: string; page?: number; document?: string; dat
   );
 }
 
+const CAA: Record<string, string> = {
+  intervention: "Rapport ou désignation mentionné", dispense: "Dispense décidée par les associés", reserve: "Réserve sur la valeur retenue",
+};
+
+/** Durée d'un mandat telle que l'acte la donne. */
+function term(d?: any): string {
+  if (!d) return "";
+  if (d.indeterminee) return "sans limitation de durée";
+  return [d.nombre && `${d.nombre} ${d.unite}`, d.dernier_exercice && `jusqu'aux comptes clos le ${dateFr(d.dernier_exercice)}`].filter(Boolean).join(", ");
+}
+
 /** Regroupe les faits de tous les documents d'une société, sans répéter ce que plusieurs actes redisent. */
 function collect(docs: any[], pick: (f: any) => any[], build: (x: any) => { titre: string; detail?: string }): Row[] {
   const out = new Map<string, Row>();
@@ -56,8 +67,11 @@ export default function ActFacts({ societe, invId }: { societe: any; invId: stri
   const capital = syn.capital;
   const groups: [string, Row[]][] = [
     ["Nominations et fins de mandat", collect(docs, (f) => f.mandats, (m) => ({
-      titre: m.qui.label, detail: [cap(m.action), m.fonction, m.date && dateFr(m.date)].filter(Boolean).join(", "),
+      titre: m.qui.label, detail: [cap(m.action), m.fonction, m.date && dateFr(m.date), term(m.duree)].filter(Boolean).join(", "),
     }))],
+    ["Durée des mandats prévue par les statuts", collect(docs, (f) => f.durees_mandats, (m) => ({ titre: cap(m.fonction), detail: term(m.duree) }))],
+    ["Apports en nature", collect(docs, (f) => f.apports_nature, (a) => ({ titre: `${num(a.valeur)} €`, detail: (a.biens || []).join(", ") }))],
+    ["Commissaire aux apports", collect(docs, (f) => f.commissaire_apports, (c) => ({ titre: CAA[c.constat] || c.constat }))],
     ["Filiales et participations", collect(docs, (f) => f.filiales, (x) => ({ titre: [x.forme, x.nom].filter(Boolean).join(" "), detail: `${num(x.pourcentage)} %` }))],
     ["Autres mandats déclarés des dirigeants", collect(docs, (f) => f.autres_mandats, (m) => ({ titre: m.qui.label, detail: `${m.fonction}, ${m.societe}` }))],
     ["Sociétés citées par leur SIREN", collect(docs, (f) => f.societes_citees, (c) => ({ titre: c.nom || "Nom non lu", detail: [`SIREN ${c.siren}`, c.role].filter(Boolean).join(", ") }))],
