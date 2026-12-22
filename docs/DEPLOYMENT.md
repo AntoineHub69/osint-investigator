@@ -17,6 +17,10 @@
    `API_KEY` (recopiée automatiquement depuis `osint-api`) : aucune clé à saisir dans le navigateur.
 5. Le conteneur web écoute sur `0.0.0.0:$PORT` (Render fournit `PORT=10000`).
 
+Réveil de l'API : l'interface réveille `osint-api` dès son propre démarrage, affiche un bandeau d'attente et recharge
+les données quand l'API répond (jusqu'à 3 minutes). Les lectures sont relancées ; les écritures attendent le réveil et ne
+sont jamais envoyées deux fois. La cause exacte d'un échec est dans les journaux Render de `osint-web`.
+
 Limites : réveil lent après inactivité ; une investigation profonde peut durer plusieurs minutes ;
 Render déconseille ses instances gratuites pour la production. Render Postgres gratuit expire après 30 jours
 (d'où Neon). Vercel Hobby est réservé à un usage non commercial.

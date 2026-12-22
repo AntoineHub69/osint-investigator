@@ -11,6 +11,15 @@ export const maxDuration = 120;
 
 const HOP_BY_HOP = ["host", "connection", "content-length", "accept-encoding", "transfer-encoding", "keep-alive", "upgrade"];
 
+/** Le code api_unreachable indique au navigateur d'attendre le réveil de l'API (src/lib/wake.ts). */
+function unreachable(method: string, target: string, reason: string) {
+  console.error(`API injoignable : ${method} ${target.split("?")[0]} : ${reason}`);
+  const detail = method === "GET"
+    ? "Le serveur ne répond pas encore : il se réveille ou il est surchargé. Réessayez dans une minute."
+    : "Le serveur n'a pas répondu à temps. Vérifiez si l'action a été prise en compte avant de la relancer.";
+  return Response.json({ detail, code: "api_unreachable" }, { status: 502 });
+}
+
 async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const base = (process.env.API_URL || "http://localhost:8000").replace(/\/$/, "");
   const { path } = await ctx.params;
@@ -35,16 +44,18 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   if (!["GET", "HEAD"].includes(req.method)) init.body = await req.arrayBuffer();
   try {
     const res = await fetch(target, init);
+    // 502/503/504 sans JSON : réponse de l'hébergeur (service en veille ou en redémarrage), pas de l'API
+    if ([502, 503, 504].includes(res.status) && !res.headers.get("content-type")?.includes("json")) {
+      await res.body?.cancel();
+      return unreachable(req.method, target, `HTTP ${res.status}`);
+    }
     const out = new Headers();
     res.headers.forEach((v, k) => {
       if (!["content-encoding", "content-length", "transfer-encoding", "connection"].includes(k.toLowerCase())) out.set(k, v);
     });
     return new Response(res.status === 204 ? null : res.body, { status: res.status, headers: out });
   } catch (e: any) {
-    return Response.json(
-      { detail: `API injoignable (${base}) : ${e?.message || e}. Sur l'offre gratuite Render, l'API peut mettre ~1 min à se réveiller.` },
-      { status: 502 }
-    );
+    return unreachable(req.method, target, e?.message || String(e));
   }
 }
 

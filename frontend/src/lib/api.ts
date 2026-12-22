@@ -1,3 +1,5 @@
+import { isFresh, markAwake, wakeApi } from "./wake";
+
 // Par défaut, même origine : les appels /api/* passent par le proxy Next.js (src/app/api/[...path]/route.ts),
 // configuré à l'exécution par API_URL. NEXT_PUBLIC_API_URL permet d'appeler l'API directement si besoin.
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
@@ -7,11 +9,37 @@ function apiKey(): string | null {
   return window.localStorage.getItem("osint_api_key");
 }
 
+const wake = () => wakeApi(`${API_URL}/api/health`);
+
+/** Vrai si la réponse vient de l'API, faux si le proxy n'a pas pu la joindre (API en veille). */
+async function reached(res: Response): Promise<boolean> {
+  if (res.status !== 502) return true;
+  const body = await res.clone().json().catch(() => null);
+  return body?.code !== "api_unreachable";
+}
+
+async function request(path: string, init: RequestInit): Promise<Response> {
+  const isGet = !init.method || init.method.toUpperCase() === "GET";
+  if (!isFresh()) {
+    // Une écriture n'est jamais rejouée (risque de doublon) : on s'assure d'abord que l'API est éveillée.
+    if (!isGet && !(await wake())) throw new Error("Le serveur ne répond pas : l'action n'a pas été envoyée. Réessayez dans quelques minutes.");
+    if (isGet) void wake();
+  }
+  let res = await fetch(`${API_URL}${path}`, init);
+  let ok = await reached(res);
+  if (!ok && isGet && (await wake())) {
+    res = await fetch(`${API_URL}${path}`, init);
+    ok = await reached(res);
+  }
+  if (ok) markAwake();
+  return res;
+}
+
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(init.headers as any) };
   const key = apiKey();
   if (key) headers["X-API-Key"] = key;
-  const res = await fetch(`${API_URL}${path}`, { ...init, headers, cache: "no-store" });
+  const res = await request(path, { ...init, headers, cache: "no-store" });
   if (!res.ok) {
     let detail = res.statusText;
     try {
