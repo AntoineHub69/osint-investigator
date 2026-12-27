@@ -102,6 +102,10 @@ def coverage(source_id: str, statut: str, **extra) -> dict:
     return {"id": source_id, **SOURCES[source_id], "statut": statut, "correspondances": 0, **extra}
 
 
+def _fr(iso: str) -> str:
+    return "/".join(reversed(iso[:10].split("-")))
+
+
 def _words(text: str | None) -> str:
     t = re.sub(r"[^a-z0-9]+", " ", normalize(text))
     return f" {re.sub(r'\s+', ' ', t).strip()} "
@@ -256,12 +260,18 @@ async def screen(inv_engine, root: Entity, max_persons: int = 40, max_companies:
     unreachable = "La source n'a pas répondu : aucun nom n'a pu être vérifié, consultez-la avec le lien."
 
     # --- AMF
-    amf_totals, amf_ok = 0, True
+    amf_totals, amf_ok, amf_copy = 0, True, None
     for kind in ("sanction", "transaction"):
-        res = await inv_engine.safe(f"AMF ({kind}s)", registry.amf.listing(kind), timeout=60)
+        res = await inv_engine.safe(f"AMF ({kind}s)", registry.amf.listing(kind, **({} if amf_ok and not amf_copy else {"retries": 1})),
+                                    timeout=60)  # site déjà constaté en panne : un seul essai pour la seconde liste
         if not res:
             amf_ok = False
             continue
+        copy_date = (res.payload or {}).get("copie_du")
+        if copy_date:
+            amf_copy = min(copy_date, amf_copy or copy_date)
+            inv_engine.logline(f"AMF ({kind}s) : site indisponible, criblage sur la copie du {_fr(copy_date)} "
+                               f"({(res.payload or {}).get('erreur')})", "warning")
         amf_totals += len(res.data)
         sid = inv_engine.record(res)
         cov.setdefault("amf_sources", []).append(sid)
@@ -277,9 +287,17 @@ async def screen(inv_engine, root: Entity, max_persons: int = 40, max_companies:
                 data={"source": "amf", **it, "entite": ent.label}, source_id=sid,
             ))
             summary["amf"] += 1
-    sources = [coverage("amf", "ok" if amf_ok else ("partiel" if amf_totals else "inaccessible"), total=amf_totals,
-                        correspondances=summary["amf"], source_ids=cov.get("amf_sources", []),
-                        **({} if amf_ok else {"erreur": unreachable}))]
+    if not amf_ok:
+        amf_state = {"statut": "partiel" if amf_totals else "inaccessible",
+                     "erreur": "L'une des deux listes (sanctions, transactions) n'a pas pu être lue." if amf_totals else unreachable}
+    elif amf_copy:
+        amf_state = {"statut": "copie", "erreur": f"Site de l'AMF indisponible : noms comparés à la copie du {_fr(amf_copy)}. "
+                                                  "Les décisions publiées depuis n'ont pas été vérifiées."}
+    else:
+        amf_state = {"statut": "ok"}
+    if amf_copy:
+        amf_state["mise_a_jour"] = amf_copy
+    sources = [coverage("amf", total=amf_totals, correspondances=summary["amf"], source_ids=cov.get("amf_sources", []), **amf_state)]
 
     # --- Registre national des gels (DG Trésor)
     res = await inv_engine.safe("Gels des avoirs (DG Trésor)", registry.gels.names(), timeout=60)
@@ -358,6 +376,19 @@ async def screen(inv_engine, root: Entity, max_persons: int = 40, max_companies:
     }}
     db.commit()
     return summary
+
+
+def log_screening(engine, root: Entity, found: dict) -> None:
+    """Bilan du criblage au journal : une source indisponible y est nommée, jamais comptée comme vérifiée."""
+    labels = {"amf": "AMF", "gels": "gels des avoirs", "sanctions_ue": "liste consolidée de l'UE"}
+    states = {s["id"]: s["statut"] for s in ((root.data or {}).get("sanctions") or {}).get("sources", []) if s["id"] in labels}
+    notes = {"copie": " (copie antérieure)", "partiel": " (en partie)"}
+    done = [labels[i] + notes.get(st, "") for i, st in states.items() if st != "inaccessible"]
+    down = [labels[i] for i, st in states.items() if st == "inaccessible"]
+    n = found["amf"] + found["gels"] + found["ue"]
+    engine.logline(f"Sanctions : {found['entites_criblees']} entités criblées ({', '.join(done) or 'aucune source disponible'}), "
+                   f"{n} correspondance(s)" + (f" ; NON VÉRIFIÉ, source indisponible : {', '.join(down)}" if down else "")
+                   + " ; ACPR à consulter manuellement", "warning" if n or down else "info")
 
 
 def set_source(root: Entity, source_id: str, **values) -> None:

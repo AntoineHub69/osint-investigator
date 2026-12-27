@@ -76,8 +76,10 @@ async def check_watch(db: Session, w: Watch) -> list[Alert]:
     now = datetime.now(timezone.utc)
     created: list[Alert] = []
     try:
+        db.commit()  # pas de transaction ouverte pendant les appels réseau
         company = await fetch_company_fresh(w.siren)
         ref, _ = history.reference_for(db, w.siren)
+        db.commit()
         if "procedures" in (ref.get("complet") or []):
             since = (w.last_checked_at or w.created_at or now).date() - timedelta(days=3)
             annonces, scope = await fetch_bodacc_recent(w.siren, since), "recent"

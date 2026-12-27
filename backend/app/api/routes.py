@@ -513,6 +513,7 @@ def check_inpi(url: str | None) -> None:
 async def document_pdf(inv_id: str, doc_id: str, db: Session = Depends(get_db)):
     """PDF d'origine (acte ou comptes INPI) : téléchargé avec les identifiants du serveur et affiché tel quel."""
     d = inpi_document(db, inv_id, doc_id)
+    db.commit()  # pas de transaction ouverte pendant le téléchargement
     return await inpi_pdf(d.url, (d.data or {}).get("id") or d.id)
 
 
@@ -530,6 +531,7 @@ async def act_citation_pdf(citation_id: str, db: Session = Depends(get_db)):
     if not c:
         raise HTTPException(404, "Acte relu ou retiré de l'index : relancez la recherche")
     check_inpi(c.doc_url)
+    db.commit()  # pas de transaction ouverte pendant le téléchargement
     return await inpi_pdf(c.doc_url, c.id)
 
 

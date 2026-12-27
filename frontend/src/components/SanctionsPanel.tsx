@@ -8,6 +8,7 @@ import { SourceRefs } from "@/components/Blocks";
 const STATUT: Record<string, { label: string; cls: string; Icon: any }> = {
   ok: { label: "Interrogée", cls: "text-emerald-700", Icon: CheckCircle2 },
   partiel: { label: "Interrogée en partie", cls: "text-amber-700", Icon: AlertTriangle },
+  copie: { label: "Source indisponible : copie antérieure utilisée", cls: "text-amber-700", Icon: AlertTriangle },
   inaccessible: { label: "Inaccessible : rien n'a été vérifié", cls: "text-red-700", Icon: XCircle },
   manuel: { label: "Non automatisée : à consulter vous-même", cls: "text-amber-700", Icon: Hand },
   non_configure: { label: "Non configurée (identifiants manquants)", cls: "text-slate-600", Icon: KeyRound },
@@ -49,7 +50,7 @@ export default function SanctionsPanel({ data, h2a, docs, invId }: { data: any; 
         <div className="grid gap-3 md:grid-cols-2">
           {sources.map((s: any) => {
             const st = STATUT[s.statut] || { label: s.statut, cls: "text-slate-600", Icon: Info };
-            const checked = s.statut === "ok" || s.statut === "partiel";
+            const checked = ["ok", "partiel", "copie"].includes(s.statut);
             return (
               <div key={s.id} className={`card p-4 ${checked && s.correspondances ? "border-red-200" : ""}`}>
                 <div className="flex items-start justify-between gap-2">

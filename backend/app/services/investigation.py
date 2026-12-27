@@ -17,7 +17,8 @@ import traceback
 from collections import Counter, deque
 from datetime import date, datetime, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, inspect, select
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError, PendingRollbackError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -54,6 +55,12 @@ DEFAULT_OPTIONS = {
 }
 
 
+def connection_lost(exc: Exception) -> bool:
+    """Connexion coupée par le serveur (délai d'inactivité, redémarrage de la base) : l'écriture peut être rejouée."""
+    return (isinstance(exc, (PendingRollbackError, OperationalError, InterfaceError))
+            or (isinstance(exc, DBAPIError) and exc.connection_invalidated))
+
+
 class Investigator:
     def __init__(self, db: Session, inv: Investigation):
         self.db = db
@@ -79,14 +86,59 @@ class Investigator:
         # Historique : annonces BODACC réduites aux champs comparés, par SIREN, avec l'étendue de la lecture
         self.history_bodacc: dict[str, tuple[list[dict], str]] = {}
 
+    # ------------------------------------------------------------------ transactions
+    # Règle : aucune transaction ne reste ouverte pendant une attente longue (réseau, OCR, IA). L'hébergeur de la base
+    # coupe les connexions inactives en cours de transaction (5 min chez Neon), et la session devient alors inutilisable.
+    def rollback(self):
+        """Annule la transaction et oublie les entités qui n'ont jamais été enregistrées."""
+        self.db.rollback()
+        self.entities = {k: e for k, e in self.entities.items() if inspect(e).persistent}
+
+    def checkpoint(self):
+        """Valide les écritures en cours et rend la connexion : à appeler avant toute attente longue.
+        Si la session est déjà invalidée, elle est remise en état et la perte éventuelle est inscrite au journal."""
+        if not self.db.is_active:  # échec précédent, déjà signalé par l'étape concernée
+            self.rollback()
+            return
+        try:
+            self.db.commit()
+        except SQLAlchemyError as exc:
+            self.rollback()
+            if not connection_lost(exc):
+                raise
+            log.warning("Connexion à la base perdue : %s", exc)
+            self._commit_retry(lambda: self._append_log({
+                "t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "level": "warning",
+                "msg": "Connexion à la base interrompue puis rétablie : les dernières écritures de l'étape en cours ont pu être perdues"}))
+
+    def write(self, fn):
+        """Écriture courte et rejouable : fn modifie la base, le commit suit aussitôt. Si la connexion a été coupée,
+        fn est rejouée une fois sur une connexion neuve ; elle ne doit donc modifier que des objets de la base."""
+        self.checkpoint()  # les changements antérieurs ne doivent pas être emportés par une annulation
+        return self._commit_retry(fn)
+
+    def _commit_retry(self, fn):
+        for attempt in (1, 2):
+            try:
+                out = fn()
+                self.db.commit()
+                return out
+            except SQLAlchemyError as exc:
+                self.rollback()
+                if attempt == 2 or not connection_lost(exc):
+                    raise
+                log.warning("Écriture rejouée après une coupure de la base : %s", exc)
+
+    def _append_log(self, entry: dict):
+        self.inv.log = [*(self.inv.log or []), entry]
+
     # ------------------------------------------------------------------ utilitaires
     def logline(self, message: str, level: str = "info"):
         entry = {"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "level": level, "msg": message}
         mem = rss_mb()
         if mem:
             entry["mem"] = mem
-        self.inv.log = [*(self.inv.log or []), entry]
-        self.db.commit()
+        self.write(lambda: self._append_log(entry))
         log.info("[%s] %s", self.inv.id[:8], message)
 
     async def complementary_checks(self, root: Entity):
@@ -136,7 +188,7 @@ class Investigator:
                              f"{n} décision(s) citant un de ces noms (la H2A ne sanctionne que les commissaires aux comptes)",
                              "warning" if n else "info")
         except Exception as exc:  # ne doit jamais faire échouer l'investigation
-            self.db.rollback()
+            self.rollback()
             self.logline(f"Recherche H2A impossible ({type(exc).__name__}: {exc})", "error")
 
     def log_source_stats(self, started: float):
@@ -155,9 +207,12 @@ class Investigator:
 
     def set_progress(self, value: int):
         gc.collect()
-        self.inv.progress = max(self.inv.progress or 0, min(value, 100))
-        self.inv.updated_at = datetime.now(timezone.utc)
-        self.db.commit()
+
+        def save():
+            self.inv.progress = max(self.inv.progress or 0, min(value, 100))
+            self.inv.updated_at = datetime.now(timezone.utc)
+
+        self.write(save)
 
     def record(self, result: ConnectorResult) -> str:
         sr = SourceRecord(
@@ -232,6 +287,7 @@ class Investigator:
         t0 = time.monotonic()
         ok = False
         try:
+            self.checkpoint()  # aucune transaction ouverte pendant l'appel
             res = await asyncio.wait_for(coro, timeout)
             ok = True
             return res
@@ -244,10 +300,9 @@ class Investigator:
             self.failed.add(label)
             self.logline(f"{label} : erreur source ({exc})", "error")
         except Exception as exc:  # une source défaillante ne doit pas interrompre l'enquête
-            from sqlalchemy.exc import SQLAlchemyError
-
+            coro.close()  # sans effet si elle a été exécutée
             if isinstance(exc, SQLAlchemyError):
-                self.db.rollback()  # remet la session en état de poursuivre
+                self.rollback()  # remet la session en état de poursuivre
             self.failed.add(label)
             log.exception(label)
             self.logline(f"{label} : erreur inattendue ({type(exc).__name__}: {exc})", "error")
@@ -656,7 +711,7 @@ class Investigator:
         try:
             public_roles.log_summary(self, public_roles.screen(self, root))
         except Exception as exc:  # ne doit jamais faire échouer l'investigation
-            self.db.rollback()
+            self.rollback()
             self.logline(f"Croisement élus / représentants d'intérêts impossible ({type(exc).__name__}: {exc})", "error")
 
     async def public_contracts(self, root: Entity):
@@ -667,7 +722,7 @@ class Investigator:
             public_contracts.log_summary(self, await public_contracts.collect(self, root))
             self.db.commit()
         except Exception as exc:  # ne doit jamais faire échouer l'investigation
-            self.db.rollback()
+            self.rollback()
             log.exception("commande publique")
             self.logline(f"Marchés publics (DECP) impossibles à lire ({type(exc).__name__}: {exc})", "error")
 
@@ -851,6 +906,7 @@ class Investigator:
             fd, path = tempfile.mkstemp(suffix=".pdf")
             os.close(fd)
             try:
+                self.checkpoint()
                 size = await registry.inpi.download_pdf(doc["url"], path)
                 with open(path, "rb") as f:
                     sha = hashlib.file_digest(f, "sha256").hexdigest()
@@ -922,18 +978,23 @@ class Investigator:
         from .act_index import index_reading
         from .act_links import FACT_KEYS
 
-        row = self.doc_row(ent, doc, sid)
-        pdf = f"/api/investigations/{self.inv.id}/documents/{row.id}/pdf"
-        ref = {"document_id": row.id, "document": doc.get("title"), "date_document": doc.get("date"), "pdf": pdf, "source_id": sid,
-               "siren_document": ent.siren, "societe_document": ent.label}
         summary = {k: reading.get(k) for k in ("pages_total", "pages_lues", "pages_texte", "pages_ocr", "pages_non_lues",
                                                 "lignes_ocr", "lignes_incertaines", "erreurs")}
         facts = {k: v for k, v in (reading.get("faits") or {}).items() if k in FACT_KEYS} or None
+
+        def save() -> Document:
+            row = self.doc_row(ent, doc, sid)
+            row.data = {**(row.data or {}), "lecture": {**summary, "operations": len(reading.get("operations") or []),
+                                                        "a_verifier": len(reading.get("a_verifier") or [])}}
+            index_reading(self.db, ent, doc, facts)
+            return row
+
+        row = self.write(save)
+        pdf = f"/api/investigations/{self.inv.id}/documents/{row.id}/pdf"
+        ref = {"document_id": row.id, "document": doc.get("title"), "date_document": doc.get("date"), "pdf": pdf, "source_id": sid,
+               "siren_document": ent.siren, "societe_document": ent.label}
         if doc.get("date_cloture"):
             ref["exercice"] = doc["date_cloture"]
-        row.data = {**(row.data or {}), "lecture": {**summary, "operations": len(reading.get("operations") or []),
-                                                    "a_verifier": len(reading.get("a_verifier") or [])}}
-        index_reading(self.db, ent, doc, facts)
         b = self.lecture_bucket(ent)
         b["documents"].append({**ref, **summary, "kind": doc.get("kind"), "faits": facts})
         b["operations"] += [{**o, **ref, "pdf": f"{pdf}#page={o['page']}"} for o in reading.get("operations") or []]
@@ -947,24 +1008,25 @@ class Investigator:
 
         from .ocr import read_document_isolated
 
+        siren, max_pages = ent.siren, self.settings.ocr_max_pages if self.ocr_ok() else 0
+        self.checkpoint()  # téléchargement et OCR durent plusieurs minutes : aucune transaction ouverte pendant ce temps
         fd, path = tempfile.mkstemp(suffix=".pdf")
         os.close(fd)
         try:
             size = await registry.inpi.download_pdf(doc["url"], path)
             with open(path, "rb") as f:
                 sha = hashlib.file_digest(f, "sha256").hexdigest()
-            reading = await asyncio.to_thread(read_document_isolated, path, ent.siren,
-                                              self.settings.ocr_max_pages if self.ocr_ok() else 0, timeout=self.read_timeout())
+            reading = await asyncio.to_thread(read_document_isolated, path, siren, max_pages, timeout=self.read_timeout())
         finally:
             if os.path.exists(path):
                 os.unlink(path)
         reading.pop("_pages_sures", None)
-        sid = self.record(ConnectorResult(
+        result = ConnectorResult(
             connector="inpi_rne", source_name="INPI – RNE (acte déposé, PDF)", url=doc["url"],
-            public_url=f"https://data.inpi.fr/entreprises/{ent.siren}", status_code=200, sha256=sha, data=None,
+            public_url=f"https://data.inpi.fr/entreprises/{siren}", status_code=200, sha256=sha, data=None,
             payload={"titre": doc.get("title"), "date": doc.get("date"), "taille_octets": size,
-                     **{k: reading.get(k) for k in ("pages_total", "pages_texte", "pages_ocr", "lignes_incertaines")}}))
-        return reading, sid
+                     **{k: reading.get(k) for k in ("pages_total", "pages_texte", "pages_ocr", "lignes_incertaines")}})
+        return reading, self.write(lambda: self.record(result))
 
     async def read_acts(self, ent: Entity, documents: list[dict], list_sid: str | None = None):
         """Lit les actes les plus récents touchant au capital (cessions, apports, augmentations, statuts, PV) :
@@ -1010,9 +1072,11 @@ class Investigator:
         native = bool(result.get("texte_exploitable"))
         if not native and not self.ocr_ok():
             return result
+        siren = ent.siren
+        self.checkpoint()
         # Texte natif : pas d'OCR, seuls les faits (filiales, mandats déclarés, cautions) sont relevés
         try:
-            reading = await asyncio.to_thread(read_document_isolated, path, ent.siren, 0 if native else self.settings.ocr_max_pages,
+            reading = await asyncio.to_thread(read_document_isolated, path, siren, 0 if native else self.settings.ocr_max_pages,
                                               timeout=120 if native else self.read_timeout())
         except Exception as exc:
             if not native:
@@ -1332,6 +1396,7 @@ class Investigator:
             fd, path = tempfile.mkstemp(suffix=".pdf")
             os.close(fd)
             try:
+                self.checkpoint()
                 await registry.inpi.download_pdf(doc["url"], path)
                 with open(path, "rb") as f:
                     sha = hashlib.file_digest(f, "sha256").hexdigest()
@@ -1415,7 +1480,7 @@ class Investigator:
                     root_changes = changes
             self.db.commit()
         except Exception as exc:  # l'historique ne doit jamais faire échouer l'investigation
-            self.db.rollback()
+            self.rollback()
             self.logline(f"Historique des changements impossible ({type(exc).__name__}: {exc})", "warning")
             return
         if root_changes:
@@ -1548,13 +1613,10 @@ class Investigator:
         # 5. Interdictions de gérer, faillites personnelles, sanctions AMF, gels des avoirs
         await self.complementary_checks(root)
         try:
-            from .sanctions import screen
-            found = await screen(self, root)
-            n = found['amf'] + found['gels'] + found['ue']
-            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs, liste consolidée de l'UE), "
-                         f"{n} correspondance(s) ; ACPR à consulter manuellement", "warning" if n else "info")
+            from .sanctions import log_screening, screen
+            log_screening(self, root, await screen(self, root))
         except Exception as exc:
-            self.db.rollback()
+            self.rollback()
             self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
         await self.h2a_check(root)
         self.public_roles(root)
@@ -1626,13 +1688,10 @@ class Investigator:
         self.set_progress(72)
         await self.complementary_checks(root)
         try:
-            from .sanctions import screen
-            found = await screen(self, root)
-            n = found['amf'] + found['gels'] + found['ue']
-            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs, liste consolidée de l'UE), "
-                         f"{n} correspondance(s) ; ACPR à consulter manuellement", "warning" if n else "info")
+            from .sanctions import log_screening, screen
+            log_screening(self, root, await screen(self, root))
         except Exception as exc:  # le criblage ne doit jamais faire échouer l'investigation
-            self.db.rollback()
+            self.rollback()
             self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
         await self.h2a_check(root)
         self.public_roles(root)
@@ -1643,7 +1702,7 @@ class Investigator:
             if bench:
                 self.logline(f"Comparaison sectorielle : {bench['echantillon']} société(s) comparable(s) (NAF {bench['naf']})")
         except Exception as exc:  # facultatif : ne bloque jamais l'investigation
-            self.db.rollback()
+            self.rollback()
             self.logline(f"Comparaison sectorielle impossible ({type(exc).__name__}: {exc})", "warning")
         name = clean((root.data.get("identite") or {}).get("nom_raison_sociale")) or root.label
         if name and not name.startswith(("SIREN ", "Entreprise non diffusible")):
@@ -1985,6 +2044,7 @@ async def read_one_document(inv_id: str, doc_id: str) -> None:
             inv_.logline(f"Lecture à la demande de « {row.title[:60]} » : {len(reading['operations'])} opération(s) lue(s), "
                          f"{len(reading['a_verifier'])} mention(s) à vérifier à la main")
         except Exception as exc:
+            inv_.checkpoint()  # session remise en état si la base a coupé la connexion
             row.data = {**(row.data or {}), "lecture": {"erreur": f"{type(exc).__name__}: {exc}"[:300]}}
         inv_.store_lectures(root)
         db.commit()

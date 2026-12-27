@@ -133,6 +133,7 @@ async def benchmark_entity(db, ent) -> dict | None:
     if not rows:
         return None
     last = rows[-1]
+    db.commit()  # pas de transaction ouverte pendant les appels réseau
     res = await sector_benchmark(ent.siren, ident.get("activite_principale"), ident.get("tranche_effectif_salarie"),
                                  {k: v for k, v in (last.metrics or {}).items() if not k.startswith("_")})
     if not res:

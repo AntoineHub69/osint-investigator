@@ -7,13 +7,14 @@
 
 Les listes sont téléchargées entières (quelques centaines de Ko) et mises en cache 24 h, puis
 croisées localement avec les sociétés et les personnes de l'investigation (voir services/sanctions.py)."""
+import asyncio
 import html
 import json
 import re
 from urllib.parse import urlencode
 from datetime import datetime, timezone
 
-from ..services.http import get_json, request
+from ..services.http import HttpError, get_json, last_copy, request
 from .base import Connector, ConnectorResult
 
 AMF_BASE = "https://www.amf-france.org"
@@ -65,13 +66,23 @@ class AmfSanctionsConnector(Connector):
     limits = "Liste complète publiée par l'AMF (une requête par jour grâce au cache). Personnes physiques sans date de naissance : homonymie possible."
     categories = ("sanctions",)
 
-    async def listing(self, kind: str = "sanction") -> ConnectorResult:
+    async def listing(self, kind: str = "sanction", retries: int = 5) -> ConnectorResult:
+        """Liste complète. Site en panne après plusieurs essais : dernière copie conservée en base, si elle existe
+        (payload["copie_du"] donne alors sa date et payload["erreur"] la cause)."""
         end = int(datetime.now(timezone.utc).timestamp()) // DAY * DAY + DAY  # stable sur la journée (cache)
-        res = await request("GET", f"{AMF_BASE}/fr/rest/listing_{kind}/all/0/{end}", ttl=DAY, retries=3,
-                            headers={"Accept": "application/json"},
-                            validate=lambda r: r.text.lstrip().startswith("{"))
+        prefix = f"{AMF_BASE}/fr/rest/listing_{kind}/all/0/"
+        extra = {}
+        try:
+            res = await asyncio.wait_for(
+                request("GET", f"{prefix}{end}", ttl=DAY, retries=retries, headers={"Accept": "application/json"},
+                        validate=lambda r: r.text.lstrip().startswith("{")), 45)  # moins que le délai de l'étape (60 s)
+        except (HttpError, asyncio.TimeoutError) as exc:
+            res = last_copy(prefix)
+            if res is None:
+                raise
+            extra = {"copie_du": res.fetched_at.date().isoformat(), "erreur": str(exc) or "délai dépassé"}
         items = parse_amf_listing(json.loads(res.text), kind)
-        return ConnectorResult.from_http(self, res, items, payload={"type": kind, "count": len(items)},
+        return ConnectorResult.from_http(self, res, items, payload={"type": kind, "count": len(items), **extra},
                                          public_url=self.homepage)
 
 

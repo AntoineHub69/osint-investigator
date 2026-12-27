@@ -155,12 +155,16 @@ async def refresh_elus(db: Session) -> dict:
     if not plan:
         raise RuntimeError("Aucun fichier du Répertoire national des élus reconnu sur data.gouv.fr")
     counts, total = {}, 0
-    db.execute(delete(Elected))
-    for r, (mandat, terr, terr2, code) in plan:
-        fd, path = tempfile.mkstemp(suffix=".csv")
-        os.close(fd)
-        try:
+    files: list[tuple[str, tuple]] = []
+    try:
+        # Tous les fichiers d'abord : le remplacement se fait ensuite en une transaction, sans attente réseau
+        for r, spec in plan:
+            fd, path = tempfile.mkstemp(suffix=".csv")
+            os.close(fd)
+            files.append((path, spec))
             await download_to_file(r["url"], path, headers={"Accept": "text/csv"}, max_bytes=200_000_000)
+        db.execute(delete(Elected))
+        for path, (mandat, terr, terr2, code) in files:
             only_fn = mandat == "Conseiller municipal" and not settings.elus_all_municipal_councillors
             batch, n = [], 0
             for row in parse_elus_csv(path, mandat, terr, terr2, code, only_with_function=only_fn):
@@ -174,7 +178,8 @@ async def refresh_elus(db: Session) -> dict:
                 n += len(batch)
             counts[mandat] = counts.get(mandat, 0) + n
             total += n
-        finally:
+    finally:
+        for path, _ in files:
             os.unlink(path)
     ref.status, ref.rows, ref.loaded_at, ref.source_url = "ok", total, datetime.now(timezone.utc), ELUS_PAGE
     ref.details = {"par_mandat": counts, "mise_a_jour_source": meta.get("last_update") or meta.get("last_modified"),

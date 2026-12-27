@@ -316,11 +316,11 @@
 {% if bilan_sanctions %}<h3>Criblage des sanctions : sources interrogées</h3>
 <p class="small">{{ bilan_sanctions.entites_criblees }} noms criblés ({{ bilan_sanctions.societes }} sociétés, {{ bilan_sanctions.personnes }} personnes),
 {{ bilan_sanctions.correspondances }} correspondance(s). <b>{{ bilan_sanctions.avertissement }}</b></p>
-{% set statuts = {'ok': 'Interrogée', 'partiel': 'Interrogée en partie', 'inaccessible': 'Inaccessible : non vérifié', 'manuel': 'Non automatisée : à consulter',
+{% set statuts = {'ok': 'Interrogée', 'partiel': 'Interrogée en partie', 'copie': 'Source indisponible : copie antérieure utilisée', 'inaccessible': 'Inaccessible : non vérifié', 'manuel': 'Non automatisée : à consulter',
   'non_configure': 'Non configurée', 'non_applicable': 'Sans objet (personne physique)', 'desactive': 'Désactivée', 'en_attente': 'Non interrogée', 'voir_onglet': 'Voir section H2A'} %}
 <table><tr><th>Source</th><th>Statut</th><th class="num">Résultats</th><th>Ce que la source ne couvre pas</th></tr>
-{% for s in bilan_sanctions.sources %}<tr><td><a href="{{ s.lien }}">{{ s.nom }}</a></td><td class="small">{{ statuts.get(s.statut, s.statut) }}{% if s.total %} ({{ s.total }} fiches){% endif %}</td>
-  <td class="num">{% if s.statut in ('ok', 'partiel') %}{{ s.correspondances }}{% else %}—{% endif %}</td>
+{% for s in bilan_sanctions.sources %}<tr><td><a href="{{ s.lien }}">{{ s.nom }}</a></td><td class="small">{{ statuts.get(s.statut, s.statut) }}{% if s.total %} ({{ s.total }} fiches){% endif %}{% if s.erreur %}<br>{{ s.erreur }}{% endif %}</td>
+  <td class="num">{% if s.statut in ('ok', 'partiel', 'copie') %}{{ s.correspondances }}{% else %}—{% endif %}</td>
   <td class="small">{{ s.ne_couvre_pas|join(' ') }}</td></tr>{% endfor %}
 </table>{% endif %}
 {% if sanctions %}<h3>Sanctions et gels des avoirs</h3>

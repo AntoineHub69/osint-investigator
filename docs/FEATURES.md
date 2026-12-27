@@ -118,6 +118,8 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
   nom + prénom sur chaque alias pour les personnes, date de naissance divergente = homonyme écarté, concordante = risque faible
 - ✅ Onglet « Sanctions » : bilan source par source (interrogée, inaccessible, à consulter, non configurée), ce que chaque
   liste couvre et ne couvre pas, et l'avertissement « un résultat vide ne prouve pas l'absence de sanction » (repris dans le PDF)
+- ✅ Site de l'AMF en panne : nouveaux essais espacés, puis dernière copie conservée en base (sa date est affichée) ;
+  sans copie, la source est signalée « inaccessible » et l'investigation continue
 - ✅ Red flags `SANCTION_AMF`, `GEL_AVOIRS` et `SANCTION_UE`, documents « sanction » dans la bibliothèque
 
 ## Comparaison de deux investigations

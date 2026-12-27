@@ -140,6 +140,27 @@ def _cache_put(key: str, res: HttpResult) -> None:
         log.exception("Écriture du cache HTTP impossible")
 
 
+def last_copy(url_prefix: str) -> HttpResult | None:
+    """Dernière réponse conservée pour une adresse commençant par ce préfixe, même périmée : secours quand la source
+    est en panne. L'appelant doit indiquer la date de la copie (fetched_at) à l'utilisateur."""
+    from sqlalchemy import select
+
+    from ..db import SessionLocal
+    from ..models import HttpCache
+
+    try:
+        with SessionLocal() as db:
+            row = db.scalar(select(HttpCache).where(HttpCache.url.startswith(url_prefix, autoescape=True))
+                            .order_by(HttpCache.fetched_at.desc()).limit(1))
+            if not row:
+                return None
+            fetched = row.fetched_at if row.fetched_at.tzinfo else row.fetched_at.replace(tzinfo=timezone.utc)
+            return HttpResult(url=row.url, status_code=row.status_code, text=row.body, from_cache=True, fetched_at=fetched)
+    except Exception:
+        log.exception("Lecture de la copie de secours impossible")
+        return None
+
+
 async def request(
     method: str,
     url: str,
@@ -193,9 +214,14 @@ async def request(
             await asyncio.sleep(min(1.0 * (attempt + 1), 5))
             continue
         if status == 429 or status >= 500:
-            delay = float(retry_after) if retry_after and retry_after.isdigit() else 2.0 * (attempt + 1)
-            last_exc = HttpError(f"HTTP {status}", status, full_url)
-            await asyncio.sleep(min(delay, 20))
+            asked = float(retry_after) if retry_after and retry_after.isdigit() else None
+            backoff = 2.0 * (attempt + 1)
+            # Quota (429) : le délai demandé par la source suffit. Panne (5xx) : l'attente s'allonge à chaque essai.
+            delay = backoff if asked is None else asked if status == 429 else max(asked, backoff)
+            maintenance = status >= 500 and "maintenance" in text[:5000].lower()
+            last_exc = HttpError(f"HTTP {status}" + (" (site en maintenance)" if maintenance else ""), status, full_url)
+            if attempt + 1 < retries:
+                await asyncio.sleep(min(delay, 20))
             continue
         result = HttpResult(url=full_url, status_code=status, text=text)
         if status not in ok_statuses:
