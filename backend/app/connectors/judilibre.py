@@ -7,7 +7,7 @@ pertinente pour les personnes morales (dénomination) et non pour les dirigeants
 import time
 
 from ..config import get_settings
-from ..services.http import get_json, request
+from ..services.http import get_json, json_with, request
 from ..services.qualify import qualify_text
 from .base import Connector, ConnectorResult
 
@@ -25,7 +25,7 @@ async def piste_token() -> str:
         data={"grant_type": "client_credentials", "client_id": s.piste_client_id,
               "client_secret": s.piste_client_secret, "scope": "openid"},
         headers={"Content-Type": "application/x-www-form-urlencoded"},
-        use_cache=False,
+        use_cache=False, validate=json_with("access_token"),
     )
     payload = res.json()
     _token["value"] = payload["access_token"]

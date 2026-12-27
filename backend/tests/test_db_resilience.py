@@ -184,7 +184,7 @@ def test_amf_retry_then_success(no_sleep):
 def test_amf_down_without_copy_is_reported_not_fatal(engine, no_sleep, monkeypatch):
     route = respx.get(url__startswith="https://www.amf-france.org/").mock(return_value=MAINTENANCE)
     state, msgs = screen(engine, monkeypatch)
-    assert state["statut"] == "inaccessible" and route.call_count == 6  # 5 essais, puis 1 seul pour la seconde liste
+    assert state["statut"] == "inaccessible" and route.call_count == 3  # 3 essais, puis la source est en pause pour la seconde liste
     assert any("site en maintenance" in m for m in msgs)
     assert "NON VÉRIFIÉ, source indisponible : AMF" in msgs[-1]
     from app.services.leads import build_leads

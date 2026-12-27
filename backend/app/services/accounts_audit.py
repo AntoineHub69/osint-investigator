@@ -274,7 +274,7 @@ if __name__ == "__main__":
 def bfr_series(saisis: list[dict]) -> list[dict]:
     """Série du BFR d'exploitation et des dettes fiscales et sociales à partir des comptes saisis (liasse normale)."""
     out = []
-    for b in sorted(saisis, key=lambda x: x.get("date_cloture") or ""):
+    for b in sorted(filter(None, saisis), key=lambda x: x.get("date_cloture") or ""):
         p = b.get("postes") or {}
         if b.get("type_bilan") not in ("C", None) or "dettes_fiscales_sociales" not in p:
             continue

@@ -11,7 +11,7 @@ import asyncio
 import time
 
 from ..config import get_settings
-from ..services.http import download_to_file, request
+from ..services.http import download_to_file, json_with, request
 from .base import Connector, ConnectorResult
 
 BASE = "https://registre-national-entreprises.inpi.fr/api"
@@ -50,9 +50,9 @@ class InpiRneConnector(Connector):
         s = get_settings()
         res = await request(
             "POST", f"{BASE}/sso/login", json_body={"username": s.inpi_username, "password": s.inpi_password},
-            use_cache=False,
+            use_cache=False, validate=json_with("token"),
         )
-        _token["value"] = res.json().get("token")
+        _token["value"] = res.json()["token"]
         _token["expires"] = time.time() + 3000
         return {"Authorization": f"Bearer {_token['value']}"}
 

@@ -7,7 +7,7 @@ from email.utils import parsedate_to_datetime
 from xml.etree import ElementTree
 
 from .base import Connector, ConnectorResult
-from ..services.http import HttpError, request
+from ..services.http import HttpError, is_json, request
 from ..services.qualify import qualify_text
 
 BASE = "https://api.gdeltproject.org/api/v2/doc/doc"
@@ -28,7 +28,7 @@ class GdeltPressConnector(Connector):
             "GET",
             BASE,
             params={"query": query, "mode": "artlist", "maxrecords": max_records, "format": "json", "sort": "datedesc"},
-            validate=lambda r: r.text.lstrip().startswith("{") or not r.text.strip(),
+            validate=lambda r: not r.text.strip() or is_json(dict)(r),
         )
         payload = _safe_json(res)
         if not payload and res.text.strip() and not res.text.strip().startswith("{"):

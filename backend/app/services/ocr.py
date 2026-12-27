@@ -291,11 +291,25 @@ def luhn_ok(num: str) -> bool:
     return total % 10 == 0
 
 
+# Un interligne large est rendu comme un changement de paragraphe. Après un de ces mots ou une virgule, la phrase continue :
+# la couper ferait lire « 10 000 euros à 60 000 euros, par 5 000 actions » sans le « capital porté de » qui précède.
+UNFINISHED = re.compile(r"(?:,|\b(?:de|du|des|d'|a|au|aux|la|le|les|l'|un|une|et|ou|par|pour|en|sur|dans|que|qui|dont|avec|sous|sa|son|ses|"
+                        r"est|sont|societe|numero|somme|prix|monsieur|madame|m\.|mme))\s*$")
+
+
+def sentence_ends(folded: str, pattern: str):
+    """Fins de phrase repérées par `pattern`, sauf un saut de paragraphe placé au milieu d'une phrase."""
+    for m in re.finditer(pattern, folded):
+        if m.group(0).startswith("\n") and UNFINISHED.search(folded[max(0, m.start() - 20):m.start()]):
+            continue
+        yield m
+
+
 def _sentences(folded: str):
     """Découpe en phrases (point suivi d'un espace et d'une majuscule, point-virgule, paragraphe).
     Les nombres « 50.000 » ne sont pas coupés."""
     start = 0
-    for m in re.finditer(r"(?<!\d)\.(?=\s)|;|\n\s*\n", folded):
+    for m in sentence_ends(folded, r"(?<!\d)\.(?=\s)|;|\n\s*\n"):
         yield start, m.end()
         start = m.end()
     if start < len(folded):

@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 
-from .ocr import LINE_MIN_CONF, NUM, SIREN_RE, Page, fold, luhn_ok, to_number
+from .ocr import LINE_MIN_CONF, NUM, SIREN_RE, Page, fold, luhn_ok, sentence_ends, to_number
 
 UP = "A-ZÀ-ÖØ-Þ"
 LOW = "a-zà-öø-ÿ"
@@ -428,6 +428,17 @@ def find_mandates(act: ActText, owner: str | None) -> list[dict]:
         # La durée peut suivre le nom de la personne remplacée ; elle ne doit pas venir de la décision suivante
         following = DECISION_RE.search(act.folded, span[1], end)
         add("nomination", who, f.group(1), m.start(), blk_end, span, duree=term(act.folded[m.end():following.start() if following else end]))
+    # « Madame A est nommée [en qualité de] présidente », ou « est nommé gérant M. B »
+    for m in re.finditer(r"\b(?:est|sont) (?:nomme|designe|elu)e?s?\b", act.folded):
+        a, b = _sentence(act.folded, m.start())
+        f = FUNC_RE.search(act.folded, m.end(), min(b, m.end() + 120))
+        if not f:
+            continue
+        before = list(PERSON_RE.finditer(act.text, a, m.start()))
+        p = before[-1] if before else PERSON_RE.search(act.text, f.end(), min(b, f.end() + 120))
+        if p:
+            add("nomination", person(p.group("nom")), f.group(1), min(p.start(), m.start()), max(p.end(), f.end()), p.span("nom"),
+                duree=term(act.folded[m.end():b]))
     for m in RENEWAL_RE.finditer(act.folded):
         if re.search(r"\bne (?:pas|point)\s+$|\bnon[- ]$", act.folded[max(0, m.start() - 14):m.start()]):
             continue
@@ -498,7 +509,7 @@ CAA_RESERVE = re.compile(r"\bne (?:suis|sommes) pas en mesure (?:de |d')[^.;]{0,
 def _sentence(folded: str, pos: int, reach: int = 450) -> tuple[int, int]:
     """Bornes de la phrase qui contient `pos`. Le point d'un nombre ou d'une initiale ne la coupe pas."""
     a, b = max(0, pos - reach), min(len(folded), pos + reach)
-    cuts = [a, *(a + m.end() for m in re.finditer(r"(?<!\bm)[.;](?=\s)|\n\n", folded[a:b])), b]
+    cuts = [a, *(a + m.end() for m in sentence_ends(folded[a:b], r"(?<!\bm)[.;](?=\s)|\n\n")), b]
     i = bisect_right(cuts, pos) - 1
     return cuts[i], cuts[min(i + 1, len(cuts) - 1)]
 

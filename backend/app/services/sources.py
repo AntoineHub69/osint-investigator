@@ -29,6 +29,7 @@ class Policy:
     pause_after: int = 4             # échecs complets consécutifs avant mise en pause
     pause: float = 120.0             # durée de la pause (secondes)
     max_copy_age: int = 30 * DAY     # copie de secours la plus ancienne acceptée quand la source est en panne
+    expects: str | None = None       # clé présente dans toute réponse JSON valable, même sans résultat
 
     def delay(self, attempt: int) -> float:
         """Attente après l'essai n° attempt (0 = premier) : exponentielle, avec 20 % d'aléa pour ne pas
@@ -37,11 +38,11 @@ class Policy:
 
 
 POLICIES = [
-    Policy("annuaire", "Annuaire des entreprises", ("recherche-entreprises.api.gouv.fr",)),
-    Policy("bodacc", "BODACC", ("bodacc-datadila.opendatasoft.com",)),
-    Policy("boamp", "BOAMP (marchés publics)", ("boamp-datadila.opendatasoft.com",)),
-    Policy("ratios_inpi_bce", "Ratios financiers INPI/BCE", ("data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/ratios_inpi_bce",)),
-    Policy("decp", "Marchés publics (DECP)", ("data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/decp",)),
+    Policy("annuaire", "Annuaire des entreprises", ("recherche-entreprises.api.gouv.fr",), expects="results"),
+    Policy("bodacc", "BODACC", ("bodacc-datadila.opendatasoft.com",), expects="results"),
+    Policy("boamp", "BOAMP (marchés publics)", ("boamp-datadila.opendatasoft.com",), expects="results"),
+    Policy("ratios_inpi_bce", "Ratios financiers INPI/BCE", ("data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/ratios_inpi_bce",), expects="results"),
+    Policy("decp", "Marchés publics (DECP)", ("data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/decp",), expects="results"),
     Policy("gels_avoirs", "Registre des gels des avoirs", ("data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/registre-national-des-gels",), retries=3),
     Policy("sanctions_ue", "Sanctions de l'Union européenne", ("webgate.ec.europa.eu",)),
     Policy("amf", "AMF", ("www.amf-france.org",)),
@@ -80,6 +81,11 @@ _paused_until: dict[str, float] = {}
 def paused(policy: Policy) -> float:
     """Secondes de pause restantes (0 : la source peut être appelée)."""
     return max(0.0, _paused_until.get(policy.id, 0.0) - time.monotonic())
+
+
+def pause(policy: Policy, seconds: float) -> None:
+    if policy is not DEFAULT:
+        _paused_until[policy.id] = max(_paused_until.get(policy.id, 0.0), time.monotonic() + seconds)
 
 
 def reset() -> None:

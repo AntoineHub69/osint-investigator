@@ -28,6 +28,11 @@ export default function ScorePanel({ detail, onOpen }: { detail: any; onOpen: ()
           Le score peut être sous-estimé : données manquantes pour {detail.sources_manquantes.join(", ")}.
         </p>
       )}
+      {detail.controles_interrompus?.length > 0 && (
+        <p className="mt-2 text-sm text-amber-800">
+          Contrôles non effectués, données inexploitables : {detail.controles_interrompus.join(", ")}.
+        </p>
+      )}
       {detail.plafonne && <p className="mt-2 text-sm text-slate-600">Score plafonné : aucun signal n&apos;est critique ou élevé.</p>}
       {rows.length ? (
         <div className="mt-3 overflow-x-auto">
