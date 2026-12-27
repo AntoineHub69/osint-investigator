@@ -296,7 +296,7 @@ def bfr_series(saisis: list[dict]) -> list[dict]:
 def _by_year(saisis: list[dict]) -> list[dict]:
     """Un bilan par date de clôture (le dépôt le plus récent l'emporte), dans l'ordre chronologique."""
     best: dict[str, dict] = {}
-    for b in saisis or []:
+    for b in filter(None, saisis) or []:
         k = b.get("date_cloture")
         if k and (k not in best or (b.get("date_depot") or "") >= (best[k].get("date_depot") or "")):
             best[k] = b
