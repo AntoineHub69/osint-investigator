@@ -53,6 +53,7 @@ def read_bodacc(ent, **changes):
 
 
 # ------------------------------------------------------------------ une donnée abîmée n'arrête qu'un contrôle
+@pytest.mark.donnees_abimees
 def test_broken_item_only_stops_its_own_check(n):
     root = n.company("CIBLE", root=True, **ACTIVE)
     read_bodacc(root)
@@ -65,6 +66,7 @@ def test_broken_item_only_stops_its_own_check(n):
     assert "changements de commissaire aux comptes" in n.inv.risk_detail["controles_interrompus"]
 
 
+@pytest.mark.donnees_abimees
 def test_rules_survive_any_missing_value(n):
     root = n.company("CIBLE", root=True, **ACTIVE)
     read_bodacc(root, radiations=["2018-04-02"], transferts_siege=["2025-01-01", "2026-01-01"])
