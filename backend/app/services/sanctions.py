@@ -102,6 +102,15 @@ def coverage(source_id: str, statut: str, **extra) -> dict:
     return {"id": source_id, **SOURCES[source_id], "statut": statut, "correspondances": 0, **extra}
 
 
+def copy_state(res) -> dict:
+    """Statut d'une liste lue : à jour, ou copie datée quand la source était en panne."""
+    if not res.copy_reason:
+        return {"statut": "ok"}
+    day = res.fetched_at.date().isoformat()
+    return {"statut": "copie", "mise_a_jour": day,
+            "erreur": f"Source indisponible : noms comparés à la copie du {_fr(day)}. Les inscriptions publiées depuis n'ont pas été vérifiées."}
+
+
 def _fr(iso: str) -> str:
     return "/".join(reversed(iso[:10].split("-")))
 
@@ -326,7 +335,7 @@ async def screen(inv_engine, root: Entity, max_persons: int = 40, max_companies:
                 data={"source": "gels", **d, "entite": ent.label, "source_liste": sid}, source_id=dsid,
             ))
             summary["gels"] += 1
-        sources.append(coverage("gels", "ok", total=len(res.data), correspondances=summary["gels"], source_ids=[sid]))
+        sources.append(coverage("gels", total=len(res.data), correspondances=summary["gels"], source_ids=[sid], **copy_state(res)))
     else:
         sources.append(coverage("gels", "inaccessible", erreur=unreachable))
 
@@ -349,8 +358,8 @@ async def screen(inv_engine, root: Entity, max_persons: int = 40, max_companies:
                 data={"source": "sanctions_ue", **e, "nom_liste": listed, "entite": ent.label}, source_id=sid,
             ))
             summary["ue"] += 1
-        sources.append(coverage("sanctions_ue", "ok", total=len(res.data), correspondances=summary["ue"], source_ids=[sid],
-                                mise_a_jour=(res.payload or {}).get("generationDate")))
+        sources.append(coverage("sanctions_ue", total=len(res.data), correspondances=summary["ue"], source_ids=[sid],
+                                **{"mise_a_jour": (res.payload or {}).get("generationDate"), **copy_state(res)}))
     else:
         sources.append(coverage("sanctions_ue", "inaccessible", erreur=unreachable))
 

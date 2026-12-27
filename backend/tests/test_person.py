@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.connectors.bodacc import find_person_in_text
 from app.db import SessionLocal, init_db
 from app.models import Entity, Investigation, Relation
-from app.services.investigation import run_investigation
+from app.services.jobs import run_investigation
 from app.services.person import birth_label, identities
 
 FIX = Path(__file__).parent / "fixtures"

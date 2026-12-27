@@ -26,6 +26,7 @@ class ConnectorResult:
     sha256: str | None = None
     payload: Any = None
     fetched_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    copy_reason: str | None = None  # panne de la source : données tirées d'une copie datée de fetched_at
 
     @classmethod
     def from_http(cls, connector: "Connector", res: HttpResult, data: Any, payload: Any = None, public_url: str | None = None):
@@ -39,6 +40,7 @@ class ConnectorResult:
             sha256=res.sha256,
             payload=payload,
             fetched_at=res.fetched_at,
+            copy_reason=res.copy_reason,
         )
 
 

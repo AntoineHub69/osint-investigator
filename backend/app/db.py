@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -35,19 +35,19 @@ def get_db() -> Iterator[Session]:
 
 
 def init_db() -> None:
-    from . import models  # noqa: F401  (enregistre les tables)
+    """Met la base au schéma courant (migrations Alembic, app/migrations). Sans effet si elle est à jour."""
+    from pathlib import Path
 
-    Base.metadata.create_all(bind=engine)
-    _migrate()
+    from alembic import command
+    from alembic.config import Config
 
-
-def _migrate() -> None:
-    """Migrations légères et idempotentes pour les bases déjà créées (ex. Neon en production)."""
-    if engine.dialect.name != "postgresql":
-        return
-    from sqlalchemy import text
-
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
     with engine.begin() as conn:
-        for table in ("documents", "events"):
-            # Colonne « date » créée à tort en NOT NULL par une version précédente
-            conn.execute(text(f'ALTER TABLE {table} ALTER COLUMN "date" DROP NOT NULL'))
+        if engine.dialect.name == "postgresql":
+            # Deux instances peuvent démarrer ensemble (déploiement) : une seule migre, l'autre attend puis constate.
+            # Une table verrouillée par une transaction oubliée fait échouer le démarrage au lieu de le bloquer.
+            conn.execute(text("SET LOCAL lock_timeout = '30s'"))
+            conn.execute(text("SELECT pg_advisory_xact_lock(727001)"))
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "head")

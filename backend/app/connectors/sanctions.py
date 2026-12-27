@@ -14,6 +14,7 @@ import re
 from urllib.parse import urlencode
 from datetime import datetime, timezone
 
+from ..services import sources
 from ..services.http import HttpError, get_json, last_copy, request
 from .base import Connector, ConnectorResult
 
@@ -74,13 +75,16 @@ class AmfSanctionsConnector(Connector):
         extra = {}
         try:
             res = await asyncio.wait_for(
-                request("GET", f"{prefix}{end}", ttl=DAY, retries=retries, headers={"Accept": "application/json"},
+                request("GET", f"{prefix}{end}", retries=retries, headers={"Accept": "application/json"},
                         validate=lambda r: r.text.lstrip().startswith("{")), 45)  # moins que le délai de l'étape (60 s)
         except (HttpError, asyncio.TimeoutError) as exc:
             res = last_copy(prefix)
             if res is None:
                 raise
-            extra = {"copie_du": res.fetched_at.date().isoformat(), "erreur": str(exc) or "délai dépassé"}
+            res.copy_reason = str(exc) or "délai dépassé"
+            sources.note_copy(sources.policy_for(prefix), res.fetched_at)
+        if res.copy_reason:
+            extra = {"copie_du": res.fetched_at.date().isoformat(), "erreur": res.copy_reason}
         items = parse_amf_listing(json.loads(res.text), kind)
         return ConnectorResult.from_http(self, res, items, payload={"type": kind, "count": len(items), **extra},
                                          public_url=self.homepage)
@@ -96,14 +100,14 @@ class GelsAvoirsConnector(Connector):
     categories = ("sanctions",)
 
     async def names(self) -> ConnectorResult:
-        res = await request("GET", f"{GELS_BASE}/exports/json", params={"select": "idregistre,nature,nom"}, ttl=DAY,
-                            retries=3, validate=lambda r: r.text.lstrip().startswith("["))
+        res = await request("GET", f"{GELS_BASE}/exports/json", params={"select": "idregistre,nature,nom"},
+                            validate=lambda r: r.text.lstrip().startswith("["))
         items = json.loads(res.text)
         return ConnectorResult.from_http(self, res, items, payload={"count": len(items)},
                                          public_url="https://data.economie.gouv.fr/explore/dataset/registre-national-des-gels/")
 
     async def detail(self, idregistre: int) -> ConnectorResult:
-        res, payload = await get_json(f"{GELS_BASE}/records", params={"where": f"idregistre={int(idregistre)}", "limit": 1}, ttl=DAY)
+        res, payload = await get_json(f"{GELS_BASE}/records", params={"where": f"idregistre={int(idregistre)}", "limit": 1})
         row = (payload.get("results") or [{}])[0]
         detail = parse_gel_detail(row)
         return ConnectorResult.from_http(self, res, detail, payload={"idregistre": idregistre},

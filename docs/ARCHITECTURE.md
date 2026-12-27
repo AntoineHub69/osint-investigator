@@ -5,7 +5,7 @@
 │ Frontend Next.js       │ ─────────────▶ │ API FastAPI                                     │
 │ - tableau de bord      │                │  api/routes.py        REST /api/*               │
 │ - fiches, graphe,      │ ◀───────────── │  services/investigation.py  moteur en cascade   │
-│   finances, timeline   │   PDF          │  services/redflags.py       20 règles           │
+│   finances, timeline   │   PDF          │  services/redflags.py       80 règles           │
 └────────────────────────┘                │  services/financial.py      audit pluriannuel   │
                                           │  services/ai.py             IA optionnelle      │
                                           │  services/report.py         HTML → PDF          │
@@ -30,9 +30,11 @@
 | `financials` | un exercice par entité (ratios INPI/BCE), bilan social et consolidé |
 | `red_flags` | signal, gravité, confiance, justificatifs, sources |
 | `documents` | bibliothèque : annonces BODACC, presse, décisions, actes et comptes INPI |
-| `http_cache` | cache persistant des réponses (24 h par défaut) |
+| `http_cache` | cache persistant des réponses (24 h par défaut, réglable par source), copies de secours |
+| `investigation_checkpoints` | point de reprise d'une investigation, effacé quand elle se termine |
 
-Les tables sont créées au démarrage (`init_db`). Le type JSON bascule automatiquement en JSONB sous PostgreSQL.
+Le schéma est versionné par Alembic (`backend/app/migrations`) et mis à jour au démarrage (`init_db`), y compris sur une base
+antérieure aux migrations. Nouvelle évolution : modifier `models.py`, puis ajouter un fichier dans `migrations/versions`. Le type JSON bascule automatiquement en JSONB sous PostgreSQL.
 
 ## Moteur d'investigation en cascade
 
@@ -47,16 +49,32 @@ Les tables sont créées au démarrage (`init_db`). Le type JSON bascule automat
    - les commissaires aux comptes sont reliés mais jamais développés.
 5. **Déduplication** par clé d'entité, relations uniques (source, cible, type, qualité).
 6. **Presse et justice** (`services/press_search.py`) : Google Actualités et GDELT sur l'entreprise, son SIREN et ses 3 principaux dirigeants (requêtes seules et croisées « dirigeant + société »), ou sur la personne étudiée et ses sociétés ; fusion, score de pertinence et risque d'homonymie fondé sur le titre. Judilibre si compte PISTE.
-7. **Red flags**, score de risque par entité, **synthèse** (IA ou règles).
+7. **Red flags**, **score de risque** (voir plus bas), **synthèse** (IA ou règles).
 
-Les investigations s'exécutent en tâche asynchrone dans le processus API (adapté aux offres gratuites,
-sans worker séparé). Une file (RQ/Celery + Redis) pourra être ajoutée pour la montée en charge.
+## File d'attente, transactions et reprise
+
+- **File** (`services/jobs.py`) : tenue dans PostgreSQL, sans service supplémentaire. Une instance prend une investigation avec un
+  bail de 2 minutes, renouvelé toutes les 30 secondes. Bail expiré : l'instance a disparu, l'investigation est reprise.
+- **Transactions** (`services/tx.py`) : aucune transaction ne reste ouverte pendant un appel réseau, un OCR ou un appel à l'IA. Une
+  écriture interrompue par une coupure de la base est rejouée une fois.
+- **Reprise** (`services/resume.py`) : l'investigation est une suite d'étapes nommées. Chaque étape, chaque société et chaque acte
+  lu sont enregistrés aussitôt ; la reprise repart de la première étape inachevée. Après `RESUME_MAX_ATTEMPTS` reprises sans
+  avancée, l'investigation passe en erreur. Une étape facultative en échec est signalée et « Reprendre » ne refait qu'elle.
+
+## Score de risque (`services/scoring.py`)
+
+Force d'un signal = poids de sa gravité (critique 60 %, élevé 30 %, modéré 12 %, faible 3 %) × confiance × proximité avec la cible
+(100 %, puis 50 %, 25 %, 12 %). Les signaux sont pris du plus fort au plus faible, et chacun ajoute sa force appliquée à la marge
+restant jusqu'à 100. La même règle répétée compte moitié moins à chaque fois. Sans signal critique ou élevé, le score est
+plafonné à 40. Une source essentielle sans réponse rend le score « incomplet ». La somme des points affichés est le score.
 
 ## Client HTTP (`services/http.py`)
 
-- Client `httpx.AsyncClient` partagé (keep-alive), nouvelles tentatives avec temporisation (erreurs réseau, 429, 5xx).
+- Client `httpx.AsyncClient` partagé (keep-alive).
+- Politique par source (`services/sources.py`) : nombre d'essais, attente exponentielle, durée de cache, mise en pause d'une source
+  en panne, copie de secours datée. L'état de chaque source est conservé avec l'investigation et affiché.
 - Limitation de débit par hôte (`HOST_MIN_INTERVAL`) calée sur les quotas publiés (INSEE 30/min, GDELT 1/5 s…).
-- Cache persistant en base : réduit la consommation des quotas gratuits.
+- Cache persistant en base : réduit la consommation des quotas gratuits. Purgé après chaque investigation (âge et volume).
 
 ## Ajouter une source
 
@@ -73,5 +91,4 @@ depuis le moteur. Exemple : `connectors/pappers.py` (payant, désactivé sans cl
 
 ## Évolutions prévues
 
-Authentification multi-utilisateurs et espaces d'équipe, file de tâches dédiée, migrations Alembic,
-connecteurs gels des avoirs / AMF / HATVP / DECP, extraction de texte des PDF INPI pour l'analyse IA.
+Moteur de graphe entre dossiers, preuves accessibles depuis chaque alerte, import de listes à surveiller, comparaison de 2 à 5 sociétés.

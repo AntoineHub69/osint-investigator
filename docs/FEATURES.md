@@ -27,7 +27,9 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Collecte parallèle (4 simultanées, quotas par hôte respectés), progression et journal par société
 - ✅ Délai maximal par appel (90 s) et budget de cascade (15 min) : conclusion avec les données obtenues
 - ✅ Bouton « Arrêter » (et « Tout arrêter ») : résultats partiels conservés, red flags et synthèse calculés
-- ✅ Après un redémarrage du serveur, les investigations interrompues passent en « Erreur » (pas de relance automatique, pour éviter les boucles) ; bouton « Relancer » disponible
+- ✅ Après un redémarrage du serveur, les investigations interrompues reprennent seules à la première étape inachevée, sans relire les actes déjà lus ; erreur après 3 reprises sans avancée ; bouton « Reprendre » après un arrêt ou une erreur
+- ✅ Score de risque global de 0 à 100, avec les points apportés par chaque signal ; « incomplet » si une source essentielle manquait
+- ✅ État de chaque source (à jour, copie datée, partiel, indisponible) dans l'interface et le PDF ; durée de cache réglable par source
 - ✅ Chaque investigation et chaque rapport PDF s'exécutent dans un processus séparé : un manque de mémoire n'arrête que cette tâche, jamais l'API ; les investigations en file d'attente sont relancées après un redémarrage
 - ✅ Sobriété mémoire (Render Free 512 Mo) : client HTTP partagé, réponses lues en flux et plafonnées, JSON INPI analysé en flux (ijson), 100 établissements INSEE max, 1 investigation à la fois (file d'attente), gc entre les niveaux
 - ✅ Limitation par adresse IP pour l'accès public : 15 investigations/h, 30 recherches/min, 20 requêtes IA/h (réglables)
@@ -89,7 +91,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 
 ## Plateforme
 - ✅ Docker Compose, blueprint Render, tests automatisés (9)
-- ✅ Comptes protégés par mot de passe (administrateur créé par ADMIN_EMAIL / ADMIN_PASSWORD, gestion des comptes dans Paramètres) · ⏳ file de tâches dédiée · ⏳ migrations Alembic · ✅ CI GitHub Actions (tests backend + build frontend)
+- ✅ Comptes protégés par mot de passe (administrateur créé par ADMIN_EMAIL / ADMIN_PASSWORD, gestion des comptes dans Paramètres) · ✅ file d'attente en base · ✅ migrations Alembic · ✅ CI GitHub Actions (tests backend sur SQLite et PostgreSQL, build frontend)
 
 
 ## Audit des comptes et actes déposés (INPI RNE)

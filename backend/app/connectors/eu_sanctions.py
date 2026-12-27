@@ -16,7 +16,8 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
-from ..services.http import HttpResult, download_to_file
+from ..services import sources
+from ..services.http import HttpError, HttpResult, download_to_file
 from .base import Connector, ConnectorResult
 
 # Jeton public documenté par la Commission pour le téléchargement sans compte.
@@ -101,21 +102,29 @@ class EuSanctionsConnector(Connector):
     categories = ("sanctions",)
 
     async def entries(self) -> ConnectorResult:
-        cached = self._load_index()
-        if cached is None:
+        cached, reason = self._load_index(), None
+        if cached is not None:
+            sources.note_success(sources.policy_for(FSF_URL), cached=True)
+        else:
             fd, path = tempfile.mkstemp(suffix=".xml", prefix="eu-fsf-")
             os.close(fd)
             try:
                 size = await download_to_file(FSF_URL, path, headers={"Accept": "application/xml"}, max_bytes=150_000_000)
                 entries, generated = parse_fsf(path)
+                if not entries:
+                    raise ValueError("Liste consolidée de l'UE vide ou illisible")
+                cached = {"fetched_at": time.time(), "generated": generated, "size": size, "entries": entries}
+                self._save_index(cached)
+            except HttpError as exc:
+                policy = sources.policy_for(FSF_URL)
+                cached, reason = self._load_index(policy.max_copy_age), str(exc)
+                if cached is None:
+                    raise
+                sources.note_copy(policy, datetime.fromtimestamp(cached["fetched_at"], tz=timezone.utc))
             finally:
                 os.unlink(path)
-            if not entries:
-                raise ValueError("Liste consolidée de l'UE vide ou illisible")
-            cached = {"fetched_at": time.time(), "generated": generated, "size": size, "entries": entries}
-            self._save_index(cached)
         fetched = datetime.fromtimestamp(cached["fetched_at"], tz=timezone.utc)
-        res = HttpResult(url=FSF_URL, status_code=200, from_cache=True, fetched_at=fetched,
+        res = HttpResult(url=FSF_URL, status_code=200, from_cache=True, fetched_at=fetched, copy_reason=reason,
                          text=json.dumps({"generationDate": cached["generated"], "entries": len(cached["entries"])}))
         return ConnectorResult.from_http(self, res, cached["entries"],
                                          payload={"generationDate": cached["generated"], "count": len(cached["entries"]),
@@ -123,9 +132,9 @@ class EuSanctionsConnector(Connector):
                                          public_url=SANCTIONS_MAP)
 
     @staticmethod
-    def _load_index() -> dict | None:
+    def _load_index(max_age: int = DAY) -> dict | None:
         try:
-            if time.time() - os.path.getmtime(INDEX_PATH) > DAY:
+            if time.time() - os.path.getmtime(INDEX_PATH) > max_age:
                 return None
             with open(INDEX_PATH, encoding="utf-8") as f:
                 return json.load(f)

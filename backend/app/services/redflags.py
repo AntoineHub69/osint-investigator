@@ -11,13 +11,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation
+from . import scoring, sources
 from .financial import comparable_rows
 from .legal import CONTROLS_VERSION
 from .legality import RULES_LEGALITY, legality_flags
 from .normalize import TRANCHES_EFFECTIFS
 from .qualify import normalize
-
-SEVERITY_WEIGHT = {"info": 0, "low": 1, "medium": 3, "high": 6, "critical": 10}
 
 RULES_DOC = {
     "PROCEDURE_COLLECTIVE": "Procédure collective publiée au BODACC (sauvegarde, redressement, liquidation).",
@@ -101,6 +100,22 @@ def _d(value) -> date | None:
 
 def _months_between(a: date, b: date) -> int:
     return abs((a.year - b.year) * 12 + a.month - b.month)
+
+
+def store_score(inv: Investigation, flags: list[RedFlag], by_id: dict[str, Entity]) -> None:
+    detail = scoring.global_score(flags, by_id, sources.missing(inv.sources_state))
+    inv.risk_score, inv.risk_detail = detail["score"], detail
+
+
+def backfill_scores(db: Session) -> int:
+    """Score des investigations terminées avant son introduction, à partir de leurs signaux déjà enregistrés."""
+    ids = list(db.scalars(select(Investigation.id).where(Investigation.status == "done", Investigation.risk_score.is_(None))))
+    for inv_id in ids:
+        by_id = {e.id: e for e in db.scalars(select(Entity).where(Entity.investigation_id == inv_id))}
+        store_score(db.get(Investigation, inv_id), list(db.scalars(select(RedFlag).where(RedFlag.investigation_id == inv_id))), by_id)
+        db.commit()
+        db.expunge_all()  # mémoire limitée : un dossier à la fois
+    return len(ids)
 
 
 def detect_red_flags(db: Session, inv: Investigation, today: date | None = None) -> list[RedFlag]:
@@ -420,13 +435,13 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
 
     for f in fb.items:
         db.add(f)
-    # Score de risque par entité (somme pondérée gravité x confiance, plafonnée à 100)
-    scores = defaultdict(float)
+    db.flush()  # identifiants des signaux, repris dans le détail du score
+    per_entity = defaultdict(list)
     for f in fb.items:
-        if f.entity_id:
-            scores[f.entity_id] += SEVERITY_WEIGHT[f.severity] * f.confidence * 5
+        per_entity[f.entity_id].append(f)
     for e in entities:
-        e.risk_score = round(min(scores.get(e.id, 0), 100), 1)
+        e.risk_score = scoring.entity_score(per_entity.get(e.id, []))
+    store_score(inv, fb.items, by_id)
     if root:
         root.data = {**(root.data or {}), "controles_legaux": {"version": CONTROLS_VERSION, "date": today.isoformat()}}
     db.commit()

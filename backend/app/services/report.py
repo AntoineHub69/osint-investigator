@@ -15,6 +15,7 @@ from ..config import get_settings
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
 from .act_links import fr
 from . import ai, financial, legal, network
+from . import sources as source_policy
 from .accounts_audit import _by_year, bfr_series, flows_series
 from .normalize import TRANCHES_EFFECTIFS
 
@@ -22,6 +23,7 @@ TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=select_autoescape(["html"]))
 
 SEV_LABEL = {"critical": "Critique", "high": "Élevé", "medium": "Modéré", "low": "Faible", "info": "Info"}
+ETAT_SOURCE = {"indisponible": "indisponible", "partiel": "réponses partielles", "copie": "copie"}
 SEV_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 QUALIF = {
     "condamnation_definitive": "Condamnation définitive", "decision_definitive": "Décision définitive",
@@ -312,6 +314,9 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         "commande": contracts_context(root, by_id),
         "bilan_sanctions": (root.data or {}).get("sanctions") if root else None,
         "sanctions": sorted((d for d in docs if d.kind == "sanction"), key=lambda d: (d.homonym_risk != "faible", str(d.date or "")))[:30],
+        "score": inv.risk_detail,
+        "problemes_sources": [x for x in source_policy.report(inv.sources_state) if x["statut"] in ETAT_SOURCE],
+        "etat_source": ETAT_SOURCE,
         "generated_at": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"),
         "counts": {"companies": sum(1 for e in ents if e.kind == "company"), "persons": sum(1 for e in ents if e.kind == "person"),
                    "relations": len(rels), "sources": len(sources)},

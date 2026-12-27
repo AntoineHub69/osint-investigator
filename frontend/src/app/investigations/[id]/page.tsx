@@ -3,8 +3,8 @@ import { Fragment, Suspense, use, useCallback, useMemo, useState, useEffect } fr
 import useSWR from "swr";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2, Square, GitCompare, Bell } from "lucide-react";
-import { api, fetcher, API_URL, withKey, dateFr, SEVERITY, REL_LABEL } from "@/lib/api";
+import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2, Square, GitCompare, Bell, Play } from "lucide-react";
+import { api, fetcher, API_URL, withKey, dateFr, REL_LABEL } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
 import LeadsPanel from "@/components/LeadsPanel";
 import { useAction } from "@/lib/useAction";
@@ -21,6 +21,8 @@ import ActsPanel from "@/components/ActsPanel";
 import { ActCrossings } from "@/components/ActCitations";
 import ChangesPanel from "@/components/ChangesPanel";
 import LegalityPanel, { LegalitySummary } from "@/components/LegalityPanel";
+import ScorePanel from "@/components/ScorePanel";
+import SourcesState, { DegradedBanner } from "@/components/SourcesState";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
 const BODACC_LIB: Record<string, string> = {
@@ -114,6 +116,12 @@ function InvestigationPage({ id }: { id: string }) {
           {(inv.status === "running" || inv.status === "pending") && (
             <StopButton onStop={run(async () => { await api(`/api/investigations/${id}/stop`, { method: "POST" }); mutate(); })} />
           )}
+          {inv.reprenable && (
+            <button className="btn-ghost" disabled={busy} title="Continue à la première étape inachevée, sans refaire les précédentes"
+              onClick={run(async () => { await api(`/api/investigations/${id}/resume`, { method: "POST" }); await mutate(); })}>
+              <Play className="h-4 w-4" /> Reprendre
+            </button>
+          )}
           <button className="btn-ghost" disabled={busy || inv.status === "running" || inv.status === "pending"}
             onClick={run(async () => { await api(`/api/investigations/${id}/rerun`, { method: "POST" }); await mutate(); })}>
             <RotateCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} /> {busy ? "Relance…" : "Relancer"}
@@ -149,7 +157,7 @@ function InvestigationPage({ id }: { id: string }) {
             <div className="flex items-center gap-2 text-red-700"><AlertTriangle className="h-5 w-5" /> {inv.error}</div>
           ) : (
             <>
-              <div className="mb-2 flex justify-between text-sm"><span>Investigation en cours…</span><span className="tabular-nums">{inv.progress} %</span></div>
+              <div className="mb-2 flex justify-between text-sm"><span>{inv.status === "pending" ? (inv.position > 1 ? `En file d'attente, position ${inv.position}` : "En file d'attente, démarrage imminent") : "Investigation en cours…"}</span><span className="tabular-nums">{inv.progress} %</span></div>
               <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full bg-teal-500 transition-all" style={{ width: `${inv.progress}%` }} /></div>
             </>
           )}
@@ -159,9 +167,11 @@ function InvestigationPage({ id }: { id: string }) {
 
       {done && (
         <>
+          {inv.error && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{inv.error}. « Reprendre » ne refait que ces étapes.</div>}
+          <DegradedBanner sources={inv.sources_etat} onOpen={() => setTab("sources")} />
           <section className="grid grid-cols-2 gap-3 md:grid-cols-6">
             {[
-              ["Score de risque", `${root?.risk_score ?? 0}/100`],
+              ["Score de risque", inv.risk_score === null ? "n.c." : `${inv.risk_score}/100`],
               ["Red flags", flags?.length ?? "…"],
               ["Graves", (inv.counts.red_flags.critical || 0) + (inv.counts.red_flags.high || 0)],
               ["Sociétés", inv.counts.companies],
@@ -186,6 +196,7 @@ function InvestigationPage({ id }: { id: string }) {
 
           {tab === "synthese" && (
             <div className="grid gap-6 lg:grid-cols-3">
+              <div className="lg:col-span-3"><ScorePanel detail={inv.risk_detail} onOpen={() => setTab("redflags")} /></div>
               <div className="lg:col-span-3"><LegalitySummary data={legality} onOpen={() => setTab("legalite")} /></div>
               {isPerson && (
                 <div className="lg:col-span-3">
@@ -271,7 +282,7 @@ function InvestigationPage({ id }: { id: string }) {
           {tab === "actes" && <div className="space-y-6"><ActCrossings items={root?.data?.recoupements_actes} /><ActsPanel lecture={root?.data?.lecture_actes} invId={id} /></div>}
           {tab === "historique" && <ChangesPanel data={changes} siren={inv.root_siren} />}
           {tab === "documents" && (docs ? <DocumentsTable docs={docs} invId={id} onChange={() => { mutateDocs(); mutate(); }} /> : <p>Chargement…</p>)}
-          {tab === "sources" && <SourcesTable sources={sources || []} invId={id} />}
+          {tab === "sources" && <div className="space-y-4"><SourcesState sources={inv.sources_etat} /><SourcesTable sources={sources || []} invId={id} /></div>}
           {tab === "journal" && <div className="card p-5"><LogList log={inv.log} /></div>}
         </>
       )}
@@ -297,7 +308,7 @@ function StopButton({ onStop }: { onStop: () => Promise<void> }) {
 function LogList({ log, max }: { log: any[]; max?: number }) {
   const items = max ? (log || []).slice(-max) : log || [];
   return (
-    <ul className="mt-3 space-y-1 font-mono text-xs">
+    <ul className="mt-3 space-y-1 break-words font-mono text-xs">
       {items.map((l: any, i: number) => (
         <li key={i} className={l.level === "error" ? "text-red-600" : l.level === "warning" ? "text-amber-700" : "text-slate-600"}>
           <span className="text-slate-400">{l.t?.slice(11, 19)}</span> {l.msg}{l.mem ? <span className="ml-1 text-slate-300">· {l.mem} Mo</span> : null}

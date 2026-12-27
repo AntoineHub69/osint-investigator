@@ -11,7 +11,7 @@ import asyncio
 import time
 
 from ..config import get_settings
-from ..services.http import download_to_file, get_json, request
+from ..services.http import download_to_file, request
 from .base import Connector, ConnectorResult
 
 BASE = "https://registre-national-entreprises.inpi.fr/api"

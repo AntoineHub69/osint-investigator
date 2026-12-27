@@ -39,8 +39,29 @@ class Investigation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # File d'attente (services/jobs.py) : le bail désigne l'instance qui exécute l'investigation ; expiré, une autre la reprend
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    lease_owner: Mapped[str | None] = mapped_column(String(64))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # essais depuis la dernière avancée
+    # Score global et son détail (services/scoring.py), état de chaque source pendant la collecte (services/sources.py)
+    risk_score: Mapped[int | None] = mapped_column(Integer)
+    risk_detail: Mapped[dict | None] = mapped_column(JSONType)
+    sources_state: Mapped[dict | None] = mapped_column(JSONType)
 
     entities: Mapped[list["Entity"]] = relationship(back_populates="investigation", cascade="all, delete-orphan")
+
+
+class InvestigationCheckpoint(Base):
+    """Point de reprise d'une investigation : ce qui n'existe qu'en mémoire pendant l'exécution (étapes terminées, file de
+    la cascade, annonces BODACC réduites). Effacé quand l'investigation se termine normalement."""
+
+    __tablename__ = "investigation_checkpoints"
+
+    investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)  # « etat » ou « bodacc:SIREN »
+    value: Mapped[dict] = mapped_column(JSONType, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
 class SourceRecord(Base):
@@ -195,7 +216,8 @@ class HttpCache(Base):
     url: Mapped[str] = mapped_column(Text)
     status_code: Mapped[int] = mapped_column(Integer)
     body: Mapped[str] = mapped_column(Text)
-    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    size: Mapped[int | None] = mapped_column(Integer)  # taille du corps, pour la purge
 
 
 class User(Base):
