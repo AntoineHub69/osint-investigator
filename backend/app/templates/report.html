@@ -72,10 +72,22 @@
   <div class="stat"><b>{{ flags|length }}</b>signaux d'alerte</div>
   <div class="stat"><b>{{ flags|selectattr('severity','in',['critical','high'])|list|length }}</b>graves</div>
   <div class="stat"><b>{{ counts.companies }}</b>sociétés liées</div>
-  <div class="stat"><b>{{ root.risk_score if root else 0 }}</b>score de risque /100</div>
+  <div class="stat"><b>{{ inv.risk_score if inv.risk_score is not none else 'n.c.' }}</b>score de risque /100{% if score %} ({{ score.niveau }}{{ ', incomplet' if score.incomplet }}){% endif %}</div>
 </div>
+{% if problemes_sources %}<div class="flag" style="border-left-color:#d97706; margin-top:10px"><b>Sources en défaut pendant la collecte.</b>
+  {% for s in problemes_sources %}{{ s.nom }} : {{ etat_source[s.statut] }}{% if s.copie_du %} du {{ s.copie_du[8:10] }}/{{ s.copie_du[5:7] }}/{{ s.copie_du[:4] }}{% endif %}{{ ' ; ' if not loop.last }}{% endfor %}.
+  L'absence de signal sur ces sources ne vaut pas vérification.</div>{% endif %}
 <div class="summary">{{ inv.summary or 'Synthèse non disponible.' }}</div>
 <p class="muted small">Moteur de synthèse : {{ inv.summary_engine or 'n.c.' }}</p>
+{% if score and score.signaux %}
+<h3>Détail du score de risque</h3>
+<p class="muted small">Ordre de priorité pour l'examen du dossier, pas une probabilité de fraude. Chaque signal pèse selon sa gravité, sa confiance et sa
+  proximité avec la cible ; la somme des points est le score.{% if score.plafonne %} Score plafonné : aucun signal n'est critique ou élevé.{% endif %}</p>
+<table><thead><tr><th>Signal</th><th>Gravité</th><th class="num">Confiance</th><th class="num">Points</th></tr></thead><tbody>
+{% for s in score.signaux[:15] %}<tr><td>{{ s.titre }}</td><td>{{ sev_label[s.gravite] }}</td><td class="num">{{ (s.confiance * 100)|round|int }} %</td><td class="num">{{ '%.1f'|format(s.points)|replace('.', ',') }}</td></tr>{% endfor %}
+{% if score.signaux|length > 15 %}<tr><td colspan="3">{{ score.signaux|length - 15 }} autres signaux</td><td class="num">{{ '%.1f'|format(score.signaux[15:]|sum(attribute='points'))|replace('.', ',') }}</td></tr>{% endif %}
+</tbody></table>
+{% endif %}
 
 {% if root and root.kind == 'person' %}
 {% set pp = (root.data or {}).get('profil_personne') or {} %}
@@ -316,11 +328,11 @@
 {% if bilan_sanctions %}<h3>Criblage des sanctions : sources interrogées</h3>
 <p class="small">{{ bilan_sanctions.entites_criblees }} noms criblés ({{ bilan_sanctions.societes }} sociétés, {{ bilan_sanctions.personnes }} personnes),
 {{ bilan_sanctions.correspondances }} correspondance(s). <b>{{ bilan_sanctions.avertissement }}</b></p>
-{% set statuts = {'ok': 'Interrogée', 'partiel': 'Interrogée en partie', 'inaccessible': 'Inaccessible : non vérifié', 'manuel': 'Non automatisée : à consulter',
+{% set statuts = {'ok': 'Interrogée', 'partiel': 'Interrogée en partie', 'copie': 'Source indisponible : copie antérieure utilisée', 'inaccessible': 'Inaccessible : non vérifié', 'manuel': 'Non automatisée : à consulter',
   'non_configure': 'Non configurée', 'non_applicable': 'Sans objet (personne physique)', 'desactive': 'Désactivée', 'en_attente': 'Non interrogée', 'voir_onglet': 'Voir section H2A'} %}
 <table><tr><th>Source</th><th>Statut</th><th class="num">Résultats</th><th>Ce que la source ne couvre pas</th></tr>
-{% for s in bilan_sanctions.sources %}<tr><td><a href="{{ s.lien }}">{{ s.nom }}</a></td><td class="small">{{ statuts.get(s.statut, s.statut) }}{% if s.total %} ({{ s.total }} fiches){% endif %}</td>
-  <td class="num">{% if s.statut in ('ok', 'partiel') %}{{ s.correspondances }}{% else %}—{% endif %}</td>
+{% for s in bilan_sanctions.sources %}<tr><td><a href="{{ s.lien }}">{{ s.nom }}</a></td><td class="small">{{ statuts.get(s.statut, s.statut) }}{% if s.total %} ({{ s.total }} fiches){% endif %}{% if s.erreur %}<br>{{ s.erreur }}{% endif %}</td>
+  <td class="num">{% if s.statut in ('ok', 'partiel', 'copie') %}{{ s.correspondances }}{% else %}—{% endif %}</td>
   <td class="small">{{ s.ne_couvre_pas|join(' ') }}</td></tr>{% endfor %}
 </table>{% endif %}
 {% if sanctions %}<h3>Sanctions et gels des avoirs</h3>

@@ -159,6 +159,8 @@ async def screen(inv_engine, root: Entity) -> dict:
 
     sid = inv_engine.record(res)
     decisions = res.data
+    if res.copy_reason:
+        result["copie_du"] = res.fetched_at.date().isoformat()
     dates = sorted(d["date_decision"] or d["date_publication"] for d in decisions if d["date_decision"] or d["date_publication"])
     result.update(source_id=sid, decisions_total=len(decisions), anonymes=sum(1 for d in decisions if d["anonyme"]),
                   periode={"debut": dates[0] if dates else None, "fin": dates[-1] if dates else None},

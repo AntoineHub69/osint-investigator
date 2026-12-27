@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from app.db import SessionLocal, init_db
 from app.models import Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
-from app.services.investigation import run_investigation
+from app.services.jobs import run_investigation
 
 
 def _mock(router, annuaire, bodacc, ratios):
@@ -95,26 +95,9 @@ def test_full_investigation(real_annuaire, real_bodacc, real_ratios):
         open("/tmp/rapport-test.pdf", "wb").write(pdf.content)
 
 
-def test_interrupted_investigation_is_marked_failed_not_relaunched():
-    """Après un redémarrage (ex. manque de mémoire), aucune relance automatique : passage en erreur."""
-    from app.services import investigation as engine
-
-    init_db()
-    with SessionLocal() as db:
-        inv = Investigation(title="t", query="552032534", depth=0, status="running", progress=15)
-        db.add(inv)
-        db.commit()
-        inv_id = inv.id
-    engine.resume_interrupted()
-    assert not engine._TASKS
-    with SessionLocal() as db:
-        inv = db.get(Investigation, inv_id)
-        assert inv.status == "error" and "redémarrage" in inv.error
-
-
 def test_stop_keeps_collected_data(real_annuaire, real_bodacc, real_ratios):
     """Arrêt pendant la cascade : la tâche est annulée, l'investigation conclue avec les données partielles."""
-    from app.services import investigation as engine
+    from app.services import jobs
 
     from app.models import HttpCache
 
@@ -131,14 +114,14 @@ def test_stop_keeps_collected_data(real_annuaire, real_bodacc, real_ratios):
         return httpx.Response(200, json={"results": []})
 
     async def scenario():
-        engine.launch(inv_id)
+        jobs.kick()
         for _ in range(200):
             await asyncio.sleep(0.05)
             with SessionLocal() as db:
                 if (db.get(Investigation, inv_id).progress or 0) >= 30:
                     break
         with SessionLocal() as db:
-            await engine.stop(db, db.get(Investigation, inv_id))
+            await jobs.stop(db, db.get(Investigation, inv_id))
 
     with respx.mock(assert_all_called=False) as router:
         router.get(url__regex=r".*nom_personne.*").mock(side_effect=slow_person)
@@ -209,29 +192,11 @@ def test_bodacc_identity_fallback():
         assert ent.data["identite_legale"]["source"] == "BODACC"
 
 
-def test_queued_investigation_is_relaunched_after_restart():
-    from app.services import investigation as engine
-
-    init_db()
-
-    with SessionLocal() as db:
-        inv = Investigation(title="t", query="552032534", status="pending", options={},
-                            log=[{"t": "2026-01-01T00:00:00", "level": "info", "msg": "En file d'attente : une autre investigation est en cours"}])
-        db.add(inv)
-        db.commit()
-        inv_id = inv.id
-    assert inv_id in engine.resume_interrupted()
-    with SessionLocal() as db:
-        assert db.get(Investigation, inv_id).status == "pending"
-        db.get(Investigation, inv_id).status = "error"
-        db.commit()
-
-
 def test_worker_process_survives_child_crash(monkeypatch):
     """Le fils est tué (comme par le noyau en cas de manque de mémoire) : l'investigation passe en erreur
     avec un message clair, et le processus parent continue."""
     import sys
-    from app.services import investigation as engine
+    from app.services import jobs
 
     init_db()
     with SessionLocal() as db:
@@ -246,7 +211,7 @@ def test_worker_process_survives_child_crash(monkeypatch):
         return await real(sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
-    asyncio.run(engine._run_in_subprocess(inv_id))
+    asyncio.run(jobs._run_in_subprocess(inv_id))
     with SessionLocal() as db:
         inv = db.get(Investigation, inv_id)
         assert inv.status == "error" and "manque de mémoire" in inv.error

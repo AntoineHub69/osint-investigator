@@ -66,7 +66,6 @@ class BodaccConnector(Connector):
 
         Permet de retrouver des mandats PASSÉS que le registre ne montre plus (dirigeant parti d'une société
         toujours active). Le BODACC ne publie pas la date de naissance : chaque mention est une piste à confirmer."""
-        from ..services.qualify import normalize
 
         nom_q = (nom or "").replace('"', "").strip()
         pre = (prenom or "").split()[0].replace('"', "") if prenom else ""

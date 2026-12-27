@@ -400,19 +400,29 @@ def other_sources(c: Context) -> dict:
                          + (f" — {d.excerpt[:160]}" if d.excerpt else "")
                          + (" — homonymie possible, à vérifier" if d.homonym_risk != "faible" else ""),
                          "url": d.url, "date": str(d.date) if d.date else None, "alerte": True})
-    if screened and not sanctions:
+    bilan = ((root.data or {}).get("sanctions") or {}).get("sources") or [] if root else []
+    # Listes non lues ou lues en partie : ne jamais les présenter comme vérifiées
+    gaps = [s for s in bilan if s.get("id") in ("amf", "gels", "sanctions_ue") and s.get("statut") != "ok"]
+    for s in gaps:
+        constats.append({"texte": f"{s['nom']} : {s.get('erreur') or 'source non vérifiée.'}", "url": s.get("lien")})
+    if screened and not sanctions and gaps:
+        constats.append({"texte": "Aucune correspondance dans les listes de sanctions effectivement lues ; le criblage est incomplet."})
+    elif screened and not sanctions:
         constats.append({"texte": "Aucune correspondance dans les sanctions AMF, le registre des gels des avoirs ni la liste "
                          "consolidée des sanctions de l'UE (entreprise, sociétés liées et dirigeants criblés automatiquement). "
                          "Cela ne prouve pas l'absence de sanction : voir l'onglet Sanctions pour ce que ces listes ne couvrent pas."})
-    statut = "alerte" if sanctions else ("rien_signale" if decp or screened else "partiel")
+    statut = "alerte" if sanctions else ("rien_signale" if (decp or screened) and not gaps else "partiel")
     return {
         "id": "sources", "titre": "Sources complémentaires : marchés publics, sanctions, gels des avoirs",
         "statut": statut,
-        "resume": ("Marchés publics (DECP), sanctions AMF, gels des avoirs et sanctions de l'UE vérifiés automatiquement"
+        "resume": ("Marchés publics vérifiés automatiquement (DECP) ; criblage des sanctions incomplet, une source était indisponible"
+                   if screened and gaps else
+                   "Marchés publics (DECP), sanctions AMF, gels des avoirs et sanctions de l'UE vérifiés automatiquement"
                    if screened else "Marchés publics vérifiés automatiquement (DECP) ; sanctions et gels des avoirs à consulter"),
         "constats": constats,
         "a_faire": [("Lire les décisions citées pour confirmer l'identité des personnes visées." if sanctions else
                      "Relancer l'investigation pour cribler automatiquement les sanctions AMF, les gels des avoirs et les sanctions de l'UE." if not screened else
+                     "Relancer l'investigation plus tard, ou consulter les listes indisponibles avec leur lien." if gaps else
                      "Aucune action : criblage automatique sans résultat."),
                     "Sanctions de l'ACPR (banque, assurance, paiement, crypto-actifs) : consultation manuelle, le site refuse les accès automatisés.",
                     "Les groupements sont couverts par le BOAMP (recherche par nom : vérifier qu'il s'agit bien de la même société)."],

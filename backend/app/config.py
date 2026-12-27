@@ -28,6 +28,10 @@ class Settings(BaseSettings):
 
     # Cache HTTP des connecteurs (secondes)
     http_cache_ttl: int = 86400
+    # Durée de cache propre à une source, en secondes : SOURCE_TTL='{"bodacc": 3600}' (identifiants : services/sources.py)
+    source_ttl: dict[str, int] = {}
+    http_cache_max_days: int = 30     # une réponse plus ancienne ne sert plus, même de secours
+    http_cache_max_mb: int = 250      # volume maximal du cache en base
     http_timeout: float = 30.0
     user_agent: str = "OSINT-Investigator/0.1 (+https://github.com/)"
 
@@ -67,6 +71,8 @@ class Settings(BaseSettings):
     rate_investigations_per_hour: int = 15
     rate_search_per_minute: int = 30
     rate_ai_per_hour: int = 20
+    # Essais successifs sans aucune avancée avant de renoncer à reprendre une investigation interrompue
+    resume_max_attempts: int = 3
     max_entities: int = 250
     enable_press: bool = True
     # Référentiels croisés avec les dirigeants : élus (data.gouv.fr) et représentants d'intérêts (HATVP).

@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..connectors import registry
 from ..db import get_db
-from ..models import ActCitation, Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
-from ..services import ai, financial, investigation as engine
+from ..models import ActCitation, Document, Entity, Event, Financial, Investigation, InvestigationCheckpoint, RedFlag, Relation, SourceRecord
+from ..services import ai, financial, investigation as engine, jobs, sources as source_policy
 from ..services.http import HttpError
 from ..services.legal import control_grid, flag_legal
 from ..services.redflags import RULES_DOC, detect_red_flags
@@ -44,6 +44,8 @@ def inv_out(inv: Investigation, counts: dict | None = None) -> dict:
         "depth": inv.depth, "options": inv.options, "progress": inv.progress, "error": inv.error,
         "summary": inv.summary, "summary_engine": inv.summary_engine,
         "created_at": inv.created_at, "updated_at": inv.updated_at, "finished_at": inv.finished_at,
+        "risk_score": inv.risk_score, "risk_niveau": (inv.risk_detail or {}).get("niveau"),
+        "risk_incomplet": (inv.risk_detail or {}).get("incomplet"),
         **({"counts": counts} if counts is not None else {}),
     }
 
@@ -225,8 +227,10 @@ async def create_investigation(body: InvestigationCreate, db: Session = Depends(
         body.options = {**body.options, "person": {**person, "date_naissance": birth if birth and len(birth) == 7 else None}}
     inv = Investigation(title=body.query, query=body.query.strip(), depth=body.depth, options=body.options, status="pending")
     db.add(inv)
-    db.commit()
-    engine.launch(inv.id)
+    db.flush()
+    jobs.enqueue(db, inv)
+    jobs.kick()
+    db.refresh(inv)
     return inv_out(inv)
 
 
@@ -235,10 +239,22 @@ async def rerun(inv_id: str, db: Session = Depends(get_db)):
     inv = get_inv(db, inv_id)
     if inv.status in ("running", "pending"):
         raise HTTPException(409, "Investigation déjà en cours : arrêtez-la d'abord")
-    inv.status, inv.progress = "pending", 0
-    inv.options = {k: v for k, v in (inv.options or {}).items() if k != "_resumes"}
-    db.commit()
-    engine.launch(inv.id)
+    inv.options = {k: v for k, v in (inv.options or {}).items() if not k.startswith("_")}  # clés internes d'anciennes versions
+    jobs.enqueue(db, inv)
+    jobs.kick()
+    db.refresh(inv)
+    return inv_out(inv)
+
+
+@router.post("/investigations/{inv_id}/resume")
+async def resume(inv_id: str, db: Session = Depends(get_db)):
+    """Reprend une investigation arrêtée ou en erreur à sa première étape inachevée, sans refaire les précédentes."""
+    inv = get_inv(db, inv_id)
+    if not jobs.resumable(db, inv):
+        raise HTTPException(409, "Aucun point de reprise pour cette investigation : relancez-la")
+    jobs.enqueue(db, inv, fresh=False)
+    jobs.kick()
+    db.refresh(inv)
     return inv_out(inv)
 
 
@@ -247,7 +263,7 @@ async def stop_investigation(inv_id: str, db: Session = Depends(get_db)):
     inv = get_inv(db, inv_id)
     if inv.status not in ("running", "pending"):
         raise HTTPException(409, "Cette investigation n'est pas en cours")
-    await engine.stop(db, inv)
+    await jobs.stop(db, inv)
     return inv_out(get_inv(db, inv_id))
 
 
@@ -255,7 +271,7 @@ async def stop_investigation(inv_id: str, db: Session = Depends(get_db)):
 async def stop_all(db: Session = Depends(get_db)):
     running = list(db.scalars(select(Investigation).where(Investigation.status.in_(("running", "pending")))))
     for inv in running:
-        await engine.stop(db, inv)
+        await jobs.stop(db, inv)
     return {"stopped": len(running)}
 
 
@@ -263,9 +279,9 @@ async def stop_all(db: Session = Depends(get_db)):
 async def delete_investigation(inv_id: str, db: Session = Depends(get_db)):
     inv = get_inv(db, inv_id)
     if inv.status in ("running", "pending"):
-        await engine.stop(db, inv)
+        await jobs.stop(db, inv)
         inv = get_inv(db, inv_id)
-    for model in (RedFlag, Document, Event, Financial, Relation, Entity, SourceRecord):
+    for model in (RedFlag, Document, Event, Financial, Relation, Entity, SourceRecord, InvestigationCheckpoint):
         db.query(model).filter(model.investigation_id == inv_id).delete()
     db.delete(inv)
     db.commit()
@@ -275,7 +291,6 @@ async def delete_investigation(inv_id: str, db: Session = Depends(get_db)):
 @router.get("/investigations/{inv_id}")
 def get_investigation(inv_id: str, db: Session = Depends(get_db)):
     inv = get_inv(db, inv_id)
-    engine.mark_if_stale(db, inv)
     ents = list(db.scalars(select(Entity).where(Entity.investigation_id == inv_id)))
     root = next((e for e in ents if e.is_root), None)
     flags = list(db.scalars(select(RedFlag).where(RedFlag.investigation_id == inv_id)))
@@ -290,6 +305,10 @@ def get_investigation(inv_id: str, db: Session = Depends(get_db)):
     }
     out = inv_out(inv, counts)
     out["log"] = inv.log
+    out["risk_detail"] = inv.risk_detail
+    out["sources_etat"] = source_policy.report(inv.sources_state)
+    out["reprenable"] = jobs.resumable(db, inv)
+    out["position"] = jobs.position(db, inv)
     out["root"] = entity_out(root, full=True) if root else None
     return out
 
@@ -513,6 +532,7 @@ def check_inpi(url: str | None) -> None:
 async def document_pdf(inv_id: str, doc_id: str, db: Session = Depends(get_db)):
     """PDF d'origine (acte ou comptes INPI) : téléchargé avec les identifiants du serveur et affiché tel quel."""
     d = inpi_document(db, inv_id, doc_id)
+    db.commit()  # pas de transaction ouverte pendant le téléchargement
     return await inpi_pdf(d.url, (d.data or {}).get("id") or d.id)
 
 
@@ -530,6 +550,7 @@ async def act_citation_pdf(citation_id: str, db: Session = Depends(get_db)):
     if not c:
         raise HTTPException(404, "Acte relu ou retiré de l'index : relancez la recherche")
     check_inpi(c.doc_url)
+    db.commit()  # pas de transaction ouverte pendant le téléchargement
     return await inpi_pdf(c.doc_url, c.id)
 
 

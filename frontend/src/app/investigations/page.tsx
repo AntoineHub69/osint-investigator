@@ -1,15 +1,19 @@
 "use client";
+import { useState } from "react";
 import useSWR from "swr";
 import Link from "next/link";
 import { Trash2, RotateCw, Square } from "lucide-react";
 import { api, fetcher, dateFr } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
 import SearchLauncher from "@/components/SearchLauncher";
+import { LEVEL } from "@/components/ScorePanel";
 import { useAction } from "@/lib/useAction";
 
 export default function Investigations() {
   const { data, mutate } = useSWR<any[]>("/api/investigations", fetcher, { refreshInterval: 4000 });
   const { run, error, busy, clear } = useAction();
+  const [byScore, setByScore] = useState(false);
+  const rows = byScore ? [...(data || [])].sort((a, b) => (b.risk_score ?? -1) - (a.risk_score ?? -1)) : data || [];
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       {error && (
@@ -36,6 +40,9 @@ export default function Investigations() {
             <tr>
               <th className="th">Cible</th>
               <th className="th">Statut</th>
+              <th className="th" aria-sort={byScore ? "descending" : "none"}>
+                <button className="uppercase hover:underline" title={byScore ? "Revenir à l'ordre chronologique" : "Trier par score décroissant"} onClick={() => setByScore(!byScore)}>Score {byScore ? "↓" : "↕"}</button>
+              </th>
               <th className="th">Profondeur</th>
               <th className="th">Entités</th>
               <th className="th">Alertes</th>
@@ -44,13 +51,20 @@ export default function Investigations() {
             </tr>
           </thead>
           <tbody>
-            {(data || []).map((inv) => (
+            {rows.map((inv) => (
               <tr key={inv.id} className="hover:bg-slate-50">
                 <td className="td">
                   <Link href={`/investigations/${inv.id}`} className="font-medium hover:underline">{inv.title}</Link>
                   <div className="text-xs text-slate-500">Requête : {inv.query}</div>
                 </td>
                 <td className="td"><StatusBadge status={inv.status} progress={inv.progress} /></td>
+                <td className="td whitespace-nowrap tabular-nums">
+                  {inv.risk_score === null || inv.status !== "done" ? <span className="text-slate-400">n.c.</span> : (
+                    <span className={`badge ${LEVEL[inv.risk_niveau]}`} title={inv.risk_incomplet ? "Incomplet : une source essentielle manquait" : undefined}>
+                      {inv.risk_score}/100{inv.risk_incomplet ? " *" : ""}
+                    </span>
+                  )}
+                </td>
                 <td className="td">{inv.depth}</td>
                 <td className="td tabular-nums">{inv.counts?.entities}</td>
                 <td className="td tabular-nums">{inv.counts?.red_flags}</td>
@@ -73,10 +87,11 @@ export default function Investigations() {
                 </td>
               </tr>
             ))}
-            {data && !data.length && <tr><td className="td text-slate-500" colSpan={7}>Aucune investigation.</td></tr>}
+            {data && !data.length && <tr><td className="td text-slate-500" colSpan={8}>Aucune investigation.</td></tr>}
           </tbody>
         </table>
       </div>
+      {rows.some((i) => i.risk_incomplet) && <p className="text-xs text-slate-500">* Score incomplet : une source essentielle était indisponible ou non configurée.</p>}
     </div>
   );
 }

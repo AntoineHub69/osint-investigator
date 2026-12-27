@@ -13,11 +13,11 @@ import re
 import gc
 import logging
 import time
-import traceback
 from collections import Counter, deque
 from datetime import date, datetime, timezone
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -26,13 +26,17 @@ from ..connectors import registry
 from ..connectors.base import ConnectorNotConfigured, ConnectorResult
 from ..connectors.bodacc import to_date
 from ..db import SessionLocal
-from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
+from ..models import (
+    Document, Entity, Event, Financial, Investigation, InvestigationCheckpoint, RedFlag, Relation, SourceRecord,
+)
 from .http import HttpError
 from .normalize import (
     TRANCHES_EFFECTIFS, address_signature, clean, is_masked, to_float, company_key, parse_bodacc_person, person_key, person_label, split_prenoms,
-    latest_finances, mandate_profile,
+    mandate_profile,
 )
-from . import press_search
+from . import press_search, sources
+from .resume import Resumable, clear
+from .tx import Transactions
 from .press_search import PressTarget
 from .qualify import homonym_risk, normalize
 
@@ -54,7 +58,7 @@ DEFAULT_OPTIONS = {
 }
 
 
-class Investigator:
+class Investigator(Transactions, Resumable):
     def __init__(self, db: Session, inv: Investigation):
         self.db = db
         self.inv = inv
@@ -78,6 +82,7 @@ class Investigator:
         self.ocr_budget_hit = False
         # Historique : annonces BODACC réduites aux champs comparés, par SIREN, avec l'étendue de la lecture
         self.history_bodacc: dict[str, tuple[list[dict], str]] = {}
+        self.init_resume()
 
     # ------------------------------------------------------------------ utilitaires
     def logline(self, message: str, level: str = "info"):
@@ -85,8 +90,7 @@ class Investigator:
         mem = rss_mb()
         if mem:
             entry["mem"] = mem
-        self.inv.log = [*(self.inv.log or []), entry]
-        self.db.commit()
+        self.write(lambda: self._append_log(entry))
         log.info("[%s] %s", self.inv.id[:8], message)
 
     async def complementary_checks(self, root: Entity):
@@ -136,7 +140,7 @@ class Investigator:
                              f"{n} décision(s) citant un de ces noms (la H2A ne sanctionne que les commissaires aux comptes)",
                              "warning" if n else "info")
         except Exception as exc:  # ne doit jamais faire échouer l'investigation
-            self.db.rollback()
+            self.rollback()
             self.logline(f"Recherche H2A impossible ({type(exc).__name__}: {exc})", "error")
 
     def log_source_stats(self, started: float):
@@ -155,9 +159,12 @@ class Investigator:
 
     def set_progress(self, value: int):
         gc.collect()
-        self.inv.progress = max(self.inv.progress or 0, min(value, 100))
-        self.inv.updated_at = datetime.now(timezone.utc)
-        self.db.commit()
+
+        def save():
+            self.inv.progress = max(self.inv.progress or 0, min(value, 100))
+            self.inv.updated_at = datetime.now(timezone.utc)
+
+        self.write(save)
 
     def record(self, result: ConnectorResult) -> str:
         sr = SourceRecord(
@@ -232,6 +239,7 @@ class Investigator:
         t0 = time.monotonic()
         ok = False
         try:
+            self.checkpoint()  # aucune transaction ouverte pendant l'appel
             res = await asyncio.wait_for(coro, timeout)
             ok = True
             return res
@@ -244,10 +252,9 @@ class Investigator:
             self.failed.add(label)
             self.logline(f"{label} : erreur source ({exc})", "error")
         except Exception as exc:  # une source défaillante ne doit pas interrompre l'enquête
-            from sqlalchemy.exc import SQLAlchemyError
-
+            coro.close()  # sans effet si elle a été exécutée
             if isinstance(exc, SQLAlchemyError):
-                self.db.rollback()  # remet la session en état de poursuivre
+                self.rollback()  # remet la session en état de poursuivre
             self.failed.add(label)
             log.exception(label)
             self.logline(f"{label} : erreur inattendue ({type(exc).__name__}: {exc})", "error")
@@ -402,7 +409,8 @@ class Investigator:
             self.apply_bodacc(ent, pre["bodacc"], full=(depth == 0))
 
         ent.expanded = True
-        self.inv.updated_at = datetime.now(timezone.utc)  # battement de cœur
+        self.inv.updated_at = datetime.now(timezone.utc)
+        self.save_state()  # dans la même transaction que la société : elle est enregistrée et rayée de la file, ou ni l'un ni l'autre
         self.db.commit()
 
     def add_event(self, ent: Entity | None, when: date | None, category: str, title: str, description: str | None = None,
@@ -435,7 +443,7 @@ class Investigator:
             return
         sid = self.record(res)
         if ent.siren:
-            self.history_bodacc[ent.siren] = ([
+            self.remember_bodacc(ent.siren, [
                 {"id": a.get("id"), "date": a.get("date"), "famille": a.get("famille"), "famille_lib": a.get("famille_lib"),
                  "jugement": {"nature": (a.get("jugement") or {}).get("nature")}, "url": a.get("url"), "capital": a.get("capital"),
                  "date_cloture_comptes": a.get("date_cloture_comptes")} for a in res.data], "complet" if full else "procedures")
@@ -585,6 +593,7 @@ class Investigator:
                 self.queue.append((siren, depth + 1))
         person.expanded = True
         person.data = {**data, "nb_mandats_trouves": found}
+        self.save_state()
         self.logline(f"{person.label} : {found} mandat(s) identifié(s)")
 
     async def shared_address(self, root: Entity, max_pages: int = 4):
@@ -656,7 +665,7 @@ class Investigator:
         try:
             public_roles.log_summary(self, public_roles.screen(self, root))
         except Exception as exc:  # ne doit jamais faire échouer l'investigation
-            self.db.rollback()
+            self.rollback()
             self.logline(f"Croisement élus / représentants d'intérêts impossible ({type(exc).__name__}: {exc})", "error")
 
     async def public_contracts(self, root: Entity):
@@ -667,7 +676,7 @@ class Investigator:
             public_contracts.log_summary(self, await public_contracts.collect(self, root))
             self.db.commit()
         except Exception as exc:  # ne doit jamais faire échouer l'investigation
-            self.db.rollback()
+            self.rollback()
             log.exception("commande publique")
             self.logline(f"Marchés publics (DECP) impossibles à lire ({type(exc).__name__}: {exc})", "error")
 
@@ -812,7 +821,10 @@ class Investigator:
             res = await self.safe("INPI RNE – documents", registry.inpi.attachments(root.siren))
             if res:
                 sid = self.record(res)
+                known = set(self.db.scalars(select(Document.url).where(Document.investigation_id == self.inv.id)))
                 for doc in res.data["documents"]:
+                    if doc["url"] in known:  # déjà listé avant une coupure
+                        continue
                     self.db.add(Document(
                         investigation_id=self.inv.id, entity_id=root.id, kind=doc["kind"], title=doc["title"][:500],
                         url=doc["url"], date=to_date(doc.get("date") or doc.get("date_cloture")), publisher="INPI – RNE",
@@ -846,11 +858,15 @@ class Investigator:
 
         comptes = [d for d in documents if d["kind"] == "comptes" and not d.get("confidentiel")]
         comptes.sort(key=lambda d: d.get("date_cloture") or d.get("date") or "", reverse=True)
-        audits = []
+        audits = list((root.data or {}).get("audit_documents") or [])  # déjà analysés avant une coupure
+        read = {a["url"] for a in audits}
         for doc in comptes[:limit]:
+            if doc["url"] in read:
+                continue
             fd, path = tempfile.mkstemp(suffix=".pdf")
             os.close(fd)
             try:
+                self.checkpoint()
                 size = await registry.inpi.download_pdf(doc["url"], path)
                 with open(path, "rb") as f:
                     sha = hashlib.file_digest(f, "sha256").hexdigest()
@@ -873,6 +889,7 @@ class Investigator:
             etat = ("document numérisé, lu par OCR (lignes sûres seulement)" if result.get("lecture_ocr") else "texte analysé"
                     if result["texte_exploitable"] else "document numérisé, texte non exploitable (OCR indisponible ou budget atteint)")
             self.logline(f"Comptes clos le {doc.get('date_cloture')} : {result['pages_total']} page(s), {etat}")
+            root.data = {**root.data, "audit_documents": list(audits)}
             gc.collect()
         root.data = {**root.data, "audit_documents": audits}
         self.db.flush()
@@ -922,23 +939,36 @@ class Investigator:
         from .act_index import index_reading
         from .act_links import FACT_KEYS
 
-        row = self.doc_row(ent, doc, sid)
-        pdf = f"/api/investigations/{self.inv.id}/documents/{row.id}/pdf"
-        ref = {"document_id": row.id, "document": doc.get("title"), "date_document": doc.get("date"), "pdf": pdf, "source_id": sid,
-               "siren_document": ent.siren, "societe_document": ent.label}
         summary = {k: reading.get(k) for k in ("pages_total", "pages_lues", "pages_texte", "pages_ocr", "pages_non_lues",
                                                 "lignes_ocr", "lignes_incertaines", "erreurs")}
         facts = {k: v for k, v in (reading.get("faits") or {}).items() if k in FACT_KEYS} or None
+
+        def save() -> Document:
+            row = self.doc_row(ent, doc, sid)
+            row.data = {**(row.data or {}), "lecture": {**summary, "operations": len(reading.get("operations") or []),
+                                                        "a_verifier": len(reading.get("a_verifier") or [])}}
+            index_reading(self.db, ent, doc, facts)
+            return row
+
+        row = self.write(save)
+        pdf = f"/api/investigations/{self.inv.id}/documents/{row.id}/pdf"
+        ref = {"document_id": row.id, "document": doc.get("title"), "date_document": doc.get("date"), "pdf": pdf, "source_id": sid,
+               "siren_document": ent.siren, "societe_document": ent.label}
         if doc.get("date_cloture"):
             ref["exercice"] = doc["date_cloture"]
-        row.data = {**(row.data or {}), "lecture": {**summary, "operations": len(reading.get("operations") or []),
-                                                    "a_verifier": len(reading.get("a_verifier") or [])}}
-        index_reading(self.db, ent, doc, facts)
         b = self.lecture_bucket(ent)
+        for k in ("documents", "operations", "a_verifier", "passages_a_verifier"):  # relecture : remplace la précédente
+            b[k] = [x for x in b.get(k) or [] if x.get("document_id") != row.id]
         b["documents"].append({**ref, **summary, "kind": doc.get("kind"), "faits": facts})
         b["operations"] += [{**o, **ref, "pdf": f"{pdf}#page={o['page']}"} for o in reading.get("operations") or []]
         b["a_verifier"] += [{**o, **ref, "pdf": f"{pdf}#page={o['page']}"} for o in reading.get("a_verifier") or []]
         b["passages_a_verifier"] += [{**p, **ref, "pdf": f"{pdf}#page={p['page']}"} for p in reading.get("passages_a_verifier") or []]
+        if self.active and (root := self.root_entity()) is not None:
+            def keep():
+                self.store_lectures(root)
+                self.save_state()
+
+            self.write(keep)  # une coupure ne fait relire aucun document
 
     async def read_pdf_url(self, ent: Entity, doc: dict) -> tuple[dict, str]:
         import hashlib
@@ -947,24 +977,25 @@ class Investigator:
 
         from .ocr import read_document_isolated
 
+        siren, max_pages = ent.siren, self.settings.ocr_max_pages if self.ocr_ok() else 0
+        self.checkpoint()  # téléchargement et OCR durent plusieurs minutes : aucune transaction ouverte pendant ce temps
         fd, path = tempfile.mkstemp(suffix=".pdf")
         os.close(fd)
         try:
             size = await registry.inpi.download_pdf(doc["url"], path)
             with open(path, "rb") as f:
                 sha = hashlib.file_digest(f, "sha256").hexdigest()
-            reading = await asyncio.to_thread(read_document_isolated, path, ent.siren,
-                                              self.settings.ocr_max_pages if self.ocr_ok() else 0, timeout=self.read_timeout())
+            reading = await asyncio.to_thread(read_document_isolated, path, siren, max_pages, timeout=self.read_timeout())
         finally:
             if os.path.exists(path):
                 os.unlink(path)
         reading.pop("_pages_sures", None)
-        sid = self.record(ConnectorResult(
+        result = ConnectorResult(
             connector="inpi_rne", source_name="INPI – RNE (acte déposé, PDF)", url=doc["url"],
-            public_url=f"https://data.inpi.fr/entreprises/{ent.siren}", status_code=200, sha256=sha, data=None,
+            public_url=f"https://data.inpi.fr/entreprises/{siren}", status_code=200, sha256=sha, data=None,
             payload={"titre": doc.get("title"), "date": doc.get("date"), "taille_octets": size,
-                     **{k: reading.get(k) for k in ("pages_total", "pages_texte", "pages_ocr", "lignes_incertaines")}}))
-        return reading, sid
+                     **{k: reading.get(k) for k in ("pages_total", "pages_texte", "pages_ocr", "lignes_incertaines")}})
+        return reading, self.write(lambda: self.record(result))
 
     async def read_acts(self, ent: Entity, documents: list[dict], list_sid: str | None = None):
         """Lit les actes les plus récents touchant au capital (cessions, apports, augmentations, statuts, PV) :
@@ -984,7 +1015,11 @@ class Investigator:
         # En plus des actes sur le capital : les derniers portant sur les mandats, et les rapports sur les apports
         extra = [d for d in actes[limit:] if self.ACT_MANDATES.search(_norm(d.get("title") or ""))]
         extra.sort(key=lambda d: d.get("date") or "", reverse=True)
+        b["non_lus"] = []
+        read = self.read_urls(b)
         for doc in actes[:limit] + extra[:self.settings.ocr_mandate_docs]:
+            if doc.get("url") in read:  # lu avant une coupure
+                continue
             if not self.ocr_ok() and self.ocr_budget_hit:
                 b.setdefault("non_lus", []).append({"document": doc.get("title"), "date": doc.get("date"),
                                                     "document_id": self.doc_row(ent, doc, list_sid).id})
@@ -1010,9 +1045,11 @@ class Investigator:
         native = bool(result.get("texte_exploitable"))
         if not native and not self.ocr_ok():
             return result
+        siren = ent.siren
+        self.checkpoint()
         # Texte natif : pas d'OCR, seuls les faits (filiales, mandats déclarés, cautions) sont relevés
         try:
-            reading = await asyncio.to_thread(read_document_isolated, path, ent.siren, 0 if native else self.settings.ocr_max_pages,
+            reading = await asyncio.to_thread(read_document_isolated, path, siren, 0 if native else self.settings.ocr_max_pages,
                                               timeout=120 if native else self.read_timeout())
         except Exception as exc:
             if not native:
@@ -1161,7 +1198,7 @@ class Investigator:
 
     async def cascade(self) -> float:
         """Parcours en largeur : mandats des personnes, puis sociétés liées, niveau par niveau."""
-        level = 0
+        level = self.level  # 0, ou le niveau atteint avant une coupure
         started = time.monotonic()
         span = 40 / (self.max_depth + 1)  # part de la barre de progression par niveau
         sem = asyncio.Semaphore(self.settings.concurrency)
@@ -1172,6 +1209,7 @@ class Investigator:
 
         while level <= self.max_depth:
             base = 30 + span * level
+            self.level = level
             if self.options["expand_persons"] and level < self.max_depth:
                 persons = [e for e in self.entities.values()
                            if e.kind == "person" and e.depth == level and not e.expanded and e.key not in self.seen_persons]
@@ -1194,6 +1232,7 @@ class Investigator:
                 if d == level + 1 and not (ent and ent.expanded) and (s, d) not in next_items:
                     next_items.append((s, d))
             self.queue = deque((s, d) for (s, d) in self.queue if d != level + 1)
+            self.in_progress = list(next_items)  # toujours à faire si l'exécution est coupée pendant ce niveau
             if next_items:
                 self.logline(f"Niveau {level + 1} : analyse de {len(next_items)} société(s) liée(s)")
             # Priorité aux sociétés les plus connectées au réseau déjà collecté
@@ -1228,7 +1267,7 @@ class Investigator:
                     if out is None:
                         continue
                     s_, d_, pre = out
-                    await self.process_company(s_, d_, prefetched=pre)
+                    await self.replay(lambda: self.process_company(s_, d_, prefetched=pre))
                     done_n += 1
                     self.set_progress(int(base + span * (0.4 + 0.6 * done_n / len(next_items))))
                     if done_n % 16 == 0:
@@ -1240,6 +1279,9 @@ class Investigator:
                 self.logline(f"{stop_reason} : {len(next_items) - done_n} société(s) non développée(s) (les moins connectées), "
                              "conclusion avec les données collectées", "warning")
                 next_items = []
+            self.in_progress = []
+            self.level = level + 1
+            self.save_state()
             self.logline(f"Niveau {level + 1} traité : {len(self.entities)} entités au total")
             self.set_progress(int(30 + span * (level + 1)))
             if time.monotonic() - started > self.cascade_budget:
@@ -1332,6 +1374,7 @@ class Investigator:
             fd, path = tempfile.mkstemp(suffix=".pdf")
             os.close(fd)
             try:
+                self.checkpoint()
                 await registry.inpi.download_pdf(doc["url"], path)
                 with open(path, "rb") as f:
                     sha = hashlib.file_digest(f, "sha256").hexdigest()
@@ -1415,7 +1458,7 @@ class Investigator:
                     root_changes = changes
             self.db.commit()
         except Exception as exc:  # l'historique ne doit jamais faire échouer l'investigation
-            self.db.rollback()
+            self.rollback()
             self.logline(f"Historique des changements impossible ({type(exc).__name__}: {exc})", "warning")
             return
         if root_changes:
@@ -1430,28 +1473,61 @@ class Investigator:
     async def run_person(self):
         """Racine = personne physique. Mandats au RNE (via l'Annuaire), mandats passés publiés au BODACC,
         puis cascade sur ses sociétés, sanctions personnelles, détection d'anomalies et fiche personne."""
-        from .ai import summarize_investigation
-        from .person import birth_label, build_profile, identities, same_person_name
-        from .redflags import detect_red_flags
+        from .person import birth_label, build_profile
 
-        inv = self.inv
         p = self.options.get("person") or {}
-        nom, prenoms = (p.get("nom") or "").strip(), (p.get("prenoms") or "").strip() or None
+        nom, prenoms = (p.get("nom") or "").strip(), (p.get("prenoms") or "").strip()
         birth = (p.get("date_naissance") or "").strip()[:7] or None
         if not nom:
             raise RuntimeError("Nom de la personne manquant")
         label = person_label(nom, prenoms)
         root, _ = self.upsert_entity("person", person_key(nom, prenoms, birth), label, 0, None, is_root=True)
-        root.data = {"nom": nom.upper(), "prenoms": prenoms, "date_de_naissance": birth, "origine": "Recherche par nom"}
-        root.expanded = True
+        if not self.resumed:
+            root.data = {"nom": nom.upper(), "prenoms": prenoms, "date_de_naissance": birth, "origine": "Recherche par nom"}
+            root.expanded = True
+            self.inv.title = label + (f", né(e) en {birth_label(birth)}" if birth else " (date de naissance non précisée)")
+            self.db.commit()
+            if not birth:
+                self.logline("Date de naissance non précisée : risque d'homonymie élevé, les mandats de personnes "
+                             "différentes portant le même nom peuvent être mélangés", "warning")
         self.seen_persons.add(root.key)
-        inv.title = label + (f", né(e) en {birth_label(birth)}" if birth else " (date de naissance non précisée)")
-        self.db.commit()
-        if not birth:
-            self.logline("Date de naissance non précisée : risque d'homonymie élevé, les mandats de personnes "
-                         "différentes portant le même nom peuvent être mélangés", "warning")
 
-        # 1. Mandats au Registre national des entreprises (dirigeants repris par l'Annuaire)
+        await self.step("mandats", "Mandats au registre national", lambda: self.person_mandates(root, nom, prenoms, birth), 15, required=True)
+        await self.step("mandats_bodacc", "Mandats publiés au BODACC", lambda: self.person_past_mandates(root, nom, prenoms), 30)
+        await self.step("cascade", "Cascade", self.run_cascade, 72)
+
+        async def participations():
+            """Filiales et participations citées dans les comptes déposés de ses sociétés."""
+            confirmed = self.confirmed_mandates(root)
+            own = [e for e in self.entities.values() if e.id in confirmed]
+            own.sort(key=lambda e: (((e.data or {}).get("identite") or {}).get("etat_administratif") == "C",
+                                    not str(((e.data or {}).get("identite") or {}).get("activite_principale") or "").startswith(("64", "70.10"))))
+            await self.safe("Remontée des holdings", self.climb_holdings(own), timeout=STEP_TIMEOUT * 4)
+            report = await self.scan_participations(own)
+            root.data = {**root.data, "participations": report}
+            await self.safe("Comptes des sociétés liées", self.read_linked_accounts(root), timeout=LINKED_STEP_TIMEOUT * 10)
+            for ent in own:
+                if ent.siren in self.lectures:
+                    await self.link_acts(ent)
+            self.store_lectures(root)
+            self.cross_acts(root)
+
+        await self.step("participations", "Comptes et actes de ses sociétés", participations)
+        await self.common_checks(root)
+        await self.step("marches", "Marchés publics", lambda: self.public_contracts(root))
+        await self.step("presse", "Presse", lambda: self.press_and_judicial(root))
+        await self.conclude(root, lambda: {"profil_personne": build_profile(self.db, self.inv, root)})
+
+    def confirmed_mandates(self, root: Entity) -> set[str]:
+        """Sociétés dont le registre confirme le mandat (par opposition aux seules mentions du BODACC)."""
+        return set(self.db.scalars(select(Relation.target_id).where(
+            Relation.investigation_id == self.inv.id, Relation.source_id == root.id, Relation.kind == "dirigeant")))
+
+    async def person_mandates(self, root: Entity, nom: str, prenoms: str, birth: str | None):
+        """Mandats au Registre national des entreprises (dirigeants repris par l'Annuaire)."""
+        from .person import birth_label, identities, same_person_name
+
+        label = root.label
         res = await self.safe(f"Mandats de {label}", registry.annuaire.search_person_all(nom, prenoms, birth))
         if res is None:
             raise RuntimeError("Annuaire des entreprises indisponible : réessayez dans quelques minutes")
@@ -1484,9 +1560,12 @@ class Investigator:
         self.logline(f"Registre national des entreprises : {len(confirmed)} mandat(s) au nom de {label}"
                      + (f" né(e) en {birth_label(birth)}" if birth else "")
                      + (f" ; {len(groups)} identité(s) différente(s) portent ce nom" if len(groups) > 1 else ""))
-        self.set_progress(15)
 
-        # 2. Mandats passés publiés au BODACC (compositions depuis 2008)
+    async def person_past_mandates(self, root: Entity, nom: str, prenoms: str):
+        """Mandats passés publiés au BODACC (compositions depuis 2008)."""
+        inv, label = self.inv, root.label
+        ids = self.confirmed_mandates(root)
+        confirmed = {e.siren for e in self.entities.values() if e.id in ids}
         res = await self.safe(f"BODACC – mentions de {label}", registry.bodacc.person_mentions(nom, prenoms), timeout=STEP_TIMEOUT)
         if res and res.data:
             sid = self.record(res)
@@ -1522,83 +1601,60 @@ class Investigator:
                     self.queue.append((siren, 1))
             self.logline(f"BODACC : {len(res.data)} mention(s) dans des compositions publiées, {added} société(s) supplémentaire(s) "
                          "(mandats passés probables, à confirmer : le BODACC ne publie pas la date de naissance)")
-        self.db.commit()
-        self.set_progress(30)
-
-        # 3. Cascade sur les sociétés de la personne (profil, comptes, procédures, codirigeants…)
-        started = await self.cascade()
-        self.db.commit()
-        self.log_source_stats(started)
-        self.set_progress(72)
-
-        # 4. Filiales et participations citées dans les comptes déposés de ses sociétés
-        own = [self.entities[company_key(x)] for x in confirmed if company_key(x) in self.entities]
-        own.sort(key=lambda e: (((e.data or {}).get("identite") or {}).get("etat_administratif") == "C",
-                                not str(((e.data or {}).get("identite") or {}).get("activite_principale") or "").startswith(("64", "70.10"))))
-        await self.safe("Remontée des holdings", self.climb_holdings(own), timeout=STEP_TIMEOUT * 4)
-        root.data = {**root.data, "participations": await self.scan_participations(own)}
-        await self.safe("Comptes des sociétés liées", self.read_linked_accounts(root), timeout=LINKED_STEP_TIMEOUT * 10)
-        for ent in own:
-            if ent.siren in self.lectures:
-                await self.link_acts(ent)
-        self.store_lectures(root)
-        self.cross_acts(root)
-        self.db.commit()
-
-        # 5. Interdictions de gérer, faillites personnelles, sanctions AMF, gels des avoirs
-        await self.complementary_checks(root)
-        try:
-            from .sanctions import screen
-            found = await screen(self, root)
-            n = found['amf'] + found['gels'] + found['ue']
-            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs, liste consolidée de l'UE), "
-                         f"{n} correspondance(s) ; ACPR à consulter manuellement", "warning" if n else "info")
-        except Exception as exc:
-            self.db.rollback()
-            self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
-        await self.h2a_check(root)
-        self.public_roles(root)
-        await self.public_contracts(root)
-        await self.press_and_judicial(root)
-        self.record_history()
-        self.set_progress(85)
-
-        flags = detect_red_flags(self.db, inv)
-        self.logline(f"{len(flags)} signal(aux) d'alerte détecté(s)")
-        root.data = {**root.data, "profil_personne": build_profile(self.db, inv, root)}
-        self.db.commit()
-        self.set_progress(92)
-
-        summary, engine = await summarize_investigation(self.db, inv)
-        inv.summary, inv.summary_engine = summary, engine
-        inv.status, inv.progress = "done", 100
-        inv.finished_at = datetime.now(timezone.utc)
-        self.logline("Investigation terminée")
-        self.db.commit()
 
     # ------------------------------------------------------------------ orchestration
     async def run(self):
-        from .ai import summarize_investigation
-        from .redflags import detect_red_flags
-
         inv = self.inv
-        inv.status, inv.progress, inv.error = "running", 1, None
-        inv.options = {**(inv.options or {}), "_version": current_version()}
-        inv.log = []
-        for model in (RedFlag, Document, Event, Financial, Relation, Entity, SourceRecord):
-            self.db.execute(delete(model).where(model.investigation_id == inv.id))
-        self.db.commit()
-        self.logline(f"Démarrage de l'investigation « {inv.query} » (profondeur {self.max_depth})")
+        inv.status, inv.error, inv.finished_at = "running", None, None
+        self.active = True
+        if self.restore():
+            sources.track(self.health)
+            self.logline(f"Reprise de l'investigation : {len(self.entities)} entité(s) et {len(self.done_steps)} étape(s) déjà enregistrées", "warning")
+        else:
+            inv.progress, inv.log, inv.sources_state = 1, [], {}
+            inv.risk_score = inv.risk_detail = None
+            self.health = sources.Health()
+            sources.track(self.health)
+            for model in (RedFlag, Document, Event, Financial, Relation, Entity, SourceRecord, InvestigationCheckpoint):
+                self.db.execute(delete(model).where(model.investigation_id == inv.id))
+            self.db.commit()
+            self.logline(f"Démarrage de l'investigation « {inv.query} » (profondeur {self.max_depth})")
         if self.options.get("mode") == "person":
             await self.run_person()
-            return
+        else:
+            await self.run_company()
 
+    async def run_company(self):
+        await self.step("identite", "Identité de l'entreprise", self.identify, 15, required=True)
+        root = self.entities[company_key(self.inv.root_siren)]
+        await self.step("registres", "Registres INSEE et INPI", lambda: self.optional_registries(root), 25)
+        if self.options["shared_address"]:
+            await self.step("adresses", "Adresses partagées", lambda: self.shared_address(root), 30)
+        await self.step("cascade", "Cascade", self.run_cascade)
+
+        async def linked_acts():
+            await self.safe("Actes des sociétés liées", self.read_linked_acts(root), timeout=self.settings.ocr_budget_min * 60 + 300)
+            self.cross_acts(root)
+
+        await self.step("actes_lies", "Actes des sociétés liées", linked_acts)
+        await self.step("holdings", "Remontée des holdings",
+                        lambda: self.safe("Remontée des holdings", self.climb_holdings([root]), timeout=STEP_TIMEOUT * 4))
+        await self.step("comptes_lies", "Comptes des sociétés liées",
+                        lambda: self.safe("Comptes des sociétés liées", self.read_linked_accounts(root), timeout=LINKED_STEP_TIMEOUT * 10), 72)
+        await self.common_checks(root)
+        await self.step("marches", "Marchés publics", lambda: self.public_contracts(root))
+        await self.step("secteur", "Comparaison sectorielle", lambda: self.sector_comparison(root))
+        await self.step("boamp", "Marchés publics (BOAMP)", lambda: self.boamp_notices(root))
+        await self.step("presse", "Presse et justice", lambda: self.press_and_judicial(root))
+        await self.conclude(root)
+
+    async def identify(self):
+        inv = self.inv
         siren = await self.resolve_root()
         if not siren:
             raise RuntimeError(f"Aucune entreprise trouvée pour « {inv.query} »")
         inv.root_siren = siren
         self.db.commit()
-
         await self.process_company(siren, 0)
         root = self.entities.get(company_key(siren))
         if root is None or (root.data or {}).get("collecte_incomplete"):
@@ -1607,69 +1663,86 @@ class Investigator:
             raise RuntimeError(f"SIREN {siren} introuvable dans l'Annuaire des entreprises")
         root.is_root = True
         inv.title = f"{root.label} ({siren})"
-        self.set_progress(15)
 
-        await self.optional_registries(root)
-        self.set_progress(25)
+    async def run_cascade(self):
+        self.log_source_stats(await self.cascade())
 
-        if self.options["shared_address"]:
-            await self.shared_address(root)
-        self.set_progress(30)
+    async def common_checks(self, root: Entity):
+        """Interdictions de gérer, sanctions (AMF, gels, UE, H2A), élus et représentants d'intérêts."""
+        from .sanctions import log_screening, screen
 
-        started = await self.cascade()
-        self.db.commit()
-        await self.safe("Actes des sociétés liées", self.read_linked_acts(root), timeout=self.settings.ocr_budget_min * 60 + 300)
-        self.cross_acts(root)
-        await self.safe("Remontée des holdings", self.climb_holdings([root]), timeout=STEP_TIMEOUT * 4)
-        await self.safe("Comptes des sociétés liées", self.read_linked_accounts(root), timeout=LINKED_STEP_TIMEOUT * 10)
-        self.log_source_stats(started)
-        self.set_progress(72)
-        await self.complementary_checks(root)
+        async def sanctions():
+            log_screening(self, root, await screen(self, root))
+
+        await self.step("interdictions", "Interdictions de gérer (BODACC)", lambda: self.complementary_checks(root))
+        await self.step("sanctions", "Criblage des sanctions", sanctions)
+        await self.step("h2a", "Sanctions H2A", lambda: self.h2a_check(root))
+        await self.step("elus", "Élus et représentants d'intérêts", lambda: self.public_roles(root))
+
+    async def sector_comparison(self, root: Entity):
+        from .benchmark import benchmark_entity
+
         try:
-            from .sanctions import screen
-            found = await screen(self, root)
-            n = found['amf'] + found['gels'] + found['ue']
-            self.logline(f"Sanctions : {found['entites_criblees']} entités criblées (AMF, gels des avoirs, liste consolidée de l'UE), "
-                         f"{n} correspondance(s) ; ACPR à consulter manuellement", "warning" if n else "info")
-        except Exception as exc:  # le criblage ne doit jamais faire échouer l'investigation
-            self.db.rollback()
-            self.logline(f"Criblage des sanctions impossible ({type(exc).__name__}: {exc})", "error")
-        await self.h2a_check(root)
-        self.public_roles(root)
-        await self.public_contracts(root)
-        try:
-            from .benchmark import benchmark_entity
             bench = await asyncio.wait_for(benchmark_entity(self.db, root), 90)
-            if bench:
-                self.logline(f"Comparaison sectorielle : {bench['echantillon']} société(s) comparable(s) (NAF {bench['naf']})")
-        except Exception as exc:  # facultatif : ne bloque jamais l'investigation
-            self.db.rollback()
+        except (HttpError, asyncio.TimeoutError) as exc:  # facultatif
             self.logline(f"Comparaison sectorielle impossible ({type(exc).__name__}: {exc})", "warning")
+            return
+        if bench:
+            self.logline(f"Comparaison sectorielle : {bench['echantillon']} société(s) comparable(s) (NAF {bench['naf']})")
+
+    async def boamp_notices(self, root: Entity):
         name = clean((root.data.get("identite") or {}).get("nom_raison_sociale")) or root.label
-        if name and not name.startswith(("SIREN ", "Entreprise non diffusible")):
-            res = await self.safe("Marchés publics (BOAMP)", registry.boamp.attributions(name), timeout=60)
-            if res:
-                sid = self.record(res)
-                root.data = {**root.data, "boamp": {**res.data, "source_id": sid}}
-                if res.data["retenus"]:
-                    self.logline(f"BOAMP : {res.data['retenus']} avis d'attribution au nom de « {name} »"
-                                 + (f", dont {res.data['en_groupement']} avec plusieurs titulaires (lots ou groupement)" if res.data["en_groupement"] else ""))
-                self.db.commit()
+        if not name or name.startswith(("SIREN ", "Entreprise non diffusible")):
+            return
+        res = await self.safe("Marchés publics (BOAMP)", registry.boamp.attributions(name), timeout=60)
+        if res:
+            sid = self.record(res)
+            root.data = {**root.data, "boamp": {**res.data, "source_id": sid}}
+            if res.data["retenus"]:
+                self.logline(f"BOAMP : {res.data['retenus']} avis d'attribution au nom de « {name} »"
+                             + (f", dont {res.data['en_groupement']} avec plusieurs titulaires (lots ou groupement)" if res.data["en_groupement"] else ""))
 
-        await self.press_and_judicial(root)
-        self.record_history()
-        self.set_progress(85)
+    async def conclude(self, root: Entity, extra=None):
+        """Historique, signaux, score et synthèse, puis effacement du point de reprise."""
+        from .ai import summarize_investigation
+        from .redflags import detect_red_flags
 
-        flags = detect_red_flags(self.db, inv)
-        self.logline(f"{len(flags)} signal(aux) d'alerte détecté(s)")
+        inv = self.inv
+        if self.resumed or self.replayed:
+            self.remove_duplicates()
+        await self.step("historique", "Historique des changements", self.record_history, 85)
+        down = [s["nom"] for s in sources.report(self.health.state) if s["statut"] == "indisponible"]
+        copies = [f"{s['nom']} (copie du {s['copie_du']})" for s in sources.report(self.health.state) if s["statut"] == "copie"]
+        if down or copies:
+            self.logline("Mode dégradé : " + " ; ".join(x for x in (
+                f"sans réponse : {', '.join(down)}" if down else "", f"copies antérieures : {', '.join(copies)}" if copies else "") if x), "warning")
+
+        async def score():
+            inv.sources_state = {k: dict(v) for k, v in self.health.state.items()}
+            flags = detect_red_flags(self.db, inv)
+            if extra:
+                root.data = {**root.data, **extra()}
+            return flags
+
+        flags = await self.replay(score)
+        self.logline(f"{len(flags)} signal(aux) d'alerte détecté(s), score de risque {inv.risk_score}/100"
+                     + (" (incomplet)" if inv.risk_detail["incomplet"] else ""))
         self.set_progress(92)
-
         summary, engine = await summarize_investigation(self.db, inv)
-        inv.summary, inv.summary_engine = summary, engine
-        inv.status, inv.progress = "done", 100
-        inv.finished_at = datetime.now(timezone.utc)
+        self.active = False
+
+        def finish():
+            inv.summary, inv.summary_engine = summary, engine
+            inv.status, inv.progress = "done", 100
+            inv.finished_at = datetime.now(timezone.utc)
+            inv.lease_owner = inv.lease_until = None
+            if self.broken:  # point de reprise conservé : « Reprendre » retente ces seules étapes
+                inv.error = "Résultats incomplets, étape(s) en échec : " + ", ".join(self.broken)
+            else:
+                clear(self.db, inv.id)
+
+        self.write(finish)
         self.logline("Investigation terminée")
-        self.db.commit()
 
 
 def _person_parts(dg: dict) -> tuple[str, str]:
@@ -1719,179 +1792,6 @@ def _count(items) -> dict:
     return out
 
 
-RUNNING: set[str] = set()
-
-
-_SLOTS: dict[int, asyncio.Semaphore] = {}
-
-
-def _slots() -> asyncio.Semaphore:
-    """Limite le nombre d'investigations simultanées (une seule par défaut, pour tenir dans 512 Mo)."""
-    loop_id = id(asyncio.get_running_loop())
-    if loop_id not in _SLOTS:
-        _SLOTS[loop_id] = asyncio.Semaphore(max(1, get_settings().max_concurrent_investigations))
-    return _SLOTS[loop_id]
-
-
-async def run_investigation(investigation_id: str):
-    RUNNING.add(investigation_id)
-    try:
-        slots = _slots()
-        if slots.locked():
-            with SessionLocal() as db:
-                inv = db.get(Investigation, investigation_id)
-                if inv:
-                    inv.log = [*(inv.log or []), {"t": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                                  "level": "info", "msg": "En file d'attente : une autre investigation est en cours"}]
-                    db.commit()
-        async with slots:
-            if get_settings().worker_process:
-                await _run_in_subprocess(investigation_id)
-            else:
-                await _run(investigation_id)
-    finally:
-        RUNNING.discard(investigation_id)
-        gc.collect()
-
-
-_PROCS: dict = {}
-
-
-async def _run_in_subprocess(investigation_id: str):
-    """Exécute l'investigation dans un processus fils. Annulation (bouton Arrêter) : SIGTERM au fils,
-    qui conclut avec les données collectées. Fin anormale (ex. tué par manque de mémoire) : erreur claire,
-    l'API n'est pas affectée."""
-    import os
-    import sys
-    from pathlib import Path
-
-    env = {**os.environ, "MALLOC_ARENA_MAX": "2",
-           # le processus de l'API occupe ~100 Mo : le fils doit rester sous ~300 Mo sur une instance de 512 Mo
-           "MEMORY_SOFT_LIMIT_MB": os.environ.get("WORKER_MEMORY_SOFT_LIMIT_MB", "300")}
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", "app.worker", investigation_id, cwd=str(Path(__file__).resolve().parents[2]), env=env,
-    )
-    _PROCS[investigation_id] = proc
-    try:
-        try:
-            code = await proc.wait()
-        except asyncio.CancelledError:
-            if proc.returncode is None:
-                proc.terminate()
-                try:
-                    await asyncio.wait_for(proc.wait(), 30)
-                except asyncio.TimeoutError:
-                    proc.kill()
-                    await proc.wait()
-            raise
-    finally:
-        _PROCS.pop(investigation_id, None)
-    if code != 0:
-        with SessionLocal() as db:
-            inv = db.get(Investigation, investigation_id)
-            if inv and inv.status in ("running", "pending"):
-                last_mem = next((l.get("mem") for l in reversed(inv.log or []) if l.get("mem")), None)
-                if code in (-9, 137):
-                    msg = ("Investigation arrêtée par manque de mémoire"
-                           + (f" (dernière mesure : {last_mem} Mo)" if last_mem else "")
-                           + ". Le serveur reste disponible. Relancez-la avec une profondeur plus faible.")
-                else:
-                    msg = f"Le processus d'analyse s'est arrêté de façon inattendue (code {code}). Relancez l'investigation."
-                inv.status, inv.error, inv.finished_at = "error", msg, datetime.now(timezone.utc)
-                inv.log = [*(inv.log or []), {"t": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                              "level": "error", "msg": msg}]
-                db.commit()
-        log.error("Processus de l'investigation %s terminé avec le code %s", investigation_id, code)
-
-
-def finalize_partial(db: Session, inv: Investigation, reason: str) -> None:
-    """Conclut une investigation arrêtée : red flags et synthèse (sans réseau) sur les données déjà collectées."""
-    from .ai import build_context, deterministic_summary
-    from .redflags import detect_red_flags
-
-    now = datetime.now(timezone.utc)
-    try:
-        root = db.scalar(select(Entity).where(Entity.investigation_id == inv.id, Entity.is_root.is_(True)))
-        if root:
-            detect_red_flags(db, inv)
-            if root.kind == "person":
-                from .person import build_profile
-                root.data = {**(root.data or {}), "profil_personne": build_profile(db, inv, root)}
-            inv.summary = deterministic_summary(build_context(db, inv)) + f"\n\nRésultats PARTIELS : {reason}."
-            inv.summary_engine = "règles (résultats partiels)"
-            inv.status = "done"
-        else:
-            inv.status, inv.error = "stopped", reason
-    except Exception as exc:  # ne jamais laisser l'investigation bloquée « en cours »
-        db.rollback()
-        inv = db.get(Investigation, inv.id)
-        inv.status, inv.error = "stopped", f"{reason} ({exc})"
-    inv.finished_at = now
-    inv.log = [*(inv.log or []), {"t": now.isoformat(timespec="seconds"), "level": "warning", "msg": reason}]
-    db.commit()
-
-
-async def _run(investigation_id: str):
-    with SessionLocal() as db:
-        inv = db.get(Investigation, investigation_id)
-        if not inv:
-            return
-        investigator = Investigator(db, inv)
-        try:
-            await investigator.run()
-        except asyncio.CancelledError:
-            db.rollback()
-            inv = db.get(Investigation, investigation_id)
-            finalize_partial(db, inv, "Investigation arrêtée par l'utilisateur")
-        except Exception as exc:
-            db.rollback()
-            inv = db.get(Investigation, investigation_id)
-            inv.status = "error"
-            inv.error = str(exc)
-            inv.log = [*(inv.log or []), {"t": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                          "level": "error", "msg": f"Échec : {exc}"}]
-            log.error("Investigation %s en erreur : %s", investigation_id, traceback.format_exc())
-            db.commit()
-
-
-def launch(investigation_id: str):
-    """Lance l'investigation en tâche de fond dans la boucle d'événements courante."""
-    task = asyncio.create_task(run_investigation(investigation_id))
-    _TASKS.add(task)
-    _BY_ID[investigation_id] = task
-    task.add_done_callback(_TASKS.discard)
-    task.add_done_callback(lambda _t: _BY_ID.pop(investigation_id, None))
-
-
-async def stop(db: Session, inv: Investigation) -> None:
-    """Arrête une investigation : annule sa tâche (les données collectées sont conservées)."""
-    task = _BY_ID.get(inv.id)
-    if task and not task.done():
-        task.cancel()
-        try:
-            await asyncio.wait_for(asyncio.shield(task), 15)
-        except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
-            pass
-        db.expire_all()
-        return
-    if inv.status in ("running", "pending"):  # tâche perdue : on clôt directement
-        finalize_partial(db, inv, "Investigation arrêtée par l'utilisateur")
-
-
-_BY_ID: dict[str, asyncio.Task] = {}
-
-
-_TASKS: set = set()
-STALE_AFTER = 300  # secondes sans battement de cœur => tâche considérée comme perdue
-
-
-def current_version() -> str | None:
-    """Commit déployé (variable fournie par Render), pour distinguer déploiement et plantage."""
-    import os
-
-    return os.environ.get("RENDER_GIT_COMMIT") or os.environ.get("APP_VERSION")
-
-
 def rss_mb() -> int | None:
     """Mémoire résidente du processus (Linux), en Mo."""
     try:
@@ -1902,56 +1802,6 @@ def rss_mb() -> int | None:
     except OSError:
         return None
     return None
-
-
-def resume_interrupted() -> list[str]:
-    """Au démarrage du serveur : toute investigation restée « en cours » a été interrompue (redémarrage,
-    manque de mémoire, déploiement, mise en veille). Elle est passée en erreur, SANS relance automatique,
-    pour éviter une boucle de plantages ; l'utilisateur peut la relancer (le cache HTTP accélère la reprise)."""
-    with SessionLocal() as db:
-        stuck = db.scalars(select(Investigation).where(Investigation.status.in_(("running", "pending")))).all()
-        now = datetime.now(timezone.utc)
-        version = current_version()
-        relaunch = []
-        for inv in stuck:
-            started = any("Démarrage" in (l.get("msg") or "") for l in (inv.log or []))
-            if inv.status == "pending" and not started:
-                # Elle attendait son tour : elle n'est pour rien dans l'arrêt du serveur, on la relance
-                inv.log = [*(inv.log or []), {"t": now.isoformat(timespec="seconds"), "level": "warning",
-                                              "msg": "Serveur redémarré pendant l'attente : relance automatique"}]
-                relaunch.append(inv.id)
-                continue
-            inv.status = "error"
-            started = (inv.options or {}).get("_version")
-            if version and started and started != version:
-                inv.error = ("Investigation interrompue par le déploiement d'une nouvelle version de l'application "
-                             f"({started[:7]} → {version[:7]}). Relancez-la.")
-            else:
-                last_mem = next((l.get("mem") for l in reversed(inv.log or []) if l.get("mem")), None)
-                inv.error = ("Investigation interrompue par un redémarrage du serveur, probablement par manque de mémoire"
-                             + (f" (dernière mesure : {last_mem} Mo)" if last_mem else "")
-                             + ". Relancez-la, éventuellement avec une profondeur plus faible.")
-            inv.finished_at = now
-            inv.log = [*(inv.log or []), {"t": now.isoformat(timespec="seconds"), "level": "error", "msg": inv.error}]
-        db.commit()
-        if stuck:
-            log.warning("%d investigation(s) interrompue(s) au démarrage, %d relancée(s)", len(stuck), len(relaunch))
-    return relaunch
-
-
-def mark_if_stale(db: Session, inv: Investigation) -> None:
-    """Filet de sécurité : une investigation « en cours » sans tâche active ni progression récente passe en erreur."""
-    if inv.status not in ("running", "pending") or inv.id in RUNNING:
-        return
-    updated = inv.updated_at if inv.updated_at.tzinfo else inv.updated_at.replace(tzinfo=timezone.utc)
-    if (datetime.now(timezone.utc) - updated).total_seconds() < STALE_AFTER:
-        return
-    now = datetime.now(timezone.utc)
-    inv.status = "error"
-    inv.error = "Investigation interrompue (tâche perdue). Relancez-la, éventuellement avec une profondeur plus faible."
-    inv.finished_at = now
-    inv.log = [*(inv.log or []), {"t": now.isoformat(timespec="seconds"), "level": "error", "msg": inv.error}]
-    db.commit()
 
 
 async def read_one_document(inv_id: str, doc_id: str) -> None:
@@ -1974,8 +1824,6 @@ async def read_one_document(inv_id: str, doc_id: str) -> None:
             inv_.lectures[b.get("siren") or b.get("entity_id")] = b
         doc = {**(row.data or {}), "url": row.url, "kind": row.kind, "title": row.title}
         b = inv_.lecture_bucket(ent)
-        for k in ("documents", "operations", "a_verifier", "passages_a_verifier"):  # relecture : remplace l'ancienne
-            b[k] = [x for x in b.get(k) or [] if x.get("document_id") != row.id]
         b["non_lus"] = [x for x in b.get("non_lus") or [] if x.get("document_id") != row.id]
         try:
             reading, sid = await inv_.read_pdf_url(ent, doc)
@@ -1985,6 +1833,7 @@ async def read_one_document(inv_id: str, doc_id: str) -> None:
             inv_.logline(f"Lecture à la demande de « {row.title[:60]} » : {len(reading['operations'])} opération(s) lue(s), "
                          f"{len(reading['a_verifier'])} mention(s) à vérifier à la main")
         except Exception as exc:
+            inv_.checkpoint()  # session remise en état si la base a coupé la connexion
             row.data = {**(row.data or {}), "lecture": {"erreur": f"{type(exc).__name__}: {exc}"[:300]}}
         inv_.store_lectures(root)
         db.commit()

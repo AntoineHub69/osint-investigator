@@ -103,6 +103,12 @@ def legality_flags(fb, root: Entity | None, entities: list[Entity], relations: l
         if ev.category == "bodacc_collective" and ev.date:
             collective[ev.entity_id].append(ev)
     companies = [e for e in entities if e.kind == "company"]
+    by_id = {e.id: e for e in entities}
+    managers = defaultdict(list)
+    for r in relations:
+        who = by_id.get(r.source_id)
+        if r.kind == "dirigeant" and who is not None and who.kind == "person" and not _is_cac(r.role):
+            managers[r.target_id].append(who)
     for e in companies:
         rows, perimeter = comparable_rows(rows_by_entity.get(e.id, []))
         if perimeter != "social":  # comptes consolidés : capitaux propres du groupe, pas de la société
@@ -111,7 +117,7 @@ def legality_flags(fb, root: Entity | None, entities: list[Entity], relations: l
         accounts_consistency(fb, e)
         no_staff(fb, e, rows)
         closed_with_negative_equity(fb, e, rows, bool(collective.get(e.id)))
-        debit_accounts(fb, e)
+        debit_accounts(fb, e, managers.get(e.id, []))
         receivables_and_tax_debts(fb, e)
         address_and_management(fb, e, events_by_entity.get(e.id, []), collective.get(e.id, []))
         short_lived_profile(fb, e, rows, events_by_entity.get(e.id, []), collective.get(e.id, []))
@@ -356,12 +362,32 @@ def closed_with_negative_equity(fb, e: Entity, rows: list[Financial], in_procedu
            [last.source_id, *(e.source_ids or [])])
 
 
-def debit_accounts(fb, e: Entity):
+MONTANT = re.compile(r"\d[\d .]*(?:,\d{1,2})?\s*(?:€|k€|euros?\b|eur\b)")
+
+
+def named_debtor(extract: str, managers: list[Entity]) -> str | None:
+    """Dirigeant personne physique nommé dans un extrait qui donne aussi un montant : le compte débiteur est alors établi."""
+    text = normalize(extract)
+    if not MONTANT.search(text):
+        return None
+    for p in managers:
+        nom = normalize((p.data or {}).get("nom"))
+        prenom = (normalize((p.data or {}).get("prenoms")).split() or [""])[0]
+        if len(nom) >= 3 and len(prenom) >= 2 and re.search(rf"\b{re.escape(nom)}\b", text) and re.search(rf"\b{re.escape(prenom)}\b", text):
+            return p.label
+    return None
+
+
+def debit_accounts(fb, e: Entity, managers: list[Entity]):
     for a in (e.data or {}).get("audit_documents") or []:
         hits = (a.get("marqueurs") or {}).get("compte_courant_debiteur") or []
         if hits and a.get("texte_exploitable"):
-            fb.add("COMPTE_COURANT_DEBITEUR", "legalite", "high", 0.5,
+            # Interdit aux personnes physiques qui dirigent une SARL, une SA ou une SAS. Critique seulement si la page donne le
+            # montant et nomme un dirigeant ; une simple formule reste un indice.
+            debtor = next((d for h in hits if (d := named_debtor(h["extrait"], managers))), None) if form_of(e) in ("SARL", "SA", "SAS") else None
+            fb.add("COMPTE_COURANT_DEBITEUR", "legalite", "critical" if debtor else "high", 0.7 if debtor else 0.5,
                    f"{e.label} : compte courant débiteur ou avance à un dirigeant mentionné (comptes {a.get('date_cloture')})",
+                   (f"L'extrait donne un montant et nomme {debtor}, dirigeant personne physique. " if debtor else "") +
                    "La formulation a été relevée dans le texte des comptes déposés. L'extrait peut citer une clause ou une situation déjà soldée : lire la page.",
                    e, [{"exercice": a.get("date_cloture"), "page": h["page"], "extrait": h["extrait"], "url": a.get("url")} for h in hits[:4]],
                    [a.get("source_id")])

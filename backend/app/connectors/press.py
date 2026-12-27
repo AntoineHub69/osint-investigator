@@ -28,8 +28,6 @@ class GdeltPressConnector(Connector):
             "GET",
             BASE,
             params={"query": query, "mode": "artlist", "maxrecords": max_records, "format": "json", "sort": "datedesc"},
-            ttl=6 * 3600,
-            retries=3,
             validate=lambda r: r.text.lstrip().startswith("{") or not r.text.strip(),
         )
         payload = _safe_json(res)
@@ -87,7 +85,7 @@ class GoogleNewsConnector(Connector):
     async def search(self, query: str, max_records: int = 60) -> ConnectorResult:
         res = await request(
             "GET", GNEWS, params={"q": query, "hl": "fr", "gl": "FR", "ceid": "FR:fr"},
-            ttl=6 * 3600, retries=3, validate=lambda r: "<rss" in r.text[:500],
+            validate=lambda r: "<rss" in r.text[:500],
         )
         articles = parse_google_news(res.text)[:max_records]
         return ConnectorResult.from_http(self, res, articles, payload={"query": query, "count": len(articles)},

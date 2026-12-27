@@ -228,6 +228,7 @@ async def summarize_investigation(db: Session, inv: Investigation) -> tuple[str,
     base = deterministic_summary(ctx)
     if not llm_configured():
         return base, "règles"
+    db.commit()  # pas de transaction ouverte pendant l'appel au modèle
     try:
         text = await chat([
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -246,6 +247,7 @@ async def ask(db: Session, inv: Investigation, question: str) -> dict:
     if not llm_configured():
         return {"answer": None, "engine": "aucun",
                 "error": "Aucun modèle d'IA configuré. Renseignez LLM_BASE_URL (Ollama, Groq gratuit, OpenRouter…)."}
+    db.commit()  # pas de transaction ouverte pendant l'appel au modèle
     answer = await chat([
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": f"Contexte JSON :\n{json.dumps(ctx, ensure_ascii=False, default=str)[:24000]}\n\nQuestion : {question}"},

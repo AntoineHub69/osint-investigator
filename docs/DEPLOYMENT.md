@@ -55,7 +55,8 @@ Sans IA configurée, la plateforme reste entièrement fonctionnelle (synthèse e
 - **Limitation par IP** (variables de `osint-api`) : `RATE_INVESTIGATIONS_PER_HOUR` (15), `RATE_SEARCH_PER_MINUTE` (30), `RATE_AI_PER_HOUR` (20). `0` désactive une limite. L'IP réelle est transmise par le proxy du frontend (en-tête `x-osint-client-ip`), cru uniquement avec la clé `API_KEY` partagée.
 - **Mémoire** : `MAX_CONCURRENT_INVESTIGATIONS=1` (les suivantes attendent en file), `CONCURRENCY=2` requêtes parallèles par investigation, `MALLOC_ARENA_MAX=2` dans l'image.
 - **IA** : `GROQ_API_KEY` suffit (modèle `LLM_MODEL`, par défaut `llama-3.3-70b-versatile`) ; `LLM_BASE_URL`/`LLM_API_KEY` restent prioritaires si renseignés.
-- **Redémarrage** : une investigation interrompue est marquée « Erreur » et peut être relancée à la main.
+- **Redémarrage** : une investigation interrompue reprend seule là où elle s'était arrêtée (2 minutes d'attente au plus après un arrêt brutal).
+- **Base de données** : les migrations sont appliquées au démarrage. Elles ne suppriment aucune donnée.
 
 
 ## Comptes et mot de passe

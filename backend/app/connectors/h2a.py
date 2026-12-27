@@ -24,7 +24,6 @@ from .base import Connector, ConnectorResult
 
 H2A_BASE = "https://h2a-france.org"
 API = f"{H2A_BASE}/wp-json/wp/v2"
-DAY = 24 * 3600
 # Catégories WordPress (taxonomie « type_publication ») : formation restreinte, commission des sanctions, accords
 TAX_FORMATION_RESTREINTE, TAX_COMMISSION, TAX_ACCORD = 70, 118, 119
 DECISION_TAX = {TAX_FORMATION_RESTREINTE, TAX_COMMISSION, TAX_ACCORD}
@@ -195,7 +194,7 @@ class H2aSanctionsConnector(Connector):
     categories = ("sanctions",)
 
     async def _get(self, path: str, params: dict):
-        return await request("GET", f"{API}/{path}", params=params, ttl=DAY, retries=3,
+        return await request("GET", f"{API}/{path}", params=params,
                              headers={"Accept": "application/json"}, validate=_json_list)
 
     async def decisions(self) -> ConnectorResult:
