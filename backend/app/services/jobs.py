@@ -208,6 +208,7 @@ async def run_investigation(investigation_id: str) -> None:
 
 
 async def _execute(investigation_id: str) -> None:
+    from .doc_cache import purge as purge_documents
     from .http import purge_cache
 
     heartbeat = asyncio.create_task(_heartbeat(investigation_id, asyncio.current_task()))
@@ -224,6 +225,7 @@ async def _execute(investigation_id: str) -> None:
         gc.collect()
     try:
         await asyncio.to_thread(purge_cache)
+        await asyncio.to_thread(purge_documents)
     except Exception as exc:
         log.warning("Purge du cache impossible : %s", exc)
 

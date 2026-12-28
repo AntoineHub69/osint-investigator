@@ -6,6 +6,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
+from pathlib import Path
+
 import httpx
 import pytest
 import respx
@@ -240,13 +242,15 @@ def test_reports_are_rendered_one_at_a_time(monkeypatch):
         running.append(cmd)
         peak.append(len(running))
         time.sleep(0.05)
+        if cmd[2] == "app.services.pdf_parts":
+            Path(cmd[4]).write_bytes(b"%PDF")
         running.pop()
         return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     with ThreadPoolExecutor(3) as pool:
         list(pool.map(render_pdf_isolated, ["a", "b", "c"]))
-    assert peak == [1, 1, 1]
+    assert peak == [1] * 6  # lecture de la base puis mise en page, pour chacun
 
 
 # ------------------------------------------------------------------ actes : une ligne blanche au milieu d'une phrase

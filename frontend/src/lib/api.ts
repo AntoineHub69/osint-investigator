@@ -35,7 +35,8 @@ async function request(path: string, init: RequestInit): Promise<Response> {
   return res;
 }
 
-export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+/** Requête à l'API ; une réponse en erreur devient une exception portant le message destiné à l'utilisateur. */
+async function send(path: string, init: RequestInit = {}): Promise<Response> {
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(init.headers as any) };
   const key = apiKey();
   if (key) headers["X-API-Key"] = key;
@@ -53,8 +54,24 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
     } catch {}
     throw new Error(detail || `Erreur ${res.status}`);
   }
-  if (res.status === 204) return undefined as T;
-  return res.json();
+  return res;
+}
+
+export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await send(path, init);
+  return res.status === 204 ? (undefined as T) : res.json();
+}
+
+/** Télécharge un fichier préparé par l'API. Un refus (mémoire occupée…) s'affiche dans la page, pas dans un onglet vide. */
+export async function downloadFile(path: string): Promise<void> {
+  const res = await send(path);
+  const name = res.headers.get("content-disposition")?.match(/filename="?([^";]+)/)?.[1] || path.split("/").pop()!;
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export const fetcher = (path: string) => api(path);

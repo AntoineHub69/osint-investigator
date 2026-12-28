@@ -256,6 +256,25 @@ def eu_hits(entries: list[dict], companies: list[Entity], persons: list[Entity])
     return out
 
 
+async def amf_listings() -> dict[str, object]:
+    """Les deux listes de l'AMF, l'une après l'autre : réponse ou erreur de chacune. Site constaté en panne avec la
+    première : un seul essai pour la seconde."""
+    out, down = {}, False
+    for kind in ("sanction", "transaction"):
+        try:
+            out[kind] = res = await registry.amf.listing(kind, **({"retries": 1} if down else {}))
+            down = bool((res.payload or {}).get("copie_du"))
+        except Exception as exc:  # rendue à l'étape, qui la note au journal
+            out[kind], down = exc, True
+    return out
+
+
+async def _outcome(value):
+    if isinstance(value, Exception):
+        raise value
+    return value
+
+
 async def screen(inv_engine, root: Entity, max_persons: int = 40, max_companies: int = 60) -> dict:
     """Crible la racine, les sociétés et les personnes de l'investigation. Appelé par le moteur en fin de cascade.
     Enregistre le bilan par source dans racine.data["sanctions"] (voir SOURCES et AVERTISSEMENT)."""
@@ -270,9 +289,9 @@ async def screen(inv_engine, root: Entity, max_persons: int = 40, max_companies:
 
     # --- AMF
     amf_totals, amf_ok, amf_copy = 0, True, None
+    listings = await inv_engine.safe("AMF (sanctions et transactions)", inv_engine.ahead.take("amf", amf_listings), timeout=120) or {}
     for kind in ("sanction", "transaction"):
-        res = await inv_engine.safe(f"AMF ({kind}s)", registry.amf.listing(kind, **({} if amf_ok and not amf_copy else {"retries": 1})),
-                                    timeout=60)  # site déjà constaté en panne : un seul essai pour la seconde liste
+        res = await inv_engine.safe(f"AMF ({kind}s)", _outcome(listings.get(kind)))
         if not res:
             amf_ok = False
             continue

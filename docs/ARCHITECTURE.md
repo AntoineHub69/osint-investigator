@@ -31,6 +31,7 @@
 | `red_flags` | signal, gravité, confiance, justificatifs, sources |
 | `documents` | bibliothèque : annonces BODACC, presse, décisions, actes et comptes INPI |
 | `http_cache` | cache persistant des réponses (24 h par défaut, réglable par source), copies de secours |
+| `document_files`, `document_pages` | actes et comptes déjà lus : empreinte SHA-256 par adresse, texte et OCR page par page (compressés) |
 | `investigation_checkpoints` | point de reprise d'une investigation, effacé quand elle se termine |
 
 Le schéma est versionné par Alembic (`backend/app/migrations`) et mis à jour au démarrage (`init_db`), y compris sur une base
@@ -60,6 +61,20 @@ antérieure aux migrations. Nouvelle évolution : modifier `models.py`, puis ajo
 - **Reprise** (`services/resume.py`) : l'investigation est une suite d'étapes nommées. Chaque étape, chaque société et chaque acte
   lu sont enregistrés aussitôt ; la reprise repart de la première étape inachevée. Après `RESUME_MAX_ATTEMPTS` reprises sans
   avancée, l'investigation passe en erreur. Une étape facultative en échec est signalée et « Reprendre » ne refait qu'elle.
+
+- **Requêtes en avance** (`services/ahead.py`) : les listes de l'AMF et de la H2A, longues à obtenir et indépendantes de la cible, sont
+  demandées dès le départ et lues en fin de parcours. Seules les écritures en base restent séquentielles.
+
+## Lecture des documents et mémoire
+
+- **Cache des documents** (`services/doc_cache.py`, `services/page_store.py`) : la lecture brute est conservée page par page, pas son
+  interprétation. Une règle modifiée s'applique donc aux documents déjà lus, sans nouvel OCR. Une lecture coupée est complétée, pas
+  recommencée. Si la reconnaissance elle-même change (résolution, prétraitement), incrémenter `ENGINE` : tout est relu.
+- **Images** (`clean_scan` dans `services/ocr.py`) : points parasites retirés, fond éclairci, page redressée avant Tesseract.
+- **Rapport PDF** (`services/pdf_parts.py`) : mis en page partie par partie, puis assemblé et numéroté. Une partie commence à chaque
+  repère `<!-- partie -->` du modèle, toujours placé en début de page.
+- **Partage de la mémoire** (`services/memory.py`) : un seul document lu ou rapport mis en page à la fois, et un rapport ne démarre que
+  s'il tient dans `MEMORY_LIMIT_MB`. Au-delà de 45 secondes d'attente, l'utilisateur est invité à réessayer.
 
 ## Score de risque (`services/scoring.py`)
 

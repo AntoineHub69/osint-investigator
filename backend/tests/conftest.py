@@ -30,10 +30,10 @@ import pytest
 @pytest.fixture(autouse=True)
 def clean_state():
     """Chaque test part d'une base au schéma courant, d'une file vide et de sources sans pause."""
-    from sqlalchemy import update
+    from sqlalchemy import delete, update
 
     from app.db import SessionLocal, init_db
-    from app.models import Investigation
+    from app.models import DocumentFile, DocumentPages, Investigation
     from app.services import jobs, sources
 
     init_db()
@@ -41,6 +41,8 @@ def clean_state():
     jobs.RUNNING.clear()
     jobs._closing = False
     with SessionLocal() as db:
+        db.execute(delete(DocumentPages))
+        db.execute(delete(DocumentFile))
         db.execute(update(Investigation).where(Investigation.status.in_(("running", "pending"))).values(status="stopped"))
         db.commit()
 

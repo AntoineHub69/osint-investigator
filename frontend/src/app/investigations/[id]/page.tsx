@@ -4,7 +4,7 @@ import useSWR from "swr";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2, Square, GitCompare, Bell, Play } from "lucide-react";
-import { api, fetcher, API_URL, withKey, dateFr, REL_LABEL } from "@/lib/api";
+import { api, downloadFile, fetcher, dateFr, REL_LABEL } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
 import LeadsPanel from "@/components/LeadsPanel";
 import { useAction } from "@/lib/useAction";
@@ -59,6 +59,7 @@ function InvestigationPage({ id }: { id: string }) {
     dedupingInterval: 1000,
   });
   const { run, error: actionError, busy, clear } = useAction();
+  const { run: runPdf, error: pdfError, busy: pdfBusy, clear: clearPdf } = useAction();
   const done = inv?.status === "done";
   const key = (p: string) => (done ? `/api/investigations/${id}/${p}` : null);
   const { data: flags, mutate: mutateFlags } = useSWR<any[]>(key("redflags"), fetcher);
@@ -138,14 +139,14 @@ function InvestigationPage({ id }: { id: string }) {
           <Link className={`btn-ghost ${done ? "" : "pointer-events-none opacity-50"}`} href={`/comparer?a=${id}`}>
             <GitCompare className="h-4 w-4" /> Comparer
           </Link>
-          <a className={`btn-primary ${done ? "" : "pointer-events-none opacity-50"}`} href={withKey(`${API_URL}/api/investigations/${id}/report.pdf`)}>
-            <FileDown className="h-4 w-4" /> Rapport PDF
-          </a>
+          <button className="btn-primary" disabled={!done || pdfBusy} onClick={runPdf(() => downloadFile(`/api/investigations/${id}/report.pdf`))}>
+            <FileDown className="h-4 w-4" /> {pdfBusy ? "Préparation…" : "Rapport PDF"}
+          </button>
         </div>
       </header>
-      {actionError && (
+      {(actionError || pdfError) && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-          {actionError} <button className="ml-2 underline" onClick={clear}>Fermer</button>
+          {actionError || pdfError} <button className="ml-2 underline" onClick={() => { clear(); clearPdf(); }}>Fermer</button>
         </div>
       )}
 

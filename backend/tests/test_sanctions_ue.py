@@ -6,6 +6,7 @@ from app.connectors.base import ConnectorResult
 from app.connectors.eu_sanctions import parse_fsf
 from app.db import SessionLocal, init_db
 from app.models import Document, Entity, Investigation
+from app.services.ahead import Ahead
 from app.services import sanctions
 from app.services.sanctions import eu_hits
 
@@ -51,6 +52,7 @@ class FakeEngine:
     options = {"judicial": True}
 
     def __init__(self, db, inv, entities, entries):
+        self.ahead = Ahead()
         self.db, self.inv, self.entities, self.entries = db, inv, entities, entries
 
     async def safe(self, label, coro, timeout=60):
