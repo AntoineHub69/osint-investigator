@@ -9,6 +9,7 @@ import StatusBadge from "@/components/StatusBadge";
 import LeadsPanel from "@/components/LeadsPanel";
 import { useAction } from "@/lib/useAction";
 import NonDiffusible from "@/components/NonDiffusible";
+import GraphExplorer from "@/components/GraphExplorer";
 import GraphView from "@/components/GraphView";
 import FinancialPanel from "@/components/FinancialPanel";
 import SectorPanel from "@/components/SectorPanel";
@@ -34,7 +35,7 @@ const BODACC_LIB: Record<string, string> = {
 };
 
 const TABS = [
-  ["synthese", "Synthèse"], ["legalite", "Légalité"], ["redflags", "Red flags"], ["carto", "Cartographie"], ["finances", "Finances"],
+  ["synthese", "Synthèse"], ["legalite", "Légalité"], ["redflags", "Red flags"], ["graphe", "Graphe"], ["carto", "Cartographie"], ["finances", "Finances"],
   ["personnes", "Dirigeants"], ["societes", "Sociétés liées"], ["timeline", "Chronologie"],
   ["marches", "Marchés publics"], ["presse", "Presse et web"], ["sanctions", "Sanctions"], ["h2a", "Auditeurs (H2A)"], ["actes", "Actes"], ["historique", "Historique"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
 ] as const;
@@ -67,6 +68,7 @@ function InvestigationPage({ id }: { id: string }) {
   const { data: flags, mutate: mutateFlags } = useSWR<any[]>(key("redflags"), fetcher);
   const { data: legality, mutate: mutateLegality } = useSWR<any>(tab === "synthese" || tab === "legalite" ? key("legality") : null, fetcher);
   const { data: graph } = useSWR<any>(tab === "carto" || tab === "personnes" || tab === "societes" ? key("graph") : null, fetcher);
+  const { data: explore, error: exploreError } = useSWR<any>(tab === "graphe" ? key("graph/explore") : null, fetcher);
   const { data: fin, mutate: mutateFin } = useSWR<any>(tab === "finances" || tab === "synthese" ? key("financials") : null, fetcher);
   const { data: timeline } = useSWR<any[]>(tab === "timeline" ? key("timeline") : null, fetcher);
   const { data: docs, mutate: mutateDocs } = useSWR<any[]>(tab === "documents" || tab === "sanctions" ? key("documents") : null, fetcher,
@@ -270,6 +272,8 @@ function InvestigationPage({ id }: { id: string }) {
             </div>
           )}
 
+          {tab === "graphe" && (explore ? <GraphExplorer data={explore} invId={id} onOpenEntity={onSelect} />
+            : <p className={exploreError ? "text-sm text-red-700" : ""}>{exploreError ? `Graphe indisponible : ${exploreError.message}` : "Chargement du graphe…"}</p>)}
           {tab === "carto" && <div className="space-y-6">{graph ? <GraphView graph={graph} onSelect={onSelect} /> : <p>Chargement du graphe…</p>}<BridgesPanel ponts={root?.data?.ponts_dossiers} /></div>}
           {tab === "finances" && (
             <div className="space-y-6">

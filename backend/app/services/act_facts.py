@@ -63,6 +63,9 @@ ALERTS = [
     ("limitation_pouvoirs", "Pouvoirs du dirigeant limités par les statuts",
      r"(?:gerante?s?|president|directeur general)[^.;]{0,120}\bne (?:peut|peuvent|pourra|pourront)\b[^.;]{0,120}(?:sans|qu.avec|qu.apres)[^.;]{0,60}(?:autorisation|accord|decision)[^.;]{0,120}"),
     ("caution", "Caution ou garantie donnée", r"cautions? donnee[^.]{0,160}"),
+    ("loyer", "Loyer ou bail cité", r"[^.;]{0,120}\b(?:loyers?|bail commercial|location[- ]gerance|sous[- ]location)\b[^.;]{0,220}"),
+    ("convention", "Convention ou prestations avec une société liée",
+     r"[^.;]{0,120}\b(?:convention (?:de (?:tresorerie|prestations?|management|gestion|compte courant)|d.(?:animation|assistance))|management fees)\b[^.;]{0,220}"),
     ("demission_deces", "Décès d'un dirigeant mentionné", r"\bdecede(?:e)? le " + DATE),
 ]
 ALERTS = [(k, label, re.compile(r)) for k, label, r in ALERTS]

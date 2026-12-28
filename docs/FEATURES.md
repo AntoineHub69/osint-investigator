@@ -227,6 +227,18 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Synthèse structurée (`services/executive.py`) : faits, montages, qualifications possibles avec articles vérifiés, pistes manuelles. Un récit d'IA qui cite
   un article hors de la liste vérifiée est écarté.
 
+## Onglet « Graphe »
+
+`GET /investigations/{id}/graph/explore` (services/graph_view.py), en lecture seule et sans appel externe. L'onglet « Cartographie » est conservé.
+
+- Nœuds : société, personne physique, acte INPI lu, adresse de siège commune, marché public (un nœud par acheteur, 30 au plus). Taille selon le score de risque ou le chiffre d'affaires.
+- Liens : mandat, détention (avec la part), flux financier (marché, sous-traitance, prix d'une cession, loyer ou convention cités dans un acte lu), adresse, acte, homonyme potentiel, alerte.
+- Rouge : alerte moyenne à critique. Orange : alerte faible. `MULTI_MANDATS` porte sur un nombre et ne colore donc que la personne.
+- Filtres : profondeur 1 à 3, liens sains masqués, année, familles de liens, sous-réseau isolé autour d'un nœud.
+- Au clic, le panneau latéral donne la source, la date de consultation, la page et l'extrait de l'acte, et la preuve de chaque alerte.
+- Une date de lien non publiée est dite comme telle : le lien est seulement borné par la vie des sociétés.
+- Les ponts avec d'autres dossiers montrent la cible de ces dossiers et le chemin qui y mène.
+
 ## Index global et règles inter-dossiers
 
 - ✅ `index_nodes` et `index_links` : sociétés, personnes, adresses de siège, capital, bénéficiaires effectifs et commissaires aux comptes
