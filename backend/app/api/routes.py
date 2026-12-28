@@ -349,6 +349,14 @@ def graph(inv_id: str, db: Session = Depends(get_db)):
             "chains": extras["chains"], "domiciliations": extras["domiciliations"]}
 
 
+@router.get("/investigations/{inv_id}/graph/explore")
+def graph_explore(inv_id: str, db: Session = Depends(get_db)):
+    """Écosystème de la cible pour l'onglet Graphe : actes, marchés, flux, alertes et ponts, avec la source de chaque lien."""
+    from ..services.graph_view import explore
+
+    return explore(db, get_inv(db, inv_id))
+
+
 @router.get("/investigations/{inv_id}/entities/{entity_id}")
 def entity_detail(inv_id: str, entity_id: str, db: Session = Depends(get_db)):
     e = db.get(Entity, entity_id)
