@@ -118,15 +118,15 @@ def test_other_dossier_appears_with_its_own_source(db):  # noqa: F811
     db.commit()
     from app.main import app
 
-    with TestClient(app) as client:
-        g = client.get(f"/api/investigations/{a.inv.id}/graph/explore").json()
-        assert client.get("/api/investigations/inconnu/graph/explore").status_code == 404
-    # l'application réindexe au démarrage les dossiers laissés par les autres tests : seul celui-ci est contrôlé
-    other, = [n for n in g["nodes"] if n.get("dossier") == b.inv.id]
-    assert other["label"] == "CIBLE B" and other["score"] == b.inv.risk_score and g["autres_dossiers"] >= 1
+    # Sans « with » : le démarrage réindexerait les dossiers laissés par les autres tests, qui partagent ces personnes fictives
+    client = TestClient(app)
+    g = client.get(f"/api/investigations/{a.inv.id}/graph/explore").json()
+    assert client.get("/api/investigations/inconnu/graph/explore").status_code == 404
+    other, = [n for n in g["nodes"] if n.get("dossier")]
+    assert other["dossier"] == b.inv.id and other["label"] == "CIBLE B" and other["score"] == b.inv.risk_score and g["autres_dossiers"] == 1
     link, = [e for e in edges(g, "dirigeant") if e["target"] == other["id"]]
     assert link["dossier"] == b.inv.id and link["sources"][0]["url"].startswith("https://annuaire")
-    assert any(e["target"] == other["id"] for e in edges(g, "alerte"))  # le pont lui-même est signalé
+    assert [e["target"] for e in edges(g, "alerte")] == [other["id"]]  # le pont lui-même est signalé
 
 
 def test_empty_dossier(db):  # noqa: F811
