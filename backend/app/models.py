@@ -306,6 +306,7 @@ class Watch(Base):
     baseline: Mapped[dict] = mapped_column(JSONType, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # réussie ou non : une panne ne bloque pas la suite
     last_error: Mapped[str | None] = mapped_column(Text)
 
 
@@ -315,7 +316,7 @@ class Alert(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     watch_id: Mapped[str] = mapped_column(ForeignKey("watches.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    kind: Mapped[str] = mapped_column(String(30))  # dirigeants | procedure | radiation | etat | bodacc
+    kind: Mapped[str] = mapped_column(String(30))  # dirigeants | procedure | radiation | etat | bodacc | acte_inpi | comptes_inpi
     severity: Mapped[str] = mapped_column(String(10), default="medium")
     title: Mapped[str] = mapped_column(String(500))
     detail: Mapped[str | None] = mapped_column(Text)

@@ -59,6 +59,7 @@ def test_existing_database_is_upgraded_with_its_data(database):
         for col in NEW:
             c.execute(text(f"ALTER TABLE investigations DROP COLUMN {col}"))
         c.execute(text("ALTER TABLE http_cache DROP COLUMN size"))
+        c.execute(text("ALTER TABLE watches DROP COLUMN last_attempt_at"))
         c.execute(text("INSERT INTO investigations (id, title, query, status, depth, options, progress, log, created_at, updated_at) "
                        "VALUES ('a', 'Ancienne', 'q', 'done', 1, '{}', 100, '[]', '2026-01-01 00:00:00', '2026-01-01 00:00:00')"))
         c.execute(text("INSERT INTO http_cache (key, url, status_code, body, fetched_at) VALUES ('k', 'u', 200, 'abcd', '2026-01-01 00:00:00')"))

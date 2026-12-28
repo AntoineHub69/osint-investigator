@@ -74,6 +74,10 @@ async def startup():
     except Exception:
         logging.getLogger(__name__).exception("Index global des dossiers antérieurs non construit")
     jobs.startup()  # investigations en attente ou interrompues
+    if get_settings().watch_auto:
+        from .services import watch
+
+        watch.start_auto()
     if get_settings().referentials_autoload:
         from .services.referentials import schedule_refresh_if_stale
 
@@ -82,8 +86,9 @@ async def startup():
 
 @app.on_event("shutdown")
 async def shutdown():
-    from .services import jobs
+    from .services import jobs, watch
 
+    watch.stop_auto()
     await jobs.shutdown()
 
 

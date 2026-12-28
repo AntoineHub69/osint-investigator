@@ -197,8 +197,17 @@ def stats(db: Session = Depends(get_db)):
 
 
 @router.get("/compare")
-def compare_investigations(a: str, b: str, db: Session = Depends(get_db)):
-    from ..services.compare import compare
+def compare_investigations(a: str | None = None, b: str | None = None, ids: str | None = None, db: Session = Depends(get_db)):
+    """`ids` : 2 à 5 investigations séparées par des virgules, superposées. `a` et `b` : comparaison détaillée de deux réseaux."""
+    from ..services.compare import MAX_TARGETS, compare, compare_many
+
+    if ids:
+        wanted = [x for x in ids.split(",") if x]
+        if len(set(wanted)) != len(wanted) or not 2 <= len(wanted) <= MAX_TARGETS:
+            raise HTTPException(400, f"Choisissez de 2 à {MAX_TARGETS} investigations différentes")
+        return compare_many(db, [get_inv(db, x) for x in wanted])
+    if not (a and b):
+        raise HTTPException(422, "Paramètre ids, ou a et b, requis")
 
     if a == b:
         raise HTTPException(400, "Choisissez deux investigations différentes")

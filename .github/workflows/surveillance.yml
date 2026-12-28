@@ -17,9 +17,17 @@ jobs:
           API: ${{ secrets.OSINT_API_URL }}
           KEY: ${{ secrets.OSINT_API_KEY }}
         run: |
-          if [ -z "$API" ] || [ -z "$KEY" ]; then echo "Secrets OSINT_API_URL / OSINT_API_KEY absents : surveillance non configurée"; exit 0; fi
+          if [ -z "$API" ] || [ -z "$KEY" ]; then echo "::warning::Secrets OSINT_API_URL / OSINT_API_KEY absents : la surveillance ne se fait que lorsque l'application est ouverte"; exit 0; fi
           # réveil du service (jusqu'à ~1 min sur l'offre gratuite)
           for i in 1 2 3 4 5 6; do curl -fsS --max-time 60 "$API/api/health" && break || sleep 20; done
-          curl -fsS --max-time 600 -X POST -H "x-api-key: $KEY" "$API/api/watches/run"
+          # par lots de 4 minutes : une longue liste ou une coupure reprend là où elle s'est arrêtée
+          SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ); LEFT=1
+          for i in $(seq 1 30); do
+            OUT=$(curl -fsS --max-time 420 -X POST -H "x-api-key: $KEY" "$API/api/watches/run?depuis=$SINCE&budget=240") || { sleep 30; continue; }
+            echo "$OUT"
+            LEFT=$(echo "$OUT" | jq -r '.restantes // 0')
+            [ "$LEFT" = "0" ] && break
+          done
+          if [ "$LEFT" != "0" ]; then echo "::error::Surveillance incomplète, entreprises restantes : $LEFT"; exit 1; fi
           # Référentiels croisés avec les dirigeants (élus, représentants d'intérêts) : rechargés s'ils ont plus de 30 jours
           curl -fsS --max-time 60 -X POST -H "x-api-key: $KEY" "$API/api/referentiels/refresh" || true
