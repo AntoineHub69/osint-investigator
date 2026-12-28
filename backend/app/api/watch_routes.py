@@ -1,7 +1,8 @@
 """Surveillance : entreprises suivies, vérifications et alertes ; historique et journal des changements."""
 import re
+from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -21,6 +22,20 @@ class WatchCreate(BaseModel):
     investigation_id: str | None = None
 
 
+class WatchLines(BaseModel):
+    texte: str = Field(min_length=1, max_length=60_000)
+
+
+class WatchItem(BaseModel):
+    siren: str = Field(pattern=r"^\d{9}$")
+    label: str = Field(default="", max_length=300)
+
+
+class WatchImport(BaseModel):
+    entreprises: list[WatchItem] = Field(min_length=1, max_length=svc.MAX_IMPORT)
+    emails: str = Field(default="", max_length=500)
+
+
 class WatchUpdate(BaseModel):
     emails: str = Field(default="", max_length=500)
 
@@ -36,7 +51,8 @@ def _emails(v: str) -> str:
 def watch_out(w: Watch, unread: int = 0) -> dict:
     return {"id": w.id, "siren": w.siren, "label": w.label, "emails": w.emails, "investigation_id": w.investigation_id,
             "created_at": w.created_at, "last_checked_at": w.last_checked_at, "last_error": w.last_error,
-            "dirigeants": list((w.baseline or {}).get("dirigeants", {}).values()), "unread": unread}
+            "dirigeants": list((w.baseline or {}).get("dirigeants", {}).values()), "unread": unread,
+            "inpi": (w.baseline or {}).get("inpi"), "introuvable": (w.baseline or {}).get("trouvee") is False}
 
 
 def alert_out(a: Alert, label: str | None = None) -> dict:
@@ -61,6 +77,28 @@ async def create_watch(body: WatchCreate, db: Session = Depends(get_db)):
     return watch_out(w)
 
 
+@router.post("/watches/preview")
+async def preview_import(body: WatchLines, db: Session = Depends(get_db)):
+    """Reconnaît une liste de SIREN, SIRET ou noms, sans rien enregistrer."""
+    return await svc.resolve_lines(db, body.texte)
+
+
+@router.post("/watches/import", status_code=201)
+def import_watches(body: WatchImport, db: Session = Depends(get_db)):
+    """Ajoute les entreprises retenues. La première vérification, qui fixe leur référence, se fait par lots via /watches/run."""
+    emails = _emails(body.emails)
+    known = set(db.scalars(select(Watch.siren)))
+    added = 0
+    for x in body.entreprises:
+        if x.siren in known:
+            continue
+        known.add(x.siren)
+        db.add(Watch(siren=x.siren, label=x.label or x.siren, emails=emails))
+        added += 1
+    db.commit()
+    return {"ajoutees": added, "deja_suivies": len(body.entreprises) - added}
+
+
 @router.patch("/watches/{watch_id}")
 def update_watch(watch_id: str, body: WatchUpdate, db: Session = Depends(get_db)):
     w = db.get(Watch, watch_id) or _404()
@@ -78,9 +116,10 @@ def delete_watch(watch_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/watches/run")
-async def run_watches(db: Session = Depends(get_db)):
-    """Vérifie toutes les entreprises surveillées (appelé chaque jour par la tâche planifiée)."""
-    return await svc.run_all(db)
+async def run_watches(depuis: datetime | None = None, budget: int = Query(480, ge=1, le=540), nouvelles: bool = False, db: Session = Depends(get_db)):
+    """Vérifie les entreprises surveillées, par lots (appelé chaque jour par la tâche planifiée). Rappeler avec le `depuis` reçu
+    tant que `restantes` n'est pas nul. `nouvelles` : seulement celles qui n'ont jamais été vérifiées."""
+    return await svc.run_all(db, depuis if not nouvelles else datetime(1970, 1, 1, tzinfo=timezone.utc), budget)
 
 
 @router.post("/watches/{watch_id}/check")

@@ -73,6 +73,14 @@ def test_public_buyer_joins_two_companies(db):  # noqa: F811
     assert edges(g, "sous_traitance")[0]["debut"] == 2023
 
 
+def test_public_clients_of_the_auditor_are_left_out(db):  # noqa: F811
+    d = Dossier(db)
+    d.company(100, "CIBLE", root=True)
+    d.company(900, "CABINET AUDIT", decp={"marches": [CONTRACT]})
+    d.link(900, 100, "commissaire_aux_comptes", "Commissaire aux comptes titulaire")
+    assert not edges(explore(db, d.inv), "marche")
+
+
 def test_namesakes_only_when_births_do_not_settle_it(db):  # noqa: F811
     d = Dossier(db)
     d.company(100, "CIBLE", root=True)

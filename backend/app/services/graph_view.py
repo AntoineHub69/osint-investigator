@@ -87,6 +87,8 @@ class Names:
 
 
 class Builder:
+    max_buyers, max_acts = MAX_BUYERS, MAX_ACTS
+
     def __init__(self, db: Session, inv: Investigation):
         self.db, self.inv = db, inv
         self.ents = list(db.scalars(select(Entity).where(Entity.investigation_id == inv.id)))
@@ -172,7 +174,13 @@ class Builder:
         subs: dict[tuple, list] = defaultdict(list)
         names: dict[str, str] = {}
         known = ((self.root.data or {}).get("commande_publique") or {}).get("acheteurs") or {} if self.root else {}
+        kinds: dict[str, set] = defaultdict(set)
+        for r in self.rels:
+            kinds[r.source_id].add(r.kind)
+            kinds[r.target_id].add(r.kind)
         for c in self.ents:
+            if not c.is_root and kinds[c.id] == {"commissaire_aux_comptes"} and any(r.source_id == c.id for r in self.rels):
+                continue  # les clients publics d'un cabinet d'audit ne disent rien des sociétés qu'il contrôle
             d = (c.data or {}).get("decp") or {}
             for buyer, ms in contracts_by_buyer(c).items():
                 won[(c.id, buyer)] = ms
@@ -188,9 +196,9 @@ class Builder:
         for cid, buyer in (*won, *subs):
             shared[buyer].add(cid)
         keep = sorted(totals, key=lambda b: (-len(shared[b]), -totals[b], b))
-        if len(keep) > MAX_BUYERS:
-            self.cut.append(f"{len(keep) - MAX_BUYERS} acheteurs publics aux montants plus faibles ne sont pas affichés")
-        keep = set(keep[:MAX_BUYERS])
+        if len(keep) > self.max_buyers:
+            self.cut.append(f"{len(keep) - self.max_buyers} acheteurs publics aux montants plus faibles ne sont pas affichés")
+        keep = set(keep[:self.max_buyers])
         for b in keep:
             label = (known.get(b) or {}).get("nom") or names.get(b) or f"Acheteur public {b}"
             self.nodes[f"marche:{b}"] = {"id": f"marche:{b}", "kind": "market", "subtype": "market", "label": f"Marchés : {label}", "siren": b, "score": 0,
@@ -255,8 +263,8 @@ class Builder:
                             flows.append((owner, other.id, m["code"], f"{m['libelle']} (sens du paiement à vérifier)", None, None, m))
                 if not hits and not flows:
                     continue
-                if shown >= MAX_ACTS:
-                    self.cut.append(f"Seuls {MAX_ACTS} actes sont affichés")
+                if shown >= self.max_acts:
+                    self.cut.append(f"Seuls {self.max_acts} actes sont affichés")
                     return
                 shown += 1
                 nid, y = f"acte:{d.get('document_id') or shown}", _year(d.get("exercice") or d.get("date_document"))

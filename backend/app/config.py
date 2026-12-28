@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     # Référentiels croisés avec les dirigeants : élus (data.gouv.fr) et représentants d'intérêts (HATVP).
     # Chargés en base au démarrage s'ils sont vides ou anciens (plus de 30 jours), puis chaque mois.
     referentials_autoload: bool = True
+    # Surveillance : l'API vérifie elle-même les entreprises en retard quand elle est éveillée (en plus de la tâche GitHub)
+    watch_auto: bool = True
     # Conseillers municipaux sans fonction (environ 450 000 lignes) : désactivé par défaut pour ménager une base gratuite
     elus_all_municipal_councillors: bool = False
     # Lecture des actes et comptes numérisés (OCR Tesseract) : budget par investigation

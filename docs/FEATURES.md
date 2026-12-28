@@ -126,7 +126,11 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
   sans copie, la source est signalée « inaccessible » et l'investigation continue
 - ✅ Red flags `SANCTION_AMF`, `GEL_AVOIRS` et `SANCTION_UE`, documents « sanction » dans la bibliothèque
 
-## Comparaison de deux investigations
+## Comparaison de 2 à 5 investigations
+- ✅ `GET /api/compare?ids=a,b,c` : dirigeants, sociétés, adresses et commissaires aux comptes communs, avec la place de chacun dans
+  chaque réseau, tableau des points communs deux à deux et comptes côte à côte. La forme `?a=…&b=…` reste disponible
+- ✅ Flux financiers entre les sociétés comparées : sous-traitances et groupements déclarés, cessions, loyers et conventions cités dans
+  un acte lu. Acheteurs publics communs, sans les clients d'un commissaire aux comptes partagé
 - ✅ Page « Comparer » : sociétés communes (SIREN), personnes communes (nom + prénom + mois de naissance),
   homonymes possibles (date manquante d'un côté), adresses de siège communes
 - ✅ Pour chaque lien, chemin le plus court vers chacune des deux cibles (la « passerelle » entre les réseaux)
@@ -136,7 +140,11 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 ## Surveillance
 - ✅ Entreprises suivies (page « Surveillance », bouton « Surveiller » sur une investigation)
 - ✅ Alertes : changement de dirigeants (arrivées et départs), capital, siège, dénomination, comptes déposés, cessation, procédure collective, conciliation, radiation, nouvelle annonce BODACC
-- ✅ Vérification quotidienne par GitHub Actions (gratuit, compatible avec la mise en veille de Render) et à la demande
+- ✅ Import d'une liste de SIREN, SIRET ou noms (200 lignes) : un nom ambigu est à choisir, rien n'est ajouté sans validation
+- ✅ Nouvel acte ou nouveaux comptes à l'INPI, si le compte INPI est configuré. Une panne de l'INPI n'empêche pas le reste
+- ✅ Vérification quotidienne par GitHub Actions (gratuit, compatible avec la mise en veille de Render) et à la demande, par lots
+  qui reprennent après une coupure. L'API vérifie aussi d'elle-même les entreprises en retard de plus de 20 heures dès qu'elle est
+  éveillée (`WATCH_AUTO=false` pour l'arrêter)
 - 🟡 E-mails d'alerte : serveur SMTP à configurer (Brevo gratuit)
 
 
