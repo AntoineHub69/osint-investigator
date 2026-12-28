@@ -25,6 +25,12 @@
   .cover { height: 250mm; display: flex; flex-direction: column; justify-content: center; page-break-after: always; }
   .cover .kicker { text-transform: uppercase; letter-spacing: 2pt; color: #0d9488; font-size: 9pt; font-weight: bold; }
   .cover .meta { margin-top: 18pt; color: #475569; }
+  .gauge { display: flex; gap: 14pt; align-items: center; margin-top: 18pt; border: 1px solid #e2e8f0; padding: 8pt 10pt; }
+  .gauge .total { width: 95pt; color: #475569; font-size: 9pt; } .gauge .total b { font-size: 28pt; color: #0f172a; }
+  .gauge table { flex: none; width: 340pt; margin: 0; } .gauge td { border: none; padding: 2pt 4pt; } .gauge .bar { width: 45%; }
+  .gauge .bar div { background: #e2e8f0; height: 6pt; } .gauge .bar i { display: block; height: 6pt; background: #0f766e; }
+  .proof { margin: 2pt 0; padding-left: 12pt; color: #475569; overflow-wrap: anywhere; }
+  .factors { margin-top: 10pt; font-size: 9pt; } .factors ol { margin: 3pt 0 0; padding-left: 16pt; }
   .cover .warn { margin-top: 40pt; font-size: 8pt; color: #64748b; border-left: 3px solid #cbd5e1; padding-left: 8pt; }
   thead { display: table-header-group; } tr { page-break-inside: avoid; }
   table { width: 100%; border-collapse: collapse; margin: 6pt 0; font-size: 8.5pt; }
@@ -63,6 +69,14 @@
     Données collectées le {{ inv.finished_at.strftime('%d/%m/%Y %H:%M') if inv.finished_at else '?' }} UTC · rapport généré le {{ generated_at }}<br>
     {{ counts.companies }} sociétés · {{ counts.persons }} personnes · {{ counts.relations }} relations · {{ counts.sources }} appels sources tracés
   </div>
+  {% if score and score.dimensions %}
+  <div class="gauge">
+    <div class="total"><b>{{ score.score }}</b>/100<br><span>risque {{ score.niveau }}{{ ', incomplet' if score.incomplet }}</span></div>
+    <table>{% for d in score.dimensions %}<tr><td>{{ d.nom }}</td><td class="bar"><div><i class="n-{{ loop.index }}" style="width:{{ d.score }}%"></i></div></td><td class="num">{{ d.score }}</td></tr>{% endfor %}</table>
+  </div>
+  {% if score.facteurs %}<div class="factors"><b>Ce qui tire le score vers le haut</b>
+    <ol>{% for s in score.facteurs %}<li>{{ s.titre }} <span class="muted">({{ '%.1f'|format(s.points)|replace('.', ',') }} points)</span></li>{% endfor %}</ol></div>{% endif %}
+  {% endif %}
   <div class="warn">Ce rapport est établi exclusivement à partir de sources publiques et ouvertes, citées en annexe.
     Les signaux d'alerte sont des indices produits par des règles automatiques, pas des conclusions. Les mentions
     médiatiques ne valent pas décisions de justice. Les rapprochements de personnes reposent sur le nom, le prénom et le
@@ -80,11 +94,22 @@
   {% for s in problemes_sources %}{{ s.nom }} : {{ etat_source[s.statut] }}{% if s.copie_du %} du {{ s.copie_du[8:10] }}/{{ s.copie_du[5:7] }}/{{ s.copie_du[:4] }}{% endif %}{{ ' ; ' if not loop.last }}{% endfor %}.
   L'absence de signal sur ces sources ne vaut pas vérification.</div>{% endif %}
 <div class="summary">{{ inv.summary or 'Synthèse non disponible.' }}</div>
+{% if synthese.faits %}
+<h3>Faits marquants</h3>
+<ul>{% for x in synthese.faits %}<li>{{ x.texte }}</li>{% endfor %}</ul>
+<h3>Montages détectés</h3>
+{% if synthese.montages %}<ul>{% for m in synthese.montages %}<li><b>{{ m.nom }}</b> : {{ m.indices|map(attribute='texte')|join(' ; ') }}</li>{% endfor %}</ul>{% else %}<p>Rien de relevé.</p>{% endif %}
+<h3>Qualifications juridiques possibles</h3>
+{% if synthese.qualifications %}<ul>{% for q in synthese.qualifications %}<li><b>{{ q.nom }}</b>, à vérifier{% if q.textes %} ({% for t in q.textes %}<a href="{{ t.url }}">{{ t.ref }}</a> {{ t.texte }}{{ ' ; ' if not loop.last }}{% endfor %}){% endif %} : {{ q.indices|map(attribute='texte')|join(' ; ') }}</li>{% endfor %}</ul>
+<p class="small muted">{{ synthese.avertissement }}</p>{% else %}<p>Rien de relevé.</p>{% endif %}
+<h3>Pistes à mener à la main</h3>
+<ul>{% for x in synthese.pistes %}<li>{{ x.texte }} <span class="muted small">({{ x.motif }})</span></li>{% endfor %}</ul>
+{% endif %}
 <p class="muted small">Moteur de synthèse : {{ inv.summary_engine or 'n.c.' }}</p>
 {% if score and score.signaux %}
 <h3>Détail du score de risque</h3>
 <p class="muted small">Ordre de priorité pour l'examen du dossier, pas une probabilité de fraude. Chaque signal pèse selon sa gravité, sa confiance et sa
-  proximité avec la cible ; la somme des points est le score.{% if score.controles_interrompus %} Contrôles non effectués, données inexploitables : {{ score.controles_interrompus|join(', ') }}.{% endif %}{% if score.plafonne %} Score plafonné : aucun signal n'est critique ou élevé.{% endif %}</p>
+  proximité avec la cible. Un fait ancien et sans suite compte moins, des indices concordants sur une même période comptent plus ; la somme des points est le score.{% if score.controles_interrompus %} Contrôles non effectués, données inexploitables : {{ score.controles_interrompus|join(', ') }}.{% endif %}{% if score.plafonne %} Score plafonné : aucun signal n'est critique ou élevé.{% endif %}</p>
 <table><thead><tr><th>Signal</th><th>Gravité</th><th class="num">Confiance</th><th class="num">Points</th></tr></thead><tbody>
 {% for s in score.signaux[:15] %}<tr><td>{{ s.titre }}</td><td>{{ sev_label[s.gravite] }}</td><td class="num">{{ (s.confiance * 100)|round|int }} %</td><td class="num">{{ '%.1f'|format(s.points)|replace('.', ',') }}</td></tr>{% endfor %}
 {% if score.signaux|length > 15 %}<tr><td colspan="3">{{ score.signaux|length - 15 }} autres signaux</td><td class="num">{{ '%.1f'|format(score.signaux[15:]|sum(attribute='points'))|replace('.', ',') }}</td></tr>{% endif %}
@@ -162,8 +187,10 @@
   {% set lg = legal[f.id] %}
   {% if lg.a_verifier %}<div class="small"><b>À vérifier :</b> {{ lg.a_verifier }}</div>{% endif %}
   {% if lg.textes %}<div class="small"><b>Textes :</b> {% for t in lg.textes %}<a href="{{ t.url }}">{{ t.ref }}</a> {{ t.texte }}{% if not loop.last %} ; {% endif %}{% endfor %}</div>{% endif %}
-  {% if f.evidence %}<div class="small muted">Justificatifs :
-    {% for ev in f.evidence[:6] %}{% for k, v in ev.items() if v is not none %}{{ k }}: {{ v if v is not mapping else '…' }}{% if not loop.last %}, {% endif %}{% endfor %}{% if not loop.last %} | {% endif %}{% endfor %}
+  {% set pr = preuves[f.id] %}
+  {% if pr.elements %}<div class="small"><b>Preuves</b>
+    <ul class="proof">{% for x in pr.elements %}<li>{% if x.document %}{{ x.document }}{% if x.page %}, p. {{ x.page }}{% endif %}. {% endif %}{% if x.extrait %}« {{ x.extrait }} » {% endif %}{% for l in x.lignes %}{{ l[0] }} : {{ l[1] }}{{ ' ; ' if not loop.last }}{% endfor %}{% if x.url %} <a href="{{ x.url }}">source</a>{% endif %}{% if x.consulte_le %} <span class="muted">consultée le {{ fr(x.consulte_le[:10]) }}{% if x.consulte_le|length > 16 %} à {{ x.consulte_le[11:16] }} UTC{% endif %}</span>{% endif %}</li>{% endfor %}</ul>
+    {% if pr.total > pr.elements|length %}<span class="muted">{{ pr.total - pr.elements|length }} autre(s) élément(s) dans l'application.</span>{% endif %}
   </div>{% endif %}
 </div>
 {% endfor %}

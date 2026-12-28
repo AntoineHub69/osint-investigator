@@ -214,6 +214,19 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
   association dont un dirigeant dirige une société ; clause des statuts limitant les pouvoirs du dirigeant (onglet Actes)
 - ⏳ Suivi automatique des modifications de textes par l'API Légifrance (compte PISTE)
 
+## Score en quatre dimensions, preuves et synthèse exécutive
+
+- ✅ Sous-scores de 0 à 100 : pénal et fraude, gouvernance et mandats, santé financière et flux, conformité et sanctions. Le score global combine
+  tous les signaux ; il n'est pas la somme des quatre.
+- ✅ Indices concordants sur 24 mois : poids × 1,5 pour trois indices, × 1,2 pour deux indices datés (`scoring.CLUSTERS`).
+- ✅ Décote d'un fait ancien et sans suite (× 0,75 après 3 ans, 0,5 après 5 ans, 0,3 après 10 ans), jamais pour une société fermée, une sanction ou
+  une situation en cours. Une anomalie comptable n'est décotée que si des comptes plus récents sont connus.
+- ✅ Jauge et trois facteurs principaux dans l'application et en page 1 du PDF.
+- ✅ « Voir la preuve » sur chaque alerte (`GET /api/investigations/{id}/red-flags/{flag}/preuve`) : extrait, page, ligne de comptes ou annonce, adresse de la
+  source, date de consultation et empreinte SHA-256. Les preuves figurent aussi dans le PDF.
+- ✅ Synthèse structurée (`services/executive.py`) : faits, montages, qualifications possibles avec articles vérifiés, pistes manuelles. Un récit d'IA qui cite
+  un article hors de la liste vérifiée est écarté.
+
 ## Index global et règles inter-dossiers
 
 - ✅ `index_nodes` et `index_links` : sociétés, personnes, adresses de siège, capital, bénéficiaires effectifs et commissaires aux comptes

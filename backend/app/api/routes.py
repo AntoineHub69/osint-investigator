@@ -16,6 +16,7 @@ from ..services.http import HttpError
 from ..services.legal import control_grid, flag_legal
 from ..services.cross_rules import neighbours, refresh
 from ..services.global_index import remove
+from ..services import executive
 from ..services.redflags import RULES_DOC, detect_red_flags
 
 router = APIRouter(prefix="/api")
@@ -311,6 +312,7 @@ def get_investigation(inv_id: str, db: Session = Depends(get_db)):
     out = inv_out(inv, counts)
     out["log"] = inv.log
     out["risk_detail"] = inv.risk_detail
+    out["synthese"] = executive.build(flags, {e.id: e for e in ents}, inv.risk_detail) if inv.status == "done" else None
     out["sources_etat"] = source_policy.report(inv.sources_state)
     out["reprenable"] = jobs.resumable(db, inv)
     out["position"] = jobs.position(db, inv)
@@ -448,6 +450,17 @@ def legality_refresh(inv_id: str, db: Session = Depends(get_db)):
         raise HTTPException(409, "Investigation non terminée")
     detect_red_flags(db, inv)
     return legality(inv_id, db)
+
+
+@router.get("/investigations/{inv_id}/red-flags/{flag_id}/preuve")
+def red_flag_proof(inv_id: str, flag_id: str, db: Session = Depends(get_db)):
+    """Extrait, ligne de comptes ou annonce qui a déclenché le signal, avec l'adresse de la source et la date de consultation."""
+    from ..services.proof import Proofs
+
+    f = db.get(RedFlag, flag_id)
+    if not f or f.investigation_id != inv_id:
+        raise HTTPException(404, "Signal recalculé entre-temps : actualisez la page")
+    return Proofs(db, inv_id).of(f)
 
 
 @router.get("/investigations/{inv_id}/documents")

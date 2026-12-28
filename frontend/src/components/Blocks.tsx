@@ -2,6 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ExternalLink } from "lucide-react";
+import ProofButton from "@/components/ProofButton";
 import { SEVERITY, QUALIF, dateFr, api, apiFile } from "@/lib/api";
 
 const DOC_KIND: Record<string, string> = { mandat_public: "mandat électif", lobbying: "représentant d'intérêts" };
@@ -50,32 +51,11 @@ export function RedFlagCard({ f, invId }: { f: any; invId: string }) {
       <p className="mt-1 text-sm text-slate-700">{f.description}</p>
       {f.a_verifier && <p className="mt-1 text-sm text-slate-600"><span className="font-medium">À vérifier :</span> {f.a_verifier}</p>}
       <LegalRefs refs={f.textes} />
+      <ProofButton flag={f} invId={invId} />
       {f.entity_label && f.entity_id && (
-        <Link href={`/investigations/${invId}/entities/${f.entity_id}`} className="mt-1 inline-block text-xs text-teal-700 hover:underline">
+        <Link href={`/investigations/${invId}/entities/${f.entity_id}`} className="ml-3 mt-1 inline-block text-xs text-teal-700 hover:underline">
           Entité : {f.entity_label}
         </Link>
-      )}
-      {f.evidence?.length > 0 && (
-        <details className="mt-2 text-xs">
-          <summary className="cursor-pointer text-slate-500">Justificatifs ({f.evidence.length})</summary>
-          <ul className="mt-1 space-y-1">
-            {f.evidence.map((ev: any, i: number) => (
-              <li key={i} className="rounded bg-slate-50 p-2 font-mono text-[11px] text-slate-700">
-                {Object.entries(ev).map(([k, v]) => (
-                  <div key={k}>
-                    <span className="text-slate-400">{k} :</span>{" "}
-                    {typeof v === "string" && v.startsWith("http") ? (
-                      <a className="text-teal-700 underline" href={v} target="_blank" rel="noreferrer">{v}</a>
-                    ) : k === "dossier" || k === "dossier_lie" ? (
-                      <Link className="text-teal-700 underline" href={`/investigations/${v}`}>ouvrir l'autre dossier</Link>
-                    ) : typeof v === "object" ? JSON.stringify(v) : String(v)}
-                  </div>
-                ))}
-              </li>
-            ))}
-          </ul>
-          {f.rule && <p className="mt-1 text-slate-500">Règle : {f.rule}</p>}
-        </details>
       )}
     </div>
   );

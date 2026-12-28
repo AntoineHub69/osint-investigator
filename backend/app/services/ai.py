@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import Document, Entity, Financial, Investigation, RedFlag, Relation
+from . import executive
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +94,7 @@ def build_context(db: Session, inv: Investigation, max_items: int = 40) -> dict:
         ][:15],
         "decisions": [{"titre": d.title, "qualification": d.qualification} for d in docs if d.kind == "decision"][:10],
     }
+    ctx["synthese"] = executive.build(flags, by_id, inv.risk_detail)
     if root and root.kind == "person":
         prof = (root.data or {}).get("profil_personne") or {}
         ctx["entreprise"] = None
@@ -142,6 +144,8 @@ def person_summary(ctx: dict) -> str:
                      + ". Principaux : " + "; ".join(f["titre"] for f in flags[:4]) + ".")
     else:
         lines.append("Aucun signal d'alerte n'a été détecté par les règles automatiques sur les sources consultées.")
+    if (more := executive.plain(ctx.get("synthese") or executive.EMPTY)):
+        lines.append(more)
     lines.append("Synthèse générée automatiquement à partir des seules données collectées ; à valider par l'analyste.")
     return "\n\n".join(lines)
 
@@ -190,6 +194,8 @@ def deterministic_summary(ctx: dict) -> str:
         )
     else:
         lines.append("Aucun signal d'alerte n'a été détecté par les règles automatiques sur les sources consultées.")
+    if (more := executive.plain(ctx.get("synthese") or executive.EMPTY)):
+        lines.append(more)
     lines.append("Synthèse générée automatiquement à partir des seules données collectées ; à valider par l'analyste.")
     return "\n\n".join(lines)
 
@@ -225,6 +231,7 @@ def _eur(v) -> str:
 
 async def summarize_investigation(db: Session, inv: Investigation) -> tuple[str, str]:
     ctx = build_context(db, inv)
+    synthese = ctx["synthese"]
     base = deterministic_summary(ctx)
     if not llm_configured():
         return base, "règles"
@@ -232,10 +239,17 @@ async def summarize_investigation(db: Session, inv: Investigation) -> tuple[str,
     try:
         text = await chat([
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": "Rédige une synthèse exécutive (8 à 12 phrases) de cette investigation, puis 3 à 6 "
-             "pistes d'investigation prioritaires sous forme de liste. Contexte JSON :\n"
-             + json.dumps(ctx, ensure_ascii=False, default=str)[:24000]},
+            {"role": "user", "content": "Rédige la synthèse exécutive de cette investigation en texte simple, sans "
+             "Markdown, avec exactement ces quatre titres, chacun sur sa ligne : « Faits marquants », « Montages détectés », "
+             "« Qualifications juridiques possibles », « Pistes d'investigation ». Trois à cinq phrases par partie. Appuie-toi sur la clé "
+             "« synthese ». Ne cite que les articles qui y figurent, avec leur numéro exact, et écris toujours « infraction possible, à "
+             "vérifier », jamais « caractérisée ». Si une partie est vide, écris « Rien de relevé ». Contexte JSON :\n"
+             + json.dumps({"synthese": synthese, **ctx}, ensure_ascii=False, default=str)[:24000]},
         ])
+        invented = executive.articles(text) - executive.allowed(synthese)
+        if invented:
+            log.warning("Synthèse IA écartée, articles hors liste : %s", ", ".join(sorted(invented)))
+            return base, "règles (texte de l'IA écarté : articles de loi non vérifiés)"
         return text + "\n\n— Synthèse générée par IA (" + llm_model() + ") à partir des données collectées ; à valider.", f"ia:{llm_model()}"
     except Exception as exc:
         log.warning("LLM indisponible, repli sur la synthèse déterministe : %s", exc)

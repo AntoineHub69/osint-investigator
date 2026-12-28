@@ -7,6 +7,8 @@ export const LEVEL: Record<string, string> = {
   "modéré": "bg-amber-100 text-amber-800", faible: "bg-slate-100 text-slate-700",
 };
 
+const BAR: Record<string, string> = { critique: "bg-red-600", "élevé": "bg-orange-500", "modéré": "bg-amber-400", faible: "bg-slate-400" };
+
 /** Score global de l'investigation, avec les points apportés par chaque signal : leur somme est le score. */
 export default function ScorePanel({ detail, onOpen }: { detail: any; onOpen: () => void }) {
   const [all, setAll] = useState(false);
@@ -23,6 +25,29 @@ export default function ScorePanel({ detail, onOpen }: { detail: any; onOpen: ()
       <p className="mt-1 text-xs text-slate-500">
         Ordre de priorité pour l&apos;examen du dossier, pas une probabilité de fraude. Chaque signal pèse selon sa gravité, sa confiance et sa proximité avec la cible.
       </p>
+      {detail.dimensions && (
+        <div className="mt-3 grid gap-x-8 gap-y-2 sm:grid-cols-2">
+          {detail.dimensions.map((d: any) => (
+            <div key={d.id}>
+              <div className="flex justify-between text-sm"><span>{d.nom}</span><span className="tabular-nums text-slate-600">{d.score}/100</span></div>
+              <div className="h-2 rounded bg-slate-200" role="meter" aria-label={d.nom} aria-valuemin={0} aria-valuemax={100} aria-valuenow={d.score}>
+                <div className={`h-2 rounded ${BAR[d.niveau]}`} style={{ width: `${d.score}%` }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {detail.facteurs?.length > 0 && (
+        <div className="mt-3 text-sm">
+          <h3 className="font-medium">Ce qui tire le score vers le haut</h3>
+          <ol className="list-decimal pl-5 text-slate-700">
+            {detail.facteurs.map((s: any) => <li key={s.flag_id}>{s.titre} <span className="text-slate-500">({s.points.toLocaleString("fr-FR")} points)</span></li>)}
+          </ol>
+        </div>
+      )}
+      {detail.faisceaux?.map((c: any) => (
+        <p key={c.nom} className="mt-2 text-sm text-slate-700"><b>Indices concordants</b> (poids × {c.coefficient.toLocaleString("fr-FR")}) : {c.nom}.</p>
+      ))}
       {detail.incomplet && (
         <p className="mt-2 text-sm text-amber-800">
           Le score peut être sous-estimé : données manquantes pour {detail.sources_manquantes.join(", ")}.
@@ -43,9 +68,10 @@ export default function ScorePanel({ detail, onOpen }: { detail: any; onOpen: ()
                 <tr key={s.flag_id} className="hover:bg-slate-50">
                   <td className="td">
                     <button className="text-left hover:underline" onClick={onOpen}>{s.titre}</button>
-                    {(s.proximite < 1 || s.repetition > 0) && (
+                    {(s.proximite < 1 || s.repetition > 0 || s.anciennete < 1 || s.concordance > 1) && (
                       <div className="text-xs text-slate-500">
-                        {[s.proximite < 1 && `entité liée : compte pour ${Math.round(s.proximite * 100)} %`, s.repetition > 0 && "règle déjà relevée ailleurs : poids réduit"].filter(Boolean).join(" · ")}
+                        {[s.proximite < 1 && `entité liée : compte pour ${Math.round(s.proximite * 100)} %`, s.repetition > 0 && "règle déjà relevée ailleurs : poids réduit",
+                          s.anciennete < 1 && `fait ancien, sans suite connue : compte pour ${Math.round(s.anciennete * 100)} %`, s.concordance > 1 && "concorde avec d'autres indices : poids renforcé"].filter(Boolean).join(" · ")}
                       </div>
                     )}
                   </td>
