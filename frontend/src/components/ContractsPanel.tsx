@@ -75,8 +75,42 @@ export default function ContractsPanel({ data, invId }: { data: any; invId: stri
         </table>
       </section>
 
+      <Subcontracts societes={data.societes || []} />
+
       {withContracts.map((s: any) => <Company key={s.entity_id} s={s} invId={invId} />)}
     </div>
+  );
+}
+
+/** Actes de sous-traitance déclarés par les acheteurs depuis 2024. */
+function Subcontracts({ societes }: { societes: any[] }) {
+  const rows = societes.flatMap((s) => (s.sous_traitances || []).map((t: any) => ({ ...t, label: s.label })));
+  if (!rows.length) return null;
+  return (
+    <section className="space-y-3">
+      <h3 className="text-base font-semibold">Sous-traitance déclarée <span className="text-sm font-normal text-slate-500">· {rows.length} acte(s) depuis 2024, 50 au plus par société</span></h3>
+      <div className="card overflow-x-auto">
+        <table className="w-full">
+          <thead>
+            <tr><th className="th">Date</th><th className="th">Société</th><th className="th">Rôle</th><th className="th">Autre partie</th>
+              <th className="th">Acheteur</th><th className="th">Objet du marché</th><th className="th text-right">Montant</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((t, i) => (
+              <tr key={i} className="border-t border-slate-100 align-top">
+                <td className="td whitespace-nowrap text-sm">{dateFr(t.date)}</td>
+                <td className="td text-sm">{t.label}</td>
+                <td className="td text-sm">{t.role}</td>
+                <td className="td whitespace-nowrap text-sm">{t.autre_siren ? `SIREN ${t.autre_siren}` : "—"}</td>
+                <td className="td text-sm">{t.acheteur_nom || (t.acheteur_siren ? `SIREN ${t.acheteur_siren}` : "—")}</td>
+                <td className="td text-sm text-slate-700">{t.objet}</td>
+                <td className="td whitespace-nowrap text-right text-sm tabular-nums">{eur(t.montant)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 

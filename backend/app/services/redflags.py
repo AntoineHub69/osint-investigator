@@ -14,7 +14,9 @@ from sqlalchemy.orm import Session
 
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation
 from . import scoring, sources
+from .cross_rules import RULES_CROSS, cross_flags
 from .financial import comparable_rows
+from .global_index import index_dossier
 from .legal import CONTROLS_VERSION
 from .legality import RULES_LEGALITY, _is_cac, legality_flags
 from .normalize import TRANCHES_EFFECTIFS
@@ -75,6 +77,7 @@ RULES_DOC = {
     "DISTRIBUTION_SUPERIEURE_RESULTAT": "Sortie de capitaux propres (dividendes estimés) supérieure au bénéfice de l'exercice précédent, ou pendant des pertes.",
     "FINANCEMENT_ASSOCIES_ELEVE": "Emprunts et dettes financières divers (comptes courants d'associés notamment) supérieurs à 30 % du bilan.",
     **RULES_LEGALITY,
+    **RULES_CROSS,
 }
 
 
@@ -529,6 +532,8 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
         if ent.kind == "company" and (ent.is_root or (ent.data or {}).get("comptes_inpi")):
             fb.guard("comptes déposés", ent, audit_accounts, ent, relations, fins_by_entity.get(ent.id, []))
     fb.guard("légalité", root, legality_flags, root, entities, relations, events, fins, today)
+    index_dossier(db, inv, entities, relations, events)
+    cross_flags(fb, db, inv, entities, root)
     if root:
         fb.guard("pistes", root, leads_flags, db, inv, root)
 

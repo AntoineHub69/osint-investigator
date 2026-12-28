@@ -14,6 +14,8 @@ from ..models import ActCitation, Document, Entity, Event, Financial, Investigat
 from ..services import ai, financial, investigation as engine, jobs, sources as source_policy
 from ..services.http import HttpError
 from ..services.legal import control_grid, flag_legal
+from ..services.cross_rules import neighbours, refresh
+from ..services.global_index import remove
 from ..services.redflags import RULES_DOC, detect_red_flags
 
 router = APIRouter(prefix="/api")
@@ -281,10 +283,13 @@ async def delete_investigation(inv_id: str, db: Session = Depends(get_db)):
     if inv.status in ("running", "pending"):
         await jobs.stop(db, inv)
         inv = get_inv(db, inv_id)
+    near = neighbours(db, inv_id)
     for model in (RedFlag, Document, Event, Financial, Relation, Entity, SourceRecord, InvestigationCheckpoint):
         db.query(model).filter(model.investigation_id == inv_id).delete()
+    remove(db, inv_id)
     db.delete(inv)
     db.commit()
+    refresh(db, near)  # les dossiers voisins ne citent plus celui-ci
     return Response(status_code=204)
 
 
@@ -501,8 +506,8 @@ def public_contracts(inv_id: str, db: Session = Depends(get_db)):
                          "principaux_acheteurs": [{**b, "niveau": (buyers.get(b.get("siren")) or {}).get("niveau"),
                                                    "commune": (buyers.get(b.get("siren")) or {}).get("libelle_commune")}
                                                   for b in decp.get("principaux_acheteurs") or []][:15],
-                         "marches": decp.get("marches") or []})
-    codes = ("ELU_ACHETEUR_MARCHES", "ELU_MARCHES_PUBLICS", "LOBBY_MARCHES_PUBLICS")
+                         "marches": decp.get("marches") or [], "sous_traitances": decp.get("sous_traitances") or []})
+    codes = ("ELU_ACHETEUR_MARCHES", "ELU_MARCHES_PUBLICS", "ELU_LIE_ATTRIBUTAIRE", "LOBBY_MARCHES_PUBLICS")
     flags = [{**flag_out(f, ents.get(f.entity_id)), "entity_label": ents[f.entity_id].label if f.entity_id in ents else None}
              for f in db.scalars(select(RedFlag).where(RedFlag.investigation_id == inv.id, RedFlag.code.in_(codes)))]
     flags.sort(key=lambda f: (-SEV_ORDER.get(f["severity"], 0), -f["confidence"]))

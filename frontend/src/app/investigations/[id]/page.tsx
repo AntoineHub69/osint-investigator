@@ -18,6 +18,7 @@ import ContractsPanel from "@/components/ContractsPanel";
 import H2aPanel from "@/components/H2aPanel";
 import SanctionsPanel from "@/components/SanctionsPanel";
 import ActsPanel from "@/components/ActsPanel";
+import BridgesPanel from "@/components/BridgesPanel";
 import { ActCrossings } from "@/components/ActCitations";
 import ChangesPanel from "@/components/ChangesPanel";
 import LegalityPanel, { LegalitySummary } from "@/components/LegalityPanel";
@@ -199,6 +200,7 @@ function InvestigationPage({ id }: { id: string }) {
             <div className="grid gap-6 lg:grid-cols-3">
               <div className="lg:col-span-3"><ScorePanel detail={inv.risk_detail} onOpen={() => setTab("redflags")} /></div>
               <div className="lg:col-span-3"><LegalitySummary data={legality} onOpen={() => setTab("legalite")} /></div>
+              {root?.data?.ponts_dossiers?.length > 0 && <div className="lg:col-span-3"><BridgesPanel ponts={root.data.ponts_dossiers} /></div>}
               {isPerson && (
                 <div className="lg:col-span-3">
                   <PersonProfile profile={profile} invId={id} press={inv.options?.press !== false} />
@@ -266,7 +268,7 @@ function InvestigationPage({ id }: { id: string }) {
             </div>
           )}
 
-          {tab === "carto" && (graph ? <GraphView graph={graph} onSelect={onSelect} /> : <p>Chargement du graphe…</p>)}
+          {tab === "carto" && <div className="space-y-6">{graph ? <GraphView graph={graph} onSelect={onSelect} /> : <p>Chargement du graphe…</p>}<BridgesPanel ponts={root?.data?.ponts_dossiers} /></div>}
           {tab === "finances" && (
             <div className="space-y-6">
               <FinancialPanel analysis={fin?.analysis} />

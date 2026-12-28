@@ -55,6 +55,7 @@ async def api_key_guard(request: Request, call_next):
 @app.on_event("startup")
 async def startup():
     from .services import jobs
+    from .services.global_index import backfill
     from .services.redflags import backfill_scores
 
     init_db()
@@ -67,6 +68,11 @@ async def startup():
             backfill_scores(db)
     except Exception:
         logging.getLogger(__name__).exception("Score des investigations antérieures non calculé")
+    try:
+        with SessionLocal() as db:
+            backfill(db)
+    except Exception:
+        logging.getLogger(__name__).exception("Index global des dossiers antérieurs non construit")
     jobs.startup()  # investigations en attente ou interrompues
     if get_settings().referentials_autoload:
         from .services.referentials import schedule_refresh_if_stale

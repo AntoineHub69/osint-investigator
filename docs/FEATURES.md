@@ -213,3 +213,14 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
   procédure, profil de société éphémère, holding sans moyens, SCI à la même adresse, activité commerciale d'un commissaire aux comptes,
   association dont un dirigeant dirige une société ; clause des statuts limitant les pouvoirs du dirigeant (onglet Actes)
 - ⏳ Suivi automatique des modifications de textes par l'API Légifrance (compte PISTE)
+
+## Index global et règles inter-dossiers
+
+- ✅ `index_nodes` et `index_links` : sociétés, personnes, adresses de siège, capital, bénéficiaires effectifs et commissaires aux comptes
+  de tous les dossiers terminés, avec la source et la date de chaque lien. Les associés lus dans les actes (`act_citations`) s'y ajoutent.
+- ✅ Identité entre dossiers : SIREN, ou nom et mois de naissance. Une personne sans mois de naissance n'est jamais rapprochée.
+- ✅ 8 règles (`services/cross_rules.py`) : `PONT_ENTRE_DOSSIERS`, `SCI_LIEE_AUTRE_DOSSIER`, `PARTICIPATIONS_CIRCULAIRES`, `CARROUSEL_DIRIGEANT`,
+  `CARROUSEL_DOMICILIATION`, `ELU_LIE_ATTRIBUTAIRE`, `PERSONNE_ACTES_HORS_REGISTRE`, `CAC_INTERETS_COMMUNS`.
+- ✅ Un nouveau dossier met à jour les cinq dossiers terminés les plus proches ; supprimer un dossier l'efface de l'index.
+- ✅ Sous-traitance déclarée dans les DECP depuis 2024 (sous-traitant ou donneur d'ordre).
+- Limites : les loyers et factures ne sont pas publics ; l'expert-comptable ne figure dans aucun registre ouvert.

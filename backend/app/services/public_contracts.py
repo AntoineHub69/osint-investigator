@@ -61,6 +61,9 @@ async def collect(engine, root: Entity, max_companies: int = MAX_COMPANIES, max_
     for _, d, _ in rows:
         for b in d.get("principaux_acheteurs") or []:
             weight[b["siren"]] = weight.get(b["siren"], 0) + (b.get("total") or 0) + 1
+        for s in d.get("sous_traitances") or []:
+            if s.get("acheteur_siren"):
+                weight[s["acheteur_siren"]] = weight.get(s["acheteur_siren"], 0) + (s.get("montant") or 0)
     wanted = [s for s, _ in sorted(weight.items(), key=lambda kv: -kv[1]) if s and s.isdigit() and len(s) == 9][:max_buyers]
     bsem = asyncio.Semaphore(4)
 
@@ -80,7 +83,9 @@ async def collect(engine, root: Entity, max_companies: int = MAX_COMPANIES, max_
             m["acheteur_nom"] = m.get("acheteur_nom") or (buyers.get(m.get("acheteur_siren") or "") or {}).get("nom")
         for b in d.get("principaux_acheteurs") or []:
             b["nom"] = (buyers.get(b["siren"]) or {}).get("nom") or b.get("nom")
-        c.data = {**c.data, "decp": {**c.data["decp"], "marches": d.get("marches"), "principaux_acheteurs": d.get("principaux_acheteurs")}}
+        for s in d.get("sous_traitances") or []:
+            s["acheteur_nom"] = (buyers.get(s.get("acheteur_siren") or "") or {}).get("nom")
+        c.data = {**c.data, "decp": {**c.data["decp"], "sous_traitances": d.get("sous_traitances"), "marches": d.get("marches"), "principaux_acheteurs": d.get("principaux_acheteurs")}}
 
     summary = {
         "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
