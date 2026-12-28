@@ -51,7 +51,7 @@ def test_new_database_matches_the_models(database):
 def test_existing_database_is_upgraded_with_its_data(database):
     """Base telle que create_all l'a laissée en production : pas de table alembic_version, colonnes nouvelles absentes."""
     eng = engine_for(database)
-    old = [t for n, t in Base.metadata.tables.items() if n != "investigation_checkpoints"]
+    old = [t for n, t in Base.metadata.tables.items() if n not in ("investigation_checkpoints", "document_files", "document_pages")]
     Base.metadata.create_all(eng, tables=old)
     with eng.begin() as c:
         c.execute(text("DROP INDEX ix_investigations_queued_at"))

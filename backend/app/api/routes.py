@@ -634,12 +634,20 @@ async def analyze(body: AnalyzeBody):
 
 @router.get("/investigations/{inv_id}/report.pdf")
 def report_pdf(inv_id: str, db: Session = Depends(get_db)):
+    from ..services.memory import Busy
     from ..services.report import render_pdf, render_pdf_isolated
 
     inv = get_inv(db, inv_id)
     if inv.status != "done":
         raise HTTPException(409, "Le rapport est disponible une fois l'investigation terminée")
-    pdf = render_pdf_isolated(inv.id) if get_settings().worker_process else render_pdf(db, inv)
+    if get_settings().worker_process:
+        db.commit()  # aucune transaction ouverte pendant la mise en page
+        try:
+            pdf = render_pdf_isolated(inv_id)
+        except Busy as exc:
+            raise HTTPException(503, str(exc))
+    else:
+        pdf = render_pdf(db, inv)
     name = f"rapport-{inv.root_siren or inv.id[:8]}.pdf"
     return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 

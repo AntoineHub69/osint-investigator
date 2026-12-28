@@ -4,7 +4,7 @@ import datetime as dt
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import JSON, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -218,6 +218,32 @@ class HttpCache(Base):
     body: Mapped[str] = mapped_column(Text)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
     size: Mapped[int | None] = mapped_column(Integer)  # taille du corps, pour la purge
+
+
+class DocumentFile(Base):
+    """Adresse d'un acte ou de comptes déjà téléchargés, et empreinte de son contenu."""
+
+    __tablename__ = "document_files"
+
+    url: Mapped[str] = mapped_column(String(500), primary_key=True)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    size: Mapped[int] = mapped_column(Integer)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class DocumentPages(Base):
+    """Pages lues d'un document (texte et OCR, JSON compressé), communes à toutes les investigations."""
+
+    __tablename__ = "document_pages"
+
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    engine: Mapped[str] = mapped_column(String(20), primary_key=True)  # version de la lecture (services/page_store.py)
+    pages_total: Mapped[int] = mapped_column(Integer)
+    complete: Mapped[bool] = mapped_column()           # le PDF n'est plus nécessaire pour l'analyse des actes
+    complete_accounts: Mapped[bool] = mapped_column()  # ni pour celle des comptes
+    body: Mapped[bytes] = mapped_column(LargeBinary)
+    size: Mapped[int] = mapped_column(Integer)
+    used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
 
 
 class User(Base):

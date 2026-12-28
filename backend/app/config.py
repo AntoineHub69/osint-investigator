@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     max_concurrent_investigations: int = 1  # investigations exécutées en parallèle (les autres attendent)
     # Chaque investigation tourne dans un processus séparé : un manque de mémoire n'arrête qu'elle, jamais l'API
     worker_process: bool = True
+    memory_limit_mb: int = 512            # mémoire de l'instance : un rapport PDF attend s'il ne tient pas dans le reste (0 = illimitée)
     # Limitation d'usage par adresse IP (accès public) : 0 = désactivé
     rate_investigations_per_hour: int = 15
     rate_search_per_minute: int = 30
@@ -83,6 +84,7 @@ class Settings(BaseSettings):
     # Lecture des actes et comptes numérisés (OCR Tesseract) : budget par investigation
     ocr_enabled: bool = True
     ocr_budget_min: int = 15          # durée maximale cumulée de lecture des PDF par investigation
+    document_cache_max_mb: int = 80   # texte des actes et comptes déjà lus, conservé en base (compressé)
     ocr_max_pages: int = 40           # pages numérisées lues par document
     ocr_docs_per_company: int = 6     # actes lus par société (les plus récents touchant au capital)
     ocr_mandate_docs: int = 2         # actes lus en plus sur les mandats et les rapports du commissaire aux apports

@@ -63,7 +63,8 @@ def test_no_transaction_open_while_reading_acts(engine, monkeypatch):
 
     async def download(url, path, **kw):
         seen.append(engine.db.in_transaction())
-        return 10
+        Path(path).write_bytes(b"%PDF-1.4")
+        return 8
 
     def ocr(*args, **kw):
         seen.append(engine.db.in_transaction())

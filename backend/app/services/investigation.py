@@ -29,6 +29,7 @@ from ..db import SessionLocal
 from ..models import (
     Document, Entity, Event, Financial, Investigation, InvestigationCheckpoint, RedFlag, Relation, SourceRecord,
 )
+from .ahead import Ahead
 from .http import HttpError
 from .normalize import (
     TRANCHES_EFFECTIFS, address_signature, clean, is_masked, to_float, company_key, parse_bodacc_person, person_key, person_label, split_prenoms,
@@ -82,6 +83,7 @@ class Investigator(Transactions, Resumable):
         self.ocr_budget_hit = False
         # Historique : annonces BODACC réduites aux champs comparés, par SIREN, avec l'étendue de la lecture
         self.history_bodacc: dict[str, tuple[list[dict], str]] = {}
+        self.ahead = Ahead()
         self.init_resume()
 
     # ------------------------------------------------------------------ utilitaires
@@ -850,11 +852,8 @@ class Investigator(Transactions, Resumable):
         """Télécharge les derniers comptes publics déposés (PDF), en extrait le texte (sans OCR) et
         y recherche le rapport du commissaire aux comptes, l'opinion émise, les mentions de dons…
         Un fichier à la fois, supprimé aussitôt analysé (mémoire limitée)."""
-        import hashlib
-        import os
-        import tempfile
-
         from .accounts_audit import extract_pdf_isolated
+        from .doc_cache import deposit
 
         comptes = [d for d in documents if d["kind"] == "comptes" and not d.get("confidentiel")]
         comptes.sort(key=lambda d: d.get("date_cloture") or d.get("date") or "", reverse=True)
@@ -863,25 +862,18 @@ class Investigator(Transactions, Resumable):
         for doc in comptes[:limit]:
             if doc["url"] in read:
                 continue
-            fd, path = tempfile.mkstemp(suffix=".pdf")
-            os.close(fd)
             try:
                 self.checkpoint()
-                size = await registry.inpi.download_pdf(doc["url"], path)
-                with open(path, "rb") as f:
-                    sha = hashlib.file_digest(f, "sha256").hexdigest()
-                result = await asyncio.to_thread(extract_pdf_isolated, path)
-                result = await self.ocr_if_scanned(root, doc, path, sha, result)
+                async with deposit(doc["url"], accounts=True) as dep:
+                    result = await asyncio.to_thread(extract_pdf_isolated, dep.path)
+                    result = await self.ocr_if_scanned(root, doc, dep, result)
             except Exception as exc:
                 self.logline(f"Comptes clos le {doc.get('date_cloture')} : analyse impossible ({type(exc).__name__})", "warning")
                 continue
-            finally:
-                if os.path.exists(path):
-                    os.unlink(path)
             sid = self.record(ConnectorResult(
                 connector="inpi_rne", source_name="INPI – RNE (comptes déposés, PDF)", url=doc["url"],
-                public_url=f"https://data.inpi.fr/entreprises/{root.siren}", status_code=200, sha256=sha, data=None,
-                payload={"date_cloture": doc.get("date_cloture"), "taille_octets": size,
+                public_url=f"https://data.inpi.fr/entreprises/{root.siren}", status_code=200, sha256=dep.sha256, data=None,
+                fetched_at=dep.fetched_at, payload={"date_cloture": doc.get("date_cloture"), "taille_octets": dep.size,
                          "pages": result["pages_total"], "texte_exploitable": result["texte_exploitable"]},
             ))
             audits.append({"date_cloture": doc.get("date_cloture"), "date_depot": doc.get("date"), "url": doc["url"],
@@ -971,29 +963,19 @@ class Investigator(Transactions, Resumable):
             self.write(keep)  # une coupure ne fait relire aucun document
 
     async def read_pdf_url(self, ent: Entity, doc: dict) -> tuple[dict, str]:
-        import hashlib
-        import os
-        import tempfile
-
+        from .doc_cache import deposit
         from .ocr import read_document_isolated
 
         siren, max_pages = ent.siren, self.settings.ocr_max_pages if self.ocr_ok() else 0
         self.checkpoint()  # téléchargement et OCR durent plusieurs minutes : aucune transaction ouverte pendant ce temps
-        fd, path = tempfile.mkstemp(suffix=".pdf")
-        os.close(fd)
-        try:
-            size = await registry.inpi.download_pdf(doc["url"], path)
-            with open(path, "rb") as f:
-                sha = hashlib.file_digest(f, "sha256").hexdigest()
-            reading = await asyncio.to_thread(read_document_isolated, path, siren, max_pages, timeout=self.read_timeout())
-        finally:
-            if os.path.exists(path):
-                os.unlink(path)
+        async with deposit(doc["url"]) as dep:
+            reading = await asyncio.to_thread(read_document_isolated, dep.path, siren, max_pages, timeout=self.read_timeout())
+        reading["deja_lu"] = dep.cached
         reading.pop("_pages_sures", None)
         result = ConnectorResult(
             connector="inpi_rne", source_name="INPI – RNE (acte déposé, PDF)", url=doc["url"],
-            public_url=f"https://data.inpi.fr/entreprises/{siren}", status_code=200, sha256=sha, data=None,
-            payload={"titre": doc.get("title"), "date": doc.get("date"), "taille_octets": size,
+            public_url=f"https://data.inpi.fr/entreprises/{siren}", status_code=200, sha256=dep.sha256, data=None,
+            fetched_at=dep.fetched_at, payload={"titre": doc.get("title"), "date": doc.get("date"), "taille_octets": dep.size,
                      **{k: reading.get(k) for k in ("pages_total", "pages_texte", "pages_ocr", "lignes_incertaines")}})
         return reading, self.write(lambda: self.record(result))
 
@@ -1001,6 +983,7 @@ class Investigator(Transactions, Resumable):
         """Lit les actes les plus récents touchant au capital (cessions, apports, augmentations, statuts, PV) :
         texte natif ou OCR, montants contre titres, et passages manuscrits à vérifier à la main."""
         from .accounts_audit import _norm
+        from .doc_cache import fully_read
 
         actes = [d for d in documents if d.get("kind") == "acte"
                  and self.ACT_TYPES.search(_norm(" ".join([d.get("title") or "", *[t or "" for t in d.get("types") or []]])))]
@@ -1020,7 +1003,7 @@ class Investigator(Transactions, Resumable):
         for doc in actes[:limit] + extra[:self.settings.ocr_mandate_docs]:
             if doc.get("url") in read:  # lu avant une coupure
                 continue
-            if not self.ocr_ok() and self.ocr_budget_hit:
+            if not self.ocr_ok() and self.ocr_budget_hit and not fully_read(doc["url"]):
                 b.setdefault("non_lus", []).append({"document": doc.get("title"), "date": doc.get("date"),
                                                     "document_id": self.doc_row(ent, doc, list_sid).id})
                 continue
@@ -1031,25 +1014,26 @@ class Investigator(Transactions, Resumable):
                 continue
             self.add_reading(ent, doc, reading, sid)
             self.logline(f"Acte « {(doc.get('title') or '')[:60]} » ({ent.label}) : {reading['pages_total']} page(s), "
-                         f"{reading['pages_ocr']} lue(s) par OCR, {len(reading['operations'])} opération(s) lue(s), "
+                         f"{reading['pages_ocr']} lue(s) par OCR{' (déjà lu, repris du cache)' if reading.get('deja_lu') else ''}, {len(reading['operations'])} opération(s) lue(s), "
                          f"{len(reading['a_verifier'])} mention(s) et {len(reading['passages_a_verifier'])} page(s) à vérifier à la main")
             gc.collect()
         self.db.flush()
 
-    async def ocr_if_scanned(self, ent: Entity, doc: dict, path: str, sha: str, result: dict) -> dict:
+    async def ocr_if_scanned(self, ent: Entity, doc: dict, dep, result: dict) -> dict:
         """Comptes numérisés : OCR, puis analyse (CAC, participations…) sur les seules lignes sûres.
         Les mentions manuscrites ou incertaines vont dans la lecture « à vérifier à la main »."""
         from .accounts_audit import analyze_pdf_text
+        from .doc_cache import fully_read
         from .ocr import read_document_isolated
 
         native = bool(result.get("texte_exploitable"))
-        if not native and not self.ocr_ok():
+        if not native and not self.ocr_ok() and not fully_read(doc["url"]):
             return result
         siren = ent.siren
         self.checkpoint()
         # Texte natif : pas d'OCR, seuls les faits (filiales, mandats déclarés, cautions) sont relevés
         try:
-            reading = await asyncio.to_thread(read_document_isolated, path, siren, 0 if native else self.settings.ocr_max_pages,
+            reading = await asyncio.to_thread(read_document_isolated, dep.path, siren, 0 if native else self.settings.ocr_max_pages,
                                               timeout=120 if native else self.read_timeout())
         except Exception as exc:
             if not native:
@@ -1060,8 +1044,8 @@ class Investigator(Transactions, Resumable):
         sure = reading.pop("_pages_sures", [])
         sid = self.record(ConnectorResult(
             connector="inpi_rne", source_name="INPI – RNE (comptes déposés, PDF)" if native else "INPI – RNE (comptes déposés, PDF lu par OCR)", url=doc["url"],
-            public_url=f"https://data.inpi.fr/entreprises/{ent.siren}", status_code=200, sha256=sha, data=None,
-            payload={"date_cloture": doc.get("date_cloture"), **{k: reading.get(k) for k in ("pages_total", "pages_ocr", "lignes_incertaines")}}))
+            public_url=f"https://data.inpi.fr/entreprises/{ent.siren}", status_code=200, sha256=dep.sha256, data=None,
+            fetched_at=dep.fetched_at, payload={"date_cloture": doc.get("date_cloture"), **{k: reading.get(k) for k in ("pages_total", "pages_ocr", "lignes_incertaines")}}))
         self.add_reading(ent, doc, reading, sid)
         if native:
             return result
@@ -1222,6 +1206,7 @@ class Investigator(Transactions, Resumable):
                                      f"{len(persons) - i} personne(s) non recherchés", "warning")
                         break
                     chunk = persons[i:i + self.batch]
+                    self.checkpoint()
                     results = await asyncio.gather(*(limited(self.fetch_person(p)) for p in chunk))
                     for p, res in zip(chunk, results):
                         self.apply_person(p, level, res)
@@ -1259,6 +1244,7 @@ class Investigator(Transactions, Resumable):
                     return None
                 return s_, d_, await self.fetch_company(s_, d_)
 
+            self.checkpoint()  # les liens viennent d'être relus : aucune transaction ouverte pendant les collectes
             # File glissante : une société lente ne bloque plus les autres
             pending = [asyncio.ensure_future(limited(develop(s_, d_))) for s_, d_ in next_items]
             try:
@@ -1339,16 +1325,13 @@ class Investigator(Transactions, Resumable):
         """Lit les derniers comptes déposés (PDF, INPI) de chaque société et relève les filiales et participations
         citées. Un SIREN cité, ou un nom identique à une société du registre, devient un lien « participation »."""
         from .accounts_audit import extract_pdf_isolated
+        from .doc_cache import deposit
 
         report = []
         if not registry.inpi.is_configured():
             self.logline("Participations : identifiants INPI non configurés, comptes déposés non lus "
                          "(INPI_USERNAME et INPI_PASSWORD, compte gratuit sur data.inpi.fr)", "warning")
             return [{"statut": "inpi_non_configure"}]
-        import hashlib
-        import os
-        import tempfile
-
         for ent in companies[:max_companies]:
             item = {"entity_id": ent.id, "siren": ent.siren, "societe": ent.label}
             report.append(item)
@@ -1371,26 +1354,19 @@ class Investigator(Transactions, Resumable):
                 continue
             doc = public[0]
             item["exercice"] = doc.get("date_cloture")
-            fd, path = tempfile.mkstemp(suffix=".pdf")
-            os.close(fd)
             try:
                 self.checkpoint()
-                await registry.inpi.download_pdf(doc["url"], path)
-                with open(path, "rb") as f:
-                    sha = hashlib.file_digest(f, "sha256").hexdigest()
-                result = await asyncio.to_thread(extract_pdf_isolated, path)
-                result = await self.ocr_if_scanned(ent, doc, path, sha, result)
+                async with deposit(doc["url"], accounts=True) as dep:
+                    result = await asyncio.to_thread(extract_pdf_isolated, dep.path)
+                    result = await self.ocr_if_scanned(ent, doc, dep, result)
             except Exception as exc:
                 item["statut"] = "illisible"
                 self.logline(f"Participations {ent.label} : comptes illisibles ({type(exc).__name__})", "warning")
                 continue
-            finally:
-                if os.path.exists(path):
-                    os.unlink(path)
             psid = self.record(ConnectorResult(
                 connector="inpi_rne", source_name="INPI – RNE (comptes déposés, PDF)", url=doc["url"],
-                public_url=f"https://data.inpi.fr/entreprises/{ent.siren}", status_code=200, sha256=sha, data=None,
-                payload={"date_cloture": doc.get("date_cloture"), "participations": result.get("participations")}))
+                public_url=f"https://data.inpi.fr/entreprises/{ent.siren}", status_code=200, sha256=dep.sha256, data=None,
+                fetched_at=dep.fetched_at, payload={"date_cloture": doc.get("date_cloture"), "participations": result.get("participations")}))
             if not result.get("texte_exploitable"):
                 item["statut"] = "scanne"  # document numérisé : texte non lisible sans OCR
                 continue
@@ -1513,8 +1489,8 @@ class Investigator(Transactions, Resumable):
             self.cross_acts(root)
 
         await self.step("participations", "Comptes et actes de ses sociétés", participations)
-        await self.common_checks(root)
-        await self.step("marches", "Marchés publics", lambda: self.public_contracts(root))
+        await self.public_life(root)
+        await self.screening(root)
         await self.step("presse", "Presse", lambda: self.press_and_judicial(root))
         await self.conclude(root, lambda: {"profil_personne": build_profile(self.db, self.inv, root)})
 
@@ -1604,6 +1580,8 @@ class Investigator(Transactions, Resumable):
 
     # ------------------------------------------------------------------ orchestration
     async def run(self):
+        from .sanctions import amf_listings
+
         inv = self.inv
         inv.status, inv.error, inv.finished_at = "running", None, None
         self.active = True
@@ -1619,10 +1597,18 @@ class Investigator(Transactions, Resumable):
                 self.db.execute(delete(model).where(model.investigation_id == inv.id))
             self.db.commit()
             self.logline(f"Démarrage de l'investigation « {inv.query} » (profondeur {self.max_depth})")
-        if self.options.get("mode") == "person":
-            await self.run_person()
-        else:
-            await self.run_company()
+        # Listes officielles longues à obtenir et indépendantes de la cible : demandées dès le départ, lues en fin de parcours
+        if "sanctions" not in self.done_steps:
+            self.ahead.start("amf", amf_listings)
+        if "h2a" not in self.done_steps:
+            self.ahead.start("h2a", registry.h2a.decisions)
+        try:
+            if self.options.get("mode") == "person":
+                await self.run_person()
+            else:
+                await self.run_company()
+        finally:
+            await self.ahead.close()
 
     async def run_company(self):
         await self.step("identite", "Identité de l'entreprise", self.identify, 15, required=True)
@@ -1641,10 +1627,10 @@ class Investigator(Transactions, Resumable):
                         lambda: self.safe("Remontée des holdings", self.climb_holdings([root]), timeout=STEP_TIMEOUT * 4))
         await self.step("comptes_lies", "Comptes des sociétés liées",
                         lambda: self.safe("Comptes des sociétés liées", self.read_linked_accounts(root), timeout=LINKED_STEP_TIMEOUT * 10), 72)
-        await self.common_checks(root)
-        await self.step("marches", "Marchés publics", lambda: self.public_contracts(root))
+        await self.public_life(root)
         await self.step("secteur", "Comparaison sectorielle", lambda: self.sector_comparison(root))
         await self.step("boamp", "Marchés publics (BOAMP)", lambda: self.boamp_notices(root))
+        await self.screening(root)
         await self.step("presse", "Presse et justice", lambda: self.press_and_judicial(root))
         await self.conclude(root)
 
@@ -1667,17 +1653,21 @@ class Investigator(Transactions, Resumable):
     async def run_cascade(self):
         self.log_source_stats(await self.cascade())
 
-    async def common_checks(self, root: Entity):
-        """Interdictions de gérer, sanctions (AMF, gels, UE, H2A), élus et représentants d'intérêts."""
+    async def public_life(self, root: Entity):
+        """Interdictions de gérer, élus et représentants d'intérêts, puis marchés publics (rapprochés des élus)."""
+        await self.step("interdictions", "Interdictions de gérer (BODACC)", lambda: self.complementary_checks(root))
+        await self.step("elus", "Élus et représentants d'intérêts", lambda: self.public_roles(root))
+        await self.step("marches", "Marchés publics", lambda: self.public_contracts(root))
+
+    async def screening(self, root: Entity):
+        """Sanctions (AMF, gels, UE, H2A), en dernier : les listes demandées au départ ont eu le temps d'arriver."""
         from .sanctions import log_screening, screen
 
         async def sanctions():
             log_screening(self, root, await screen(self, root))
 
-        await self.step("interdictions", "Interdictions de gérer (BODACC)", lambda: self.complementary_checks(root))
         await self.step("sanctions", "Criblage des sanctions", sanctions)
         await self.step("h2a", "Sanctions H2A", lambda: self.h2a_check(root))
-        await self.step("elus", "Élus et représentants d'intérêts", lambda: self.public_roles(root))
 
     async def sector_comparison(self, root: Entity):
         from .benchmark import benchmark_entity

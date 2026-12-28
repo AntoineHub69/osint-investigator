@@ -24,12 +24,15 @@ import tempfile
 import time
 import unicodedata
 
+from .memory import release
+from .page_store import MAX_READ, NATIVE_TEXT_MIN_CHARS, SUFFIX, PageStore
+
 # Seuils de classement d'une ligne OCR (confiance Tesseract, 0-100)
 LINE_MIN_CONF = 72        # moyenne des mots de la ligne
 WORD_LOW_CONF = 60        # un mot sous ce seuil est « douteux »
 LINE_MAX_DOUBTFUL = 0.3   # part maximale de mots douteux dans une ligne sûre
+MAX_PIXELS = 12_000_000   # page rendue : A4 à 220 ppp = 4,7 millions ; un plan A0 en ferait 75 (75 Mo par copie en mémoire)
 NUMBER_MIN_CONF = 85      # chiffres d'un montant ou d'un nombre de titres
-NATIVE_TEXT_MIN_CHARS = 80  # en dessous, la page est considérée comme une image et passe à l'OCR
 
 
 # ------------------------------------------------------------------ OCR
@@ -39,11 +42,53 @@ def render_page_png(pdf_path: str, index: int, out_path: str, dpi: int = 220) ->
     pdf = pdfium.PdfDocument(pdf_path)
     try:
         page = pdf[index]
-        bitmap = page.render(scale=dpi / 72, grayscale=True)
-        bitmap.to_pil().save(out_path)
+        width, height = page.get_size()
+        scale = min(dpi / 72, (MAX_PIXELS / max(width * height, 1)) ** 0.5)
+        clean_scan(page.render(scale=scale, grayscale=True).to_pil().convert("L")).save(out_path, compress_level=1)
         page.close()
     finally:
         pdf.close()
+
+
+def clean_scan(img):
+    """Prépare une page numérisée : points parasites retirés, fond éclairci (ombre, papier gris, encre pâle), page redressée.
+    Sans cela, Tesseract saute des lignes entières d'une page penchée ou ombrée, sans que sa confiance baisse."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    median = img.filter(ImageFilter.MedianFilter(3))
+    speckles = (np.abs(np.asarray(img)[::2, ::2].astype(np.int16) - np.asarray(median)[::2, ::2]) > 90).mean()
+    if speckles > 0.015:  # au-dessous, le filtre n'apporterait rien et effacerait les plus petits caractères
+        img = median
+    small = img.resize((max(1, img.width // 8), max(1, img.height // 8)))
+    paper = small.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(6)).resize(img.size)
+    ink, white = np.asarray(img), np.maximum(np.asarray(paper), 1)
+    dark, light = np.percentile(ink[::4, ::4] / white[::4, ::4], (1, 60))
+    if light - dark <= 0.1:  # page blanche : rien à renforcer
+        dark, light = 0.0, 1.0
+    out = np.empty_like(ink)
+    for y in range(0, len(ink), 256):  # par bandes : les calculs intermédiaires pèsent quatre fois l'image
+        band = (ink[y:y + 256].astype(np.float32) / white[y:y + 256] - dark) / (light - dark)
+        out[y:y + 256] = np.clip(band, 0, 1) * 255
+    img = Image.fromarray(out)
+    angle = skew_angle(img)
+    return img.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor=255) if angle else img
+
+
+def skew_angle(img, limit: float = 10) -> float:
+    """Rotation (degrés) qui rend les lignes de texte horizontales : celle où l'encre alterne le plus nettement d'une rangée
+    de points à l'autre. 0 si la page est droite ou si aucune direction ne se détache."""
+    import numpy as np
+
+    small = img.resize((max(1, img.width // 4), max(1, img.height // 4)))
+
+    def contrast(angle: float) -> float:
+        rows = (np.asarray(small.rotate(angle, fillcolor=255)) < 128).sum(axis=1).astype(np.float32)
+        return float((np.diff(rows) ** 2).sum())
+
+    best = max(np.arange(-limit, limit + 1), key=contrast)
+    best = float(max(np.arange(best - 0.8, best + 0.81, 0.2), key=contrast))
+    return best if abs(best) > 0.4 and contrast(best) > 1.15 * contrast(0) else 0.0
 
 
 def _unlimit():
@@ -166,6 +211,7 @@ def ocr_page(pdf_path: str, index: int, dpi: int = 220) -> tuple[list[dict], lis
     os.close(fd)
     try:
         render_page_png(pdf_path, index, png, dpi)
+        release()  # Tesseract prend à son tour ~90 Mo
         lines = parse_tsv(tesseract_tsv(png))
         ratio = sure_ratio(lines)
         angle = page_rotation(png) if ratio < 0.5 else 0
@@ -493,41 +539,62 @@ def uncertain_passages(pages: list[Page], limit: int = 25) -> list[dict]:
 
 
 # ------------------------------------------------------------------ document complet
-def read_document(path: str, max_pages: int = 60, max_ocr_pages: int = 40, owner_siren: str | None = None,
-                  dpi: int = 220, time_limit: float | None = None) -> dict:
-    """Texte natif quand il existe, OCR sinon (pages limitées), puis opérations sur le capital et
-    passages à vérifier. Le résultat ne contient que des extraits, jamais l'image ni le texte complet."""
-    from pypdf import PdfReader
+def _native_texts(path: str, max_pages: int, store: PageStore) -> int:
+    """Texte du PDF des pages encore inconnues ; retourne le nombre de pages du document."""
+    if store.total is None or any(store.text(n) is None for n in range(1, min(store.total, max_pages) + 1)):
+        from pypdf import PdfReader
 
+        with open(path, "rb") as f:  # lu au fil de l'eau : le fichier (jusqu'à 25 Mo) n'est pas chargé en mémoire
+            reader = PdfReader(f)
+            store.total = len(reader.pages)
+            for i in range(min(store.total, max_pages)):
+                if store.text(i + 1) is None:
+                    try:
+                        store.set_text(i + 1, reader.pages[i].extract_text() or "")
+                    except Exception:
+                        store.set_text(i + 1, "")
+    return store.total
+
+
+def read_document(path: str, max_pages: int = MAX_READ, max_ocr_pages: int = 40, owner_siren: str | None = None,
+                  dpi: int = 220, time_limit: float | None = None, store: PageStore | None = None) -> dict:
+    """Texte natif quand il existe, OCR sinon (pages limitées), puis opérations sur le capital et
+    passages à vérifier. Le résultat ne contient que des extraits, jamais l'image ni le texte complet.
+    Les pages présentes dans `store` ne sont pas relues et ne comptent pas dans la limite d'OCR."""
     from .act_facts import extract_facts
 
     started = time.monotonic()
-    reader = PdfReader(path)
-    n = len(reader.pages)
+    store = store or PageStore()
+    n = _native_texts(path, max_pages, store)
     pages: list[Page] = []
     ocr_done, ocr_skipped, errors = 0, 0, []
-    for i in range(min(n, max_pages)):
-        try:
-            native = reader.pages[i].extract_text() or ""
-        except Exception:
-            native = ""
+    for number in range(1, min(n, max_pages) + 1):
+        native = store.text(number) or ""
         if len(native.strip()) >= NATIVE_TEXT_MIN_CHARS:
-            pages.append(Page.native(i + 1, native))
+            pages.append(Page.native(number, native))
             continue
-        if ocr_done >= max_ocr_pages or (time_limit and time.monotonic() - started > time_limit):
-            ocr_skipped += 1
-            continue
-        try:
-            pages.append(Page.from_ocr(i + 1, *ocr_page(path, i, dpi)))
+        known = store.ocr(number)
+        if known is None:
+            if ocr_done >= max_ocr_pages or (time_limit and time.monotonic() - started > time_limit):
+                ocr_skipped += 1
+                continue
+            try:
+                known = ocr_page(path, number - 1, dpi)
+            except Exception as exc:  # page illisible : on continue
+                errors.append(f"page {number} : {type(exc).__name__}")
+                continue
+            store.set_ocr(number, *known)
             ocr_done += 1
-        except Exception as exc:  # page illisible : on continue
-            errors.append(f"page {i + 1} : {type(exc).__name__}")
+            if ocr_done % 5 == 0:
+                store.save()  # un arrêt en cours de lecture ne perd que les dernières pages
+        pages.append(Page.from_ocr(number, *known))
+    store.save()
     ops = find_capital_operations(pages, owner_siren)
     passages = uncertain_passages(pages)
     ocr_lines = [ln for p in pages for ln in p.lines]
     return {
         "pages_total": n, "pages_lues": len(pages),
-        "pages_texte": sum(p.origine == "texte" for p in pages), "pages_ocr": ocr_done,
+        "pages_texte": sum(p.origine == "texte" for p in pages), "pages_ocr": sum(p.origine == "ocr" for p in pages),
         "pages_non_lues": ocr_skipped + max(0, n - max_pages),
         "lignes_ocr": len(ocr_lines), "lignes_incertaines": sum(ln["statut"] == "incertain" for ln in ocr_lines),
         "operations": [o for o in ops if o["statut"] == "lu"],
@@ -542,9 +609,12 @@ def read_document(path: str, max_pages: int = 60, max_ocr_pages: int = 40, owner
 
 def read_document_isolated(path: str, owner_siren: str | None = None, max_ocr_pages: int = 40,
                            mem_limit_mb: int = 300, timeout: int = 600) -> dict:
-    """Lecture dans un processus séparé, plafonné en mémoire et en temps (Tesseract est lancé par ce processus)."""
+    """Lecture dans un processus séparé, plafonné en mémoire et en temps (Tesseract est lancé par ce processus).
+    Les pages lues sont écrites dans path + SUFFIX, et reprises de ce fichier s'il existe."""
     import json
     import sys
+
+    from .memory import heavy
 
     def limit():
         import resource
@@ -553,13 +623,14 @@ def read_document_isolated(path: str, owner_siren: str | None = None, max_ocr_pa
         _, hard = resource.getrlimit(resource.RLIMIT_AS)
         resource.setrlimit(resource.RLIMIT_AS, (b, hard))  # plafond « souple » : levé pour Tesseract seul
 
-    proc = subprocess.run(
-        [sys.executable, "-m", "app.services.ocr", path, owner_siren or "", str(max_ocr_pages), str(max(30, timeout - 60))],
-        capture_output=True, timeout=timeout, preexec_fn=limit, cwd=__file__.rsplit("/app/", 1)[0],
-        # Un seul fil de calcul : sinon numpy (OpenBLAS) réserve assez d'espace d'adressage pour que le rendu
-        # des pages suivantes échoue en silence sous le plafond mémoire.
-        env={**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "OMP_THREAD_LIMIT": "1"},
-    )
+    with heavy():
+        proc = subprocess.run(
+            [sys.executable, "-m", "app.services.ocr", path, owner_siren or "", str(max_ocr_pages), str(max(30, timeout - 60))],
+            capture_output=True, timeout=timeout, preexec_fn=limit, cwd=__file__.rsplit("/app/", 1)[0],
+            # Un seul fil de calcul : sinon numpy (OpenBLAS) réserve assez d'espace d'adressage pour que le rendu
+            # des pages suivantes échoue en silence sous le plafond mémoire.
+            env={**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "OMP_THREAD_LIMIT": "1"},
+        )
     if proc.returncode != 0:
         raise RuntimeError(f"lecture du PDF impossible (code {proc.returncode}) : {proc.stderr.decode(errors='replace')[-200:]}")
     return json.loads(proc.stdout)
@@ -577,5 +648,5 @@ if __name__ == "__main__":
 
     res = read_document(sys.argv[1], owner_siren=(sys.argv[2] if len(sys.argv) > 2 else None) or None,
                         max_ocr_pages=int(sys.argv[3]) if len(sys.argv) > 3 else 40,
-                        time_limit=float(sys.argv[4]) if len(sys.argv) > 4 else None)
+                        time_limit=float(sys.argv[4]) if len(sys.argv) > 4 else None, store=PageStore(sys.argv[1] + SUFFIX))
     print(json.dumps(res, ensure_ascii=False))

@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from .page_store import MAX_AUDIT, SUFFIX, PageStore
+
 # Seuils de désignation obligatoire d'un CAC (art. D. 221-5 C. com.) : 2 des 3 critères dépassés à la clôture.
 # Relevés par le décret n° 2024-152 du 28 février 2024 pour les exercices ouverts à compter du 1er janvier 2024.
 CAC_SEUILS = {"total_bilan": 5_000_000, "chiffre_affaires": 10_000_000, "effectif": 50}
@@ -204,28 +206,34 @@ def analyze_pdf_text(pages: list[str]) -> dict:
     }
 
 
-def extract_pdf(path: str, max_pages: int = 80) -> dict:
-    """Extraction texte page par page (pypdf, sans OCR), plus détection d'une signature électronique."""
+def extract_pdf(path: str, max_pages: int = MAX_AUDIT, store: PageStore | None = None) -> dict:
+    """Extraction texte page par page (pypdf, sans OCR), plus détection d'une signature électronique.
+    Les pages présentes dans `store` ne sont pas extraites de nouveau ; si toutes y sont, le PDF n'est pas ouvert."""
     from pypdf import PdfReader
 
-    reader = PdfReader(path)
-    n = len(reader.pages)
-    pages = []
-    for i in range(min(n, max_pages)):
-        try:
-            pages.append(reader.pages[i].extract_text() or "")
-        except Exception:  # page illisible : on continue
-            pages.append("")
-    signature_numerique = False
-    try:
-        fields = reader.get_fields() or {}
-        signature_numerique = any((f or {}).get("/FT") == "/Sig" for f in fields.values())
-    except Exception:
-        pass
+    store = store or PageStore()
+    if not store.complete(accounts=True):
+        with open(path, "rb") as f:
+            reader = PdfReader(f)
+            store.total = len(reader.pages)
+            for i in range(min(store.total, max_pages)):
+                if store.text(i + 1) is None:
+                    try:
+                        store.set_text(i + 1, reader.pages[i].extract_text() or "")
+                    except Exception:  # page illisible : on continue
+                        store.set_text(i + 1, "")
+            try:
+                fields = reader.get_fields() or {}
+                store.signature = any((f or {}).get("/FT") == "/Sig" for f in fields.values())
+            except Exception:
+                store.signature = False
+        store.changed = True
+        store.save()
+    pages = [store.text(n) or "" for n in range(1, min(store.total, max_pages) + 1)]
     out = analyze_pdf_text(pages)
-    out["pages_total"] = n
+    out["pages_total"] = store.total
     out["pages_analysees"] = len(pages)
-    out["signature_numerique"] = signature_numerique
+    out["signature_numerique"] = bool(store.signature)
     return out
 
 
@@ -242,12 +250,14 @@ def cac_thresholds_exceeded(total_bilan, ca, effectif, cloture: str | None = Non
     return over
 
 
-def extract_pdf_isolated(path: str, max_pages: int = 80, mem_limit_mb: int = 220, timeout: int = 90) -> dict:
+def extract_pdf_isolated(path: str, max_pages: int = MAX_AUDIT, mem_limit_mb: int = 220, timeout: int = 90) -> dict:
     """Extraction dans un processus séparé, plafonné en mémoire et en temps : un PDF pathologique
-    fait échouer cette étape seulement, jamais le serveur."""
+    fait échouer cette étape seulement, jamais le serveur. Les pages extraites sont écrites dans path + SUFFIX."""
     import json
     import subprocess
     import sys
+
+    from .memory import heavy
 
     def limit():
         import resource
@@ -255,10 +265,11 @@ def extract_pdf_isolated(path: str, max_pages: int = 80, mem_limit_mb: int = 220
         b = mem_limit_mb * 1024 * 1024
         resource.setrlimit(resource.RLIMIT_AS, (b, b))
 
-    proc = subprocess.run(
-        [sys.executable, "-m", "app.services.accounts_audit", path, str(max_pages)],
-        capture_output=True, timeout=timeout, preexec_fn=limit, cwd=__file__.rsplit("/app/", 1)[0],
-    )
+    with heavy():
+        proc = subprocess.run(
+            [sys.executable, "-m", "app.services.accounts_audit", path, str(max_pages)],
+            capture_output=True, timeout=timeout, preexec_fn=limit, cwd=__file__.rsplit("/app/", 1)[0],
+        )
     if proc.returncode != 0:
         raise RuntimeError(f"extraction PDF impossible (code {proc.returncode}) : {proc.stderr.decode(errors='replace')[-200:]}")
     return json.loads(proc.stdout)
@@ -268,7 +279,7 @@ if __name__ == "__main__":
     import json
     import sys
 
-    print(json.dumps(extract_pdf(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 80), ensure_ascii=False))
+    print(json.dumps(extract_pdf(sys.argv[1], int(sys.argv[2]), PageStore(sys.argv[1] + SUFFIX)), ensure_ascii=False))
 
 
 def bfr_series(saisis: list[dict]) -> list[dict]:

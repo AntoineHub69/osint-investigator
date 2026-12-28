@@ -6,6 +6,7 @@ from pathlib import Path
 from app.connectors.h2a import parse_publications, search_url, visees
 from app.db import SessionLocal, init_db
 from app.models import Document, Entity, Investigation, Relation
+from app.services.ahead import Ahead
 from app.services import h2a
 
 FIX = json.loads((Path(__file__).parent / "fixtures" / "h2a_publications.json").read_text())
@@ -44,6 +45,7 @@ def test_visees_and_search_url():
 
 class FakeEngine:
     def __init__(self, db, inv, entities, fail=False):
+        self.ahead = Ahead()
         self.db, self.inv, self.entities, self.fail, self.records = db, inv, entities, fail, 0
 
     async def safe(self, label, coro, timeout=60):

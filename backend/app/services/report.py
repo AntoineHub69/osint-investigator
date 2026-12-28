@@ -3,7 +3,6 @@
 Chaque affirmation du rapport renvoie à une référence [n] listée en annexe avec
 l'URL interrogée, la date de collecte et l'empreinte SHA-256 de la réponse."""
 import math
-import threading
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -342,37 +341,44 @@ def render_html(db: Session, inv: Investigation) -> str:
 
 
 def render_pdf(db: Session, inv: Investigation) -> bytes:
-    from weasyprint import HTML
+    import tempfile
 
-    return HTML(string=render_html(db, inv), base_url=str(TEMPLATES)).write_pdf()
+    from .pdf_parts import render
+
+    with tempfile.NamedTemporaryFile(suffix=".pdf") as f:
+        render(render_html(db, inv), f.name, str(TEMPLATES))
+        return Path(f.name).read_bytes()
 
 
-_one_pdf_at_a_time = threading.Lock()  # deux gros rapports simultanés dépasseraient la mémoire de l'instance (512 Mo)
+PDF_MB = 160           # mémoire d'un gros rapport (250 entités), mesurée à 141 Mo
+PDF_WAIT = 45          # attente d'une place, en secondes : le navigateur abandonne à 110 s
 
 
 def render_pdf_isolated(inv_id: str, timeout: int = 240) -> bytes:
-    """Rendu PDF (WeasyPrint, jusqu'à ~310 Mo de mémoire pour un dossier de 250 entités) dans un processus
-    séparé : la mémoire est rendue au système dès la fin du rendu et l'API n'est jamais mise en danger."""
+    """Rapport PDF préparé par deux processus successifs, pour ne jamais mettre l'API en danger : le premier lit la base et
+    écrit le HTML, le second le met en page par parties (services/pdf_parts.py). Lève Busy si la mémoire manque."""
     import os
     import subprocess
     import sys
     import tempfile
 
-    fd, path = tempfile.mkstemp(suffix=".pdf")
-    os.close(fd)
-    try:
-        with _one_pdf_at_a_time:
-            proc = subprocess.run(
-                [sys.executable, "-m", "app.services.report", inv_id, path], capture_output=True, timeout=timeout,
-                cwd=str(Path(__file__).resolve().parents[2]), env={**os.environ, "MALLOC_ARENA_MAX": "2"},
-            )
+    from .memory import heavy, wait_for_room
+
+    def run(module: str, *args: str) -> None:
+        proc = subprocess.run([sys.executable, "-m", module, *args], capture_output=True, timeout=timeout,
+                              cwd=str(Path(__file__).resolve().parents[2]), env={**os.environ, "MALLOC_ARENA_MAX": "2"})
         if proc.returncode != 0:
             raise RuntimeError(f"Génération du PDF impossible (code {proc.returncode}) : "
                                f"{proc.stderr.decode(errors='replace')[-300:]}")
-        with open(path, "rb") as f:
+
+    with tempfile.TemporaryDirectory() as tmp:
+        html, pdf = os.path.join(tmp, "rapport.html"), os.path.join(tmp, "rapport.pdf")
+        with heavy(PDF_WAIT):
+            wait_for_room(PDF_MB, PDF_WAIT)
+            run("app.services.report", inv_id, html)
+            run("app.services.pdf_parts", html, pdf, str(TEMPLATES))
+        with open(pdf, "rb") as f:
             return f.read()
-    finally:
-        os.unlink(path)
 
 
 if __name__ == "__main__":
@@ -381,6 +387,4 @@ if __name__ == "__main__":
     from ..db import SessionLocal
 
     with SessionLocal() as _db:
-        _inv = _db.get(Investigation, sys.argv[1])
-        with open(sys.argv[2], "wb") as _f:
-            _f.write(render_pdf(_db, _inv))
+        Path(sys.argv[2]).write_text(render_html(_db, _db.get(Investigation, sys.argv[1])), encoding="utf-8")

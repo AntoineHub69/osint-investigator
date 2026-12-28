@@ -147,7 +147,7 @@ async def screen(inv_engine, root: Entity) -> dict:
     result: dict = {"statut": "ok", "couverture": COUVERTURE, "cibles": cibles, "correspondances": [],
                     "cac_identifies": sum(1 for c in cibles if CAC_ROLE in normalize(c["role"]))}
 
-    res = await inv_engine.safe("H2A (sanctions des commissaires aux comptes)", registry.h2a.decisions(), timeout=90)
+    res = await inv_engine.safe("H2A (sanctions des commissaires aux comptes)", inv_engine.ahead.take("h2a", registry.h2a.decisions), timeout=90)
     if not res:
         result.update(statut="inaccessible",
                       erreur=("Le site de la H2A n'a pas répondu ou a refusé l'accès automatique. "
