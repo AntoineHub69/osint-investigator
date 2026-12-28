@@ -41,7 +41,8 @@
   .summary { background: #f8fafc; border: 1px solid #e2e8f0; padding: 10pt; white-space: pre-wrap; }
   .grid { display: flex; gap: 8pt; } .stat { flex: 1; border: 1px solid #e2e8f0; padding: 6pt; text-align: center; }
   .stat b { display: block; font-size: 15pt; }
-  .src td { font-size: 7pt; word-break: break-all; }
+  /* Largeurs fixes : avec break-all, un tableau automatique mesure chaque caractère (80 % du temps de rendu du rapport) */
+  .src { table-layout: fixed; } .src td { font-size: 7pt; word-break: break-all; }
   .legend span { margin-right: 10pt; font-size: 7.5pt; }
 </style>
 </head>
@@ -82,7 +83,7 @@
 {% if score and score.signaux %}
 <h3>Détail du score de risque</h3>
 <p class="muted small">Ordre de priorité pour l'examen du dossier, pas une probabilité de fraude. Chaque signal pèse selon sa gravité, sa confiance et sa
-  proximité avec la cible ; la somme des points est le score.{% if score.plafonne %} Score plafonné : aucun signal n'est critique ou élevé.{% endif %}</p>
+  proximité avec la cible ; la somme des points est le score.{% if score.controles_interrompus %} Contrôles non effectués, données inexploitables : {{ score.controles_interrompus|join(', ') }}.{% endif %}{% if score.plafonne %} Score plafonné : aucun signal n'est critique ou élevé.{% endif %}</p>
 <table><thead><tr><th>Signal</th><th>Gravité</th><th class="num">Confiance</th><th class="num">Points</th></tr></thead><tbody>
 {% for s in score.signaux[:15] %}<tr><td>{{ s.titre }}</td><td>{{ sev_label[s.gravite] }}</td><td class="num">{{ (s.confiance * 100)|round|int }} %</td><td class="num">{{ '%.1f'|format(s.points)|replace('.', ',') }}</td></tr>{% endfor %}
 {% if score.signaux|length > 15 %}<tr><td colspan="3">{{ score.signaux|length - 15 }} autres signaux</td><td class="num">{{ '%.1f'|format(score.signaux[15:]|sum(attribute='points'))|replace('.', ',') }}</td></tr>{% endif %}
@@ -495,7 +496,7 @@ elles ne constituent ni une procédure ni une condamnation. « faible » : nom e
 
 <h2>Annexe – Sources et traçabilité</h2>
 <table class="src">
-  <tr><th>#</th><th>Source</th><th>Requête</th><th>Collecte</th><th>SHA-256</th></tr>
+  <tr><th style="width:6%">#</th><th style="width:19%">Source</th><th>Requête</th><th style="width:12%">Collecte</th><th style="width:16%">SHA-256</th></tr>
   {% for s in sources %}
   <tr><td>{{ loop.index }}</td><td>{{ s.source_name }}</td><td>{{ s.url }}</td><td>{{ s.fetched_at.strftime('%d/%m/%Y %H:%M') }}</td><td>{{ (s.sha256 or '')[:16] }}…</td></tr>
   {% endfor %}

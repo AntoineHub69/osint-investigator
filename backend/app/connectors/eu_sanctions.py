@@ -110,9 +110,14 @@ class EuSanctionsConnector(Connector):
             os.close(fd)
             try:
                 size = await download_to_file(FSF_URL, path, headers={"Accept": "application/xml"}, max_bytes=150_000_000)
-                entries, generated = parse_fsf(path)
-                if not entries:
-                    raise ValueError("Liste consolidée de l'UE vide ou illisible")
+                try:
+                    entries, generated = parse_fsf(path)
+                except ET.ParseError:
+                    entries = None
+                if not entries:  # page d'erreur ou fichier coupé, servi avec un statut 200
+                    exc = HttpError("Liste consolidée de l'UE vide ou illisible", 200, FSF_URL)
+                    sources.note_failure(sources.policy_for(FSF_URL), str(exc))
+                    raise exc
                 cached = {"fetched_at": time.time(), "generated": generated, "size": size, "entries": entries}
                 self._save_index(cached)
             except HttpError as exc:

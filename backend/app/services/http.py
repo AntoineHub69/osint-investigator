@@ -235,7 +235,7 @@ async def request(
     try:
         for attempt in range(retries):
             await _limiter.wait(host)
-            wait = policy.delay(attempt)
+            wait, give_up = policy.delay(attempt), False
             try:
                 async with client.stream(method, full_url, headers=hdrs, data=data, json=json_body) as resp:
                     status = resp.status_code
@@ -262,6 +262,11 @@ async def request(
                         wait = asked if status == 429 else max(asked, wait)
                     maintenance = status >= 500 and "maintenance" in text[:5000].lower()
                     last_exc = HttpError(f"HTTP {status}" + (" (site en maintenance)" if maintenance else ""), status, full_url)
+                    # Maintenance annoncée : trois essais suffisent à passer une coupure brève. Délai demandé plus long que ce
+                    # que l'enquête peut attendre : aucun nouvel essai. Dans les deux cas la source est mise en pause.
+                    if (maintenance and attempt >= 2) or (asked or 0) > policy.cap:
+                        give_up = True
+                        sources.pause(policy, max(asked or 0, policy.pause))
                 else:
                     result = HttpResult(url=full_url, status_code=status, text=text)
                     if status not in ok_statuses:
@@ -276,6 +281,8 @@ async def request(
                         return result
                     last_exc = HttpError(f"Réponse invalide de {host}: {text[:150]}", status, full_url)
                     wait = max(wait, HOST_MIN_INTERVAL.get(host, 1.0) + 1)
+            if give_up:
+                break
             if attempt + 1 < retries:
                 await asyncio.sleep(min(wait, policy.cap))
     except asyncio.CancelledError:  # délai de l'étape dépassé : la donnée manque, même sans réponse d'erreur
@@ -284,9 +291,47 @@ async def request(
     return failed(HttpError(f"Échec de la requête vers {host} : {last_exc!r}", getattr(last_exc, "status_code", None), full_url))
 
 
+def is_json(kind: type):
+    """Validation d'une réponse JSON complète, objet (dict) ou liste. Un corps coupé en route est refusé."""
+    def check(res: HttpResult) -> bool:
+        try:
+            return isinstance(res.json(), kind)
+        except ValueError:
+            return False
+
+    return check
+
+
+def json_with(key: str):
+    """Validation d'une réponse JSON : la clé attendue est présente et non vide (jeton de connexion, par exemple)."""
+    def check(res: HttpResult) -> bool:
+        try:
+            payload = res.json()
+        except ValueError:
+            return False
+        return isinstance(payload, dict) and bool(payload.get(key))
+
+    return check
+
+
 async def get_json(url: str, **kwargs):
-    res = await request("GET", url, **kwargs)
-    return res, res.json()
+    """Réponse JSON complète et de la forme attendue pour cette source. Une page de maintenance ou un corps coupé servis
+    avec un statut 200 comptent comme une panne : nouvel essai, puis copie de secours, jamais « aucun résultat »."""
+    expected = sources.policy_for(url).expects
+    parsed: dict = {}
+
+    def readable(res: HttpResult) -> bool:
+        try:
+            payload = res.json()
+        except ValueError:
+            return False
+        if expected and not (isinstance(payload, dict) and expected in payload):
+            return False
+        parsed["payload"] = payload
+        return True
+
+    res = await request("GET", url, validate=readable, **kwargs)
+    return res, parsed["payload"] if "payload" in parsed else res.json()
 
 
 async def download_to_file(url: str, path: str, *, headers: dict | None = None, max_bytes: int = 150_000_000) -> int:

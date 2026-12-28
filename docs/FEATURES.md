@@ -31,6 +31,8 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Score de risque global de 0 à 100, avec les points apportés par chaque signal ; « incomplet » si une source essentielle manquait
 - ✅ État de chaque source (à jour, copie datée, partiel, indisponible) dans l'interface et le PDF ; durée de cache réglable par source
 - ✅ Chaque investigation et chaque rapport PDF s'exécutent dans un processus séparé : un manque de mémoire n'arrête que cette tâche, jamais l'API ; les investigations en file d'attente sont relancées après un redémarrage
+- ✅ Une donnée inexploitable n'interrompt que le contrôle concerné, signalé « non effectué » dans l'interface et le PDF
+- ✅ Une page de maintenance ou une réponse coupée, servies avec un statut 200, comptent comme une panne et jamais comme « aucun résultat »
 - ✅ Sobriété mémoire (Render Free 512 Mo) : client HTTP partagé, réponses lues en flux et plafonnées, JSON INPI analysé en flux (ijson), 100 établissements INSEE max, 1 investigation à la fois (file d'attente), gc entre les niveaux
 - ✅ Limitation par adresse IP pour l'accès public : 15 investigations/h, 30 recherches/min, 20 requêtes IA/h (réglables)
 

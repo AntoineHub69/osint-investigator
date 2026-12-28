@@ -3,6 +3,7 @@
 Chaque affirmation du rapport renvoie à une référence [n] listée en annexe avec
 l'URL interrogée, la date de collecte et l'empreinte SHA-256 de la réponse."""
 import math
+import threading
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -346,8 +347,11 @@ def render_pdf(db: Session, inv: Investigation) -> bytes:
     return HTML(string=render_html(db, inv), base_url=str(TEMPLATES)).write_pdf()
 
 
+_one_pdf_at_a_time = threading.Lock()  # deux gros rapports simultanés dépasseraient la mémoire de l'instance (512 Mo)
+
+
 def render_pdf_isolated(inv_id: str, timeout: int = 240) -> bytes:
-    """Rendu PDF (WeasyPrint, jusqu'à ~150 Mo de mémoire pour un gros dossier) dans un processus
+    """Rendu PDF (WeasyPrint, jusqu'à ~310 Mo de mémoire pour un dossier de 250 entités) dans un processus
     séparé : la mémoire est rendue au système dès la fin du rendu et l'API n'est jamais mise en danger."""
     import os
     import subprocess
@@ -357,10 +361,11 @@ def render_pdf_isolated(inv_id: str, timeout: int = 240) -> bytes:
     fd, path = tempfile.mkstemp(suffix=".pdf")
     os.close(fd)
     try:
-        proc = subprocess.run(
-            [sys.executable, "-m", "app.services.report", inv_id, path], capture_output=True, timeout=timeout,
-            cwd=str(Path(__file__).resolve().parents[2]), env={**os.environ, "MALLOC_ARENA_MAX": "2"},
-        )
+        with _one_pdf_at_a_time:
+            proc = subprocess.run(
+                [sys.executable, "-m", "app.services.report", inv_id, path], capture_output=True, timeout=timeout,
+                cwd=str(Path(__file__).resolve().parents[2]), env={**os.environ, "MALLOC_ARENA_MAX": "2"},
+            )
         if proc.returncode != 0:
             raise RuntimeError(f"Génération du PDF impossible (code {proc.returncode}) : "
                                f"{proc.stderr.decode(errors='replace')[-300:]}")

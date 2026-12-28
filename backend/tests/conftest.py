@@ -61,3 +61,28 @@ def real_annuaire():
 @pytest.fixture
 def real_ratios():
     return json.loads((FIX / "ratios_danone.json").read_text())
+
+
+@pytest.fixture(autouse=True)
+def no_silent_rule_failure(request, monkeypatch):
+    """L'isolation des contrôles protège la production, mais ne doit pas cacher un défaut du code aux tests : un contrôle
+    interrompu fait échouer le test, sauf s'il porte la marque « donnees_abimees »."""
+    if request.node.get_closest_marker("donnees_abimees"):
+        yield
+        return
+    from app.services.redflags import FlagBuilder
+
+    interrupted, guard = [], FlagBuilder.guard
+
+    def watched(self, label, entity, rule, *args):
+        before = len(self.skipped)
+        guard(self, label, entity, rule, *args)
+        interrupted.extend(self.skipped[before:])
+
+    monkeypatch.setattr(FlagBuilder, "guard", watched)
+    yield
+    assert not interrupted, interrupted
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "donnees_abimees: données volontairement illisibles, des contrôles peuvent être interrompus")

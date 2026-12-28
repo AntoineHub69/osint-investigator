@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 from datetime import datetime, timezone
 
 from ..services import sources
-from ..services.http import HttpError, get_json, last_copy, request
+from ..services.http import HttpError, get_json, is_json, json_with, last_copy, request
 from .base import Connector, ConnectorResult
 
 AMF_BASE = "https://www.amf-france.org"
@@ -76,7 +76,7 @@ class AmfSanctionsConnector(Connector):
         try:
             res = await asyncio.wait_for(
                 request("GET", f"{prefix}{end}", retries=retries, headers={"Accept": "application/json"},
-                        validate=lambda r: r.text.lstrip().startswith("{")), 45)  # moins que le délai de l'étape (60 s)
+                        validate=json_with("data")), 45)  # moins que le délai de l'étape (60 s)
         except (HttpError, asyncio.TimeoutError) as exc:
             res = last_copy(prefix)
             if res is None:
@@ -101,7 +101,7 @@ class GelsAvoirsConnector(Connector):
 
     async def names(self) -> ConnectorResult:
         res = await request("GET", f"{GELS_BASE}/exports/json", params={"select": "idregistre,nature,nom"},
-                            validate=lambda r: r.text.lstrip().startswith("["))
+                            validate=is_json(list))
         items = json.loads(res.text)
         return ConnectorResult.from_http(self, res, items, payload={"count": len(items)},
                                          public_url="https://data.economie.gouv.fr/explore/dataset/registre-national-des-gels/")

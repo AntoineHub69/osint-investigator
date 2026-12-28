@@ -113,20 +113,23 @@ def legality_flags(fb, root: Entity | None, entities: list[Entity], relations: l
         rows, perimeter = comparable_rows(rows_by_entity.get(e.id, []))
         if perimeter != "social":  # comptes consolidés : capitaux propres du groupe, pas de la société
             rows = []
-        half_capital(fb, e, rows, bool(collective.get(e.id)))
-        accounts_consistency(fb, e)
-        no_staff(fb, e, rows)
-        closed_with_negative_equity(fb, e, rows, bool(collective.get(e.id)))
-        debit_accounts(fb, e, managers.get(e.id, []))
-        receivables_and_tax_debts(fb, e)
-        address_and_management(fb, e, events_by_entity.get(e.id, []), collective.get(e.id, []))
-        short_lived_profile(fb, e, rows, events_by_entity.get(e.id, []), collective.get(e.id, []))
+        for label, rule, args in (
+            ("capitaux propres", half_capital, (rows, bool(collective.get(e.id)))),
+            ("cohérence des comptes", accounts_consistency, ()),
+            ("activité sans salarié", no_staff, (rows,)),
+            ("fermeture avec capitaux négatifs", closed_with_negative_equity, (rows, bool(collective.get(e.id)))),
+            ("comptes courants débiteurs", debit_accounts, (managers.get(e.id, []),)),
+            ("créances et dettes fiscales", receivables_and_tax_debts, ()),
+            ("adresse et direction", address_and_management, (events_by_entity.get(e.id, []), collective.get(e.id, []))),
+            ("société éphémère", short_lived_profile, (rows, events_by_entity.get(e.id, []), collective.get(e.id, []))),
+        ):
+            fb.guard(label, e, rule, e, *args)
     if root is not None and root.kind == "company":
-        regulated_activity(fb, root)
-    acts_flags(fb, root, {e.id: e for e in entities})
-    mandate_and_contribution_flags(fb, root, entities, relations, today)
-    network_flags(fb, entities, relations, collective)
-    shared_interest_flags(fb, root, entities, relations, events, rows_by_entity, collective)
+        fb.guard("activité réglementée", root, regulated_activity, root)
+    fb.guard("actes", root, acts_flags, root, by_id)
+    fb.guard("mandats et apports", root, mandate_and_contribution_flags, root, entities, relations, today)
+    fb.guard("réseau", root, network_flags, entities, relations, collective)
+    fb.guard("intérêts communs", root, shared_interest_flags, root, entities, relations, events, rows_by_entity, collective)
 
 
 # ------------------------------------------------------------------ comptes
@@ -442,8 +445,8 @@ def mandate_and_contribution_flags(fb, root: Entity | None, entities: list[Entit
             continue
         docs = sorted((d for d in s.get("documents") or [] if d.get("faits")), key=lambda d: d.get("date_document") or "")
         filed = s.get("depots_actes") or []
-        expired_mandates(fb, ent, docs, filed, heads.get(ent.id, []), by_id, today or date.today())
-        contributions(fb, ent, docs, filed)
+        fb.guard("mandats échus", ent, expired_mandates, ent, docs, filed, heads.get(ent.id, []), by_id, today or date.today())
+        fb.guard("apports en nature", ent, contributions, ent, docs, filed)
 
 
 def _expiry(decided: date, duree: dict) -> date | None:

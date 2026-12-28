@@ -112,7 +112,7 @@ def nominations_timeline(c: Context) -> dict:
     if not root:
         return {"id": "nominations", "titre": "Chronologie des nominations", "statut": "partiel", "resume": "Entreprise introuvable",
                 "constats": [], "a_faire": []}
-    gouv = (root.data or {}).get("gouvernance") or []
+    gouv = [{**g, "roles": [r for r in g.get("roles") or [] if r]} for g in (root.data or {}).get("gouvernance") or [] if g]
     timeline = []
     first_seen, last_seen = {}, {}
     for g in gouv:
@@ -370,7 +370,7 @@ def other_sources(c: Context) -> dict:
             constats.append({"texte": f"{decp['total']} marché(s) public(s) attribué(s) comme titulaire ou co-titulaire"
                              + (f", {decp['montant_total']:,.0f} € au total".replace(",", " ") if decp.get("montant_total") else "")
                              + (f" ({decp['periode']['debut']} – {decp['periode']['fin']})" if (decp.get("periode") or {}).get("debut") else "")})
-            for m in (decp.get("marches") or [])[:5]:
+            for m in [x for x in decp.get("marches") or [] if x][:5]:
                 constats.append({"texte": f"{m.get('datenotification')} – {m.get('acheteur_nom') or m.get('acheteur_id')} – {(m.get('objet') or '')[:120]}"
                                  + (f" – {m['montant']:,.0f} €".replace(",", " ") if m.get("montant") else "")})
         else:
