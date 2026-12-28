@@ -209,6 +209,39 @@ class ActCitation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class IndexNode(Base):
+    """Index global : société, personne ou adresse vue dans un dossier. La clé est la même d'un dossier à l'autre
+    (SIREN, état civil avec mois de naissance, adresse normalisée). Réécrit à chaque calcul des signaux du dossier."""
+
+    __tablename__ = "index_nodes"
+    __table_args__ = (UniqueConstraint("investigation_id", "key", name="uq_index_node"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    investigation_id: Mapped[str] = mapped_column(String(32))
+    key: Mapped[str] = mapped_column(String(300), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # company | person | address
+    label: Mapped[str] = mapped_column(String(300))
+    siren: Mapped[str | None] = mapped_column(String(9))
+    is_root: Mapped[bool] = mapped_column(default=False)
+    data: Mapped[dict] = mapped_column(JSONType, default=dict)
+
+
+class IndexLink(Base):
+    """Index global : lien entre deux clés, avec le dossier et la source qui l'établissent."""
+
+    __tablename__ = "index_links"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    investigation_id: Mapped[str] = mapped_column(String(32), index=True)
+    source_key: Mapped[str] = mapped_column(String(300), index=True)
+    target_key: Mapped[str] = mapped_column(String(300), index=True)
+    kind: Mapped[str] = mapped_column(String(40))  # comme relations.kind, plus « siege » (société -> adresse)
+    role: Mapped[str] = mapped_column(String(200), default="")
+    pourcentage: Mapped[float | None] = mapped_column(Float)
+    url: Mapped[str | None] = mapped_column(Text)
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class HttpCache(Base):
     __tablename__ = "http_cache"
 

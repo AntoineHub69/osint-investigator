@@ -12,8 +12,12 @@ montant publié est celui du marché à sa notification ; pour un accord-cadre, 
 pas la somme réellement payée."""
 from __future__ import annotations
 
+import logging
+
 from ..services.http import get_json
 from .base import Connector, ConnectorResult
+
+log = logging.getLogger(__name__)
 
 API = "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/{ds}/records"
 PAGE = "https://data.economie.gouv.fr/explore/dataset/{ds}/table/?q={siren}"
@@ -22,6 +26,9 @@ CUTOVER = "2024-01-01"
 COMMON = "id,datenotification,montant,objet,acheteur_id,procedure,nature,dureemois,lieuexecution_code,lieuexecution_typecode"
 FIELDS = {CURRENT: COMMON + ",titulaire_id_1,titulaire_id_2,titulaire_id_3,offresrecues,typegroupementoperateurs",
           LEGACY: COMMON + ",acheteur_nom,titulaire_id_1,titulaire_id_2,titulaire_id_3,offresrecues"}
+
+
+SUB_FIELDS = "id,objet,acheteur_id,titulaire_id_1,idsoustraitant,montantactesoustraitance,datenotificationactesoustraitance"
 
 
 def titulaire_clause(ds: str, siren: str) -> str:
@@ -66,6 +73,13 @@ def _fold(text: str | None) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", (text or "").lower()) if unicodedata.category(c) != "Mn").strip()
 
 
+def _float(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def _int(v):
     try:
         return int(float(v))
@@ -98,6 +112,34 @@ class DecpConnector(Connector):
                                                                "limit": 40, "select": "acheteur_id, count(*) as n, sum(montant) as total"})
             buyers = agg.get("results", [])
         return res, total, [normalize_marche(ds, siren, r) for r in listing.get("results", [])], stats.get("results", []), buyers
+
+    async def _subcontracts(self, siren: str) -> list[dict] | None:
+        """Actes de sous-traitance déclarés depuis 2024 où la société est sous-traitante, ou donneuse d'ordre. None si la
+        recherche a échoué : complément des marchés, elle ne doit pas les faire perdre."""
+        w = (f'idsoustraitant is not null and idsoustraitant != "CDL" and (startswith(idsoustraitant, "{siren}") '
+             f"or {titulaire_clause(CURRENT, siren)})")
+        try:
+            _, listing = await get_json(API.format(ds=CURRENT), params={"where": w, "limit": 50, "select": SUB_FIELDS,
+                                                                       "order_by": "datenotificationactesoustraitance desc"})
+        except Exception as exc:
+            log.warning("Sous-traitance (DECP) %s : %s", siren, exc)
+            return None
+        out, seen = [], set()
+        for r in listing.get("results") or []:
+            sub, holder = str(r.get("idsoustraitant") or "")[:9], str(r.get("titulaire_id_1") or "")[:9]
+            if not sub:
+                continue
+            received = sub == siren
+            other = holder if received else sub
+            row = {"id": r.get("id"), "role": "sous-traitante" if received else "donneuse d'ordre",
+                   "autre_siren": other if other.isdigit() and len(other) == 9 else None, "acheteur_siren": str(r.get("acheteur_id") or "")[:9] or None,
+                   "objet": (r.get("objet") or "")[:200], "montant": _float(r.get("montantactesoustraitance")),
+                   "date": (r.get("datenotificationactesoustraitance") or "")[:10] or None}
+            k = tuple(row.values())
+            if k not in seen:
+                seen.add(k)
+                out.append(row)
+        return out
 
     async def marches(self, siren: str, limit: int = 100) -> ConnectorResult:
         res, n_cur, items_cur, stats_cur, buyers_cur = await self._dataset(CURRENT, siren, limit)
@@ -139,6 +181,7 @@ class DecpConnector(Connector):
             names = {m["acheteur_siren"]: m.get("acheteur_nom") for m in items if m.get("acheteur_nom")}
             for k, b in acheteurs.items():
                 b["nom"] = b.get("nom") or names.get(k)
+        subs = await self._subcontracts(siren)
         total = n_cur + n_old
         data = {
             "total": total, "montant_total": round(sum(v["total"] for v in par_nature.values()), 2),
@@ -146,7 +189,7 @@ class DecpConnector(Connector):
             "principaux_acheteurs": sorted(acheteurs.values(), key=lambda b: -b["total"])[:30],
             "co_titulaire": sum(1 for m in items if m["role"] == "co-titulaire"),
             "marches": items[:limit], "tronque": total > len(items),
-            "jeux": {CURRENT: n_cur, LEGACY: n_old}, "coupure": CUTOVER,
+            "jeux": {CURRENT: n_cur, LEGACY: n_old}, "coupure": CUTOVER, "sous_traitances": subs,
         }
         return ConnectorResult.from_http(
             self, res, data, payload={"siren": siren, "total": total, "jeux": data["jeux"]},

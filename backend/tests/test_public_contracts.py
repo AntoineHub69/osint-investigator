@@ -146,3 +146,29 @@ def test_pick_companies_prioritizes_root_and_elected():
     by_id = {e.id: e for e in (root, other, elue, mairie, elu)}
     picked = pick_companies(root, by_id, rels, 10, _public_body)
     assert [e.id for e in picked] == ["c1", "c3", "c2"]  # la commune (organisme public) est écartée
+
+
+def test_subcontracts_are_read_and_their_failure_keeps_the_contracts():
+    rows = [{"id": "m1", "objet": "Voirie", "acheteur_id": "21630123400011", "titulaire_id_1": "99999999900011", "idsoustraitant": "41148300000012",
+             "montantactesoustraitance": "4350.5", "datenotificationactesoustraitance": "2025-02-01"},
+            {"id": "m2", "objet": "Toiture", "acheteur_id": "21630123400011", "titulaire_id_1": "41148300000012", "idsoustraitant": "FR123",
+             "montantactesoustraitance": None, "datenotificationactesoustraitance": None}]
+
+    def run(status):
+        def handler(request: httpx.Request):
+            if "idsoustraitant" in request.url.params.get("select", ""):
+                return httpx.Response(status, json={"results": [*rows, rows[0]]})
+            return httpx.Response(200, json={"total_count": 0, "results": []})
+
+        with respx.mock(assert_all_called=False) as router:
+            router.get(url__regex=r"https://data\.economie\.gouv\.fr/.*").mock(side_effect=handler)
+            return asyncio.run(DecpConnector().marches("411483000")).data
+
+    got = run(200)["sous_traitances"]
+    assert [(s["role"], s["autre_siren"], s["montant"]) for s in got] == [("sous-traitante", "999999999", 4350.5), ("donneuse d'ordre", None, None)]
+    from app.db import SessionLocal
+    from app.models import HttpCache
+    with SessionLocal() as db:
+        db.query(HttpCache).delete()
+        db.commit()
+    assert run(400)["sous_traitances"] is None

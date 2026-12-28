@@ -1733,6 +1733,21 @@ class Investigator(Transactions, Resumable):
 
         self.write(finish)
         self.logline("Investigation terminée")
+        self.update_neighbours()
+
+    def update_neighbours(self):
+        """Ce dossier peut révéler un lien dans un dossier plus ancien : ses règles inter-dossiers sont recalculées."""
+        from .cross_rules import neighbours, refresh
+
+        inv_id = self.inv.id
+        try:
+            with SessionLocal() as db:  # session à part : une erreur ici ne touche pas le dossier terminé
+                n = refresh(db, neighbours(db, inv_id))
+        except Exception:
+            log.exception("Dossiers voisins de %s non actualisés", inv_id)
+            return
+        if n:
+            self.logline(f"Liens entre dossiers : {n} dossier(s) antérieur(s) mis à jour")
 
 
 def _person_parts(dg: dict) -> tuple[str, str]:

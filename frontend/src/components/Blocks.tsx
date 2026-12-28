@@ -66,6 +66,8 @@ export function RedFlagCard({ f, invId }: { f: any; invId: string }) {
                     <span className="text-slate-400">{k} :</span>{" "}
                     {typeof v === "string" && v.startsWith("http") ? (
                       <a className="text-teal-700 underline" href={v} target="_blank" rel="noreferrer">{v}</a>
+                    ) : k === "dossier" || k === "dossier_lie" ? (
+                      <Link className="text-teal-700 underline" href={`/investigations/${v}`}>ouvrir l'autre dossier</Link>
                     ) : typeof v === "object" ? JSON.stringify(v) : String(v)}
                   </div>
                 ))}

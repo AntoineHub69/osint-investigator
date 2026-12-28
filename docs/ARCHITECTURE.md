@@ -5,7 +5,7 @@
 │ Frontend Next.js       │ ─────────────▶ │ API FastAPI                                     │
 │ - tableau de bord      │                │  api/routes.py        REST /api/*               │
 │ - fiches, graphe,      │ ◀───────────── │  services/investigation.py  moteur en cascade   │
-│   finances, timeline   │   PDF          │  services/redflags.py       80 règles           │
+│   finances, timeline   │   PDF          │  services/redflags.py       88 règles           │
 └────────────────────────┘                │  services/financial.py      audit pluriannuel   │
                                           │  services/ai.py             IA optionnelle      │
                                           │  services/report.py         HTML → PDF          │
