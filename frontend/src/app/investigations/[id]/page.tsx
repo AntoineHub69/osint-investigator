@@ -18,6 +18,7 @@ import ContractsPanel from "@/components/ContractsPanel";
 import H2aPanel from "@/components/H2aPanel";
 import SanctionsPanel from "@/components/SanctionsPanel";
 import ActsPanel from "@/components/ActsPanel";
+import ExecutiveSummary from "@/components/ExecutiveSummary";
 import BridgesPanel from "@/components/BridgesPanel";
 import { ActCrossings } from "@/components/ActCitations";
 import ChangesPanel from "@/components/ChangesPanel";
@@ -214,6 +215,7 @@ function InvestigationPage({ id }: { id: string }) {
                     <span className="text-xs text-slate-400">Moteur : {inv.summary_engine}</span>
                   </div>
                   <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{inv.summary}</div>
+                  <ExecutiveSummary data={inv.synthese} />
                 </section>
                 {!isPerson && <section className="card p-5">
                   <h2 className="mb-3 font-semibold">Identité</h2>

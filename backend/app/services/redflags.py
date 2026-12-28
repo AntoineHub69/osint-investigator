@@ -8,7 +8,7 @@ import logging
 from collections import Counter, defaultdict
 from datetime import date
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -137,8 +137,10 @@ def _months_between(a: date, b: date) -> int:
     return abs((a.year - b.year) * 12 + a.month - b.month)
 
 
-def store_score(inv: Investigation, flags: list[RedFlag], by_id: dict[str, Entity]) -> None:
-    detail = scoring.global_score(flags, by_id, sources.missing(inv.sources_state))
+def store_score(db: Session, inv: Investigation, flags: list[RedFlag], by_id: dict[str, Entity], today: date | None = None) -> None:
+    accounts = {eid: end for eid, end in db.execute(select(Financial.entity_id, func.max(Financial.fiscal_year_end))
+                                                    .where(Financial.investigation_id == inv.id).group_by(Financial.entity_id))}
+    detail = scoring.global_score(flags, by_id, sources.missing(inv.sources_state), today, accounts)
     root = next((e for e in by_id.values() if e.is_root), None)
     skipped = (((root.data if root else None) or {}).get("controles_legaux") or {}).get("non_evalues") or []
     detail["controles_interrompus"] = list(dict.fromkeys(s["controle"] for s in skipped))
@@ -146,11 +148,12 @@ def store_score(inv: Investigation, flags: list[RedFlag], by_id: dict[str, Entit
 
 
 def backfill_scores(db: Session) -> int:
-    """Score des investigations terminées avant son introduction, à partir de leurs signaux déjà enregistrés."""
-    ids = list(db.scalars(select(Investigation.id).where(Investigation.status == "done", Investigation.risk_score.is_(None))))
+    """Score des investigations terminées avant sa forme actuelle (quatre dimensions), à partir de leurs signaux déjà enregistrés."""
+    ids = [i for i, detail in db.execute(select(Investigation.id, Investigation.risk_detail).where(Investigation.status == "done"))
+           if "dimensions" not in (detail or {})]
     for inv_id in ids:
         by_id = {e.id: e for e in db.scalars(select(Entity).where(Entity.investigation_id == inv_id))}
-        store_score(db.get(Investigation, inv_id), list(db.scalars(select(RedFlag).where(RedFlag.investigation_id == inv_id))), by_id)
+        store_score(db, db.get(Investigation, inv_id), list(db.scalars(select(RedFlag).where(RedFlag.investigation_id == inv_id))), by_id)
         db.commit()
         db.expunge_all()  # mémoire limitée : un dossier à la fois
     return len(ids)
@@ -547,7 +550,7 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
         e.risk_score = scoring.entity_score(per_entity.get(e.id, []))
     if root:
         root.data = {**(root.data or {}), "controles_legaux": {"version": CONTROLS_VERSION, "date": today.isoformat(), "non_evalues": fb.skipped}}
-    store_score(inv, fb.items, by_id)
+    store_score(db, inv, fb.items, by_id, today)
     db.commit()
     return fb.items
 

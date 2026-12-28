@@ -513,7 +513,7 @@ def refresh(db: Session, inv_ids: list[str]) -> int:
             flags = list(db.scalars(select(RedFlag).where(RedFlag.investigation_id == inv_id)))
             for e in entities:
                 e.risk_score = scoring.entity_score([f for f in flags if f.entity_id == e.id])
-            store_score(inv, flags, {e.id: e for e in entities})
+            store_score(db, inv, flags, {e.id: e for e in entities})
             changed += 1
         db.commit()
         db.expunge_all()

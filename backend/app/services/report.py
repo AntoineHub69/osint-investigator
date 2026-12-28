@@ -14,10 +14,11 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
 from .act_links import fr
-from . import ai, financial, legal, network
+from . import ai, executive, financial, legal, network
 from . import sources as source_policy
 from .accounts_audit import _by_year, bfr_series, flows_series
 from .normalize import TRANCHES_EFFECTIFS
+from .proof import Proofs
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=select_autoescape(["html"]))
@@ -259,6 +260,7 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
     persons.sort(key=lambda x: (x["entity"].depth, -len(x["mandats"])))
 
     ctx = ai.build_context(db, inv)
+    proofs = Proofs(db, inv.id)
     chains = network.control_chains(ents, rels)
     doms = network.shared_domiciliations(ents, rels)
     rdata = (root.data or {}) if root else {}
@@ -315,6 +317,8 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         "bilan_sanctions": (root.data or {}).get("sanctions") if root else None,
         "sanctions": sorted((d for d in docs if d.kind == "sanction"), key=lambda d: (d.homonym_risk != "faible", str(d.date or "")))[:30],
         "score": inv.risk_detail,
+        "synthese": executive.build(flags, by_id, inv.risk_detail),
+        "preuves": {f.id: proofs.of(f, 6) for f in flags},
         "problemes_sources": [x for x in source_policy.report(inv.sources_state) if x["statut"] in ETAT_SOURCE],
         "etat_source": ETAT_SOURCE,
         "generated_at": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"),
