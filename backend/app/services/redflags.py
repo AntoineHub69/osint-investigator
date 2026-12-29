@@ -20,6 +20,7 @@ from .global_index import index_dossier
 from .legal import CONTROLS_VERSION
 from .legality import RULES_LEGALITY, _is_cac, legality_flags
 from .normalize import TRANCHES_EFFECTIFS
+from .offshore import offshore_flags
 from .qualify import normalize
 
 log = logging.getLogger(__name__)
@@ -76,6 +77,10 @@ RULES_DOC = {
     "SUBVENTIONS_ELEVEES": "Subventions d'exploitation reçues (liasse) d'au moins 50 000 € et 10 % du chiffre d'affaires.",
     "DISTRIBUTION_SUPERIEURE_RESULTAT": "Sortie de capitaux propres (dividendes estimés) supérieure au bénéfice de l'exercice précédent, ou pendant des pertes.",
     "FINANCEMENT_ASSOCIES_ELEVE": "Emprunts et dettes financières divers (comptes courants d'associés notamment) supérieurs à 30 % du bilan.",
+    "BILAN_DESEQUILIBRE": "Total de l'actif différent du total du passif dans les comptes déposés.",
+    "TRESORERIE_NETTE_NEGATIVE": "Fonds de roulement et trésorerie nette négatifs sur les deux derniers exercices.",
+    "CONFIDENTIALITE_HORS_SEUILS": "Compte de résultat déclaré confidentiel alors que le bilan et l'effectif dépassent les seuils des petites entreprises.",
+    "OFFSHORE_LEAKS": "Nom identique à une fiche de la base Offshore Leaks (ICIJ) liée à la France. Homonymie à lever.",
     **RULES_LEGALITY,
     **RULES_CROSS,
 }
@@ -530,6 +535,8 @@ def detect_red_flags(db: Session, inv: Investigation, today: date | None = None)
         if d.kind == "sanction" and d.homonym_risk != "eleve":
             fb.guard("sanctions", by_id.get(d.entity_id), sanction_flags, d, by_id)
 
+    fb.guard("fuites offshore", root, offshore_flags, docs, by_id)
+
     # Société recherchée, et sociétés liées dont les comptes détaillés ont été obtenus au passage
     for ent in entities:
         if ent.kind == "company" and (ent.is_root or (ent.data or {}).get("comptes_inpi")):
@@ -879,6 +886,7 @@ def _fmt(v) -> str:
 
 def audit_accounts(fb: FlagBuilder, root: Entity, relations: list[Relation], fins: list[Financial]):
     from .accounts_audit import cac_thresholds_exceeded
+    from .balance_reading import balance_flags
 
     data = root.data or {}
     inpi = data.get("comptes_inpi") or {}
@@ -947,6 +955,7 @@ def audit_accounts(fb: FlagBuilder, root: Entity, relations: list[Relation], fin
                            "resultat_exceptionnel": p.get("resultat_exceptionnel")}], [sid_inpi])
 
     flows_flags(fb, root, saisis, audits, sid_inpi)
+    balance_flags(fb, root, saisis, eff, sid_inpi)
 
     # Analyse du texte des PDF déposés
     for a in audits:

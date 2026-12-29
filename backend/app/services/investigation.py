@@ -55,6 +55,7 @@ DEFAULT_OPTIONS = {
     "shared_address": True,
     "press": True,
     "judicial": True,
+    "offshore": True,
     "bodacc_linked": True,  # BODACC aussi pour les sociétés liées (procédures collectives)
 }
 
@@ -1668,6 +1669,13 @@ class Investigator(Transactions, Resumable):
 
         await self.step("sanctions", "Criblage des sanctions", sanctions)
         await self.step("h2a", "Sanctions H2A", lambda: self.h2a_check(root))
+        if self.options["offshore"]:
+            await self.step("offshore", "Offshore Leaks (ICIJ)", lambda: self.offshore_check(root))
+
+    async def offshore_check(self, root: Entity):
+        from . import offshore
+
+        offshore.log_result(self, await offshore.screen(self, root))
 
     async def sector_comparison(self, root: Entity):
         from .benchmark import benchmark_entity

@@ -47,6 +47,7 @@ POLICIES = [
     Policy("sanctions_ue", "Sanctions de l'Union européenne", ("webgate.ec.europa.eu",)),
     Policy("amf", "AMF", ("www.amf-france.org",)),
     Policy("h2a", "H2A (commissaires aux comptes)", ("h2a-france.org",), retries=3),
+    Policy("offshore_leaks", "Offshore Leaks (ICIJ)", ("offshoreleaks.icij.org",), ttl=7 * DAY, retries=3),
     Policy("insee_sirene", "INSEE Sirene", ("api.insee.fr",)),
     Policy("inpi_rne", "INPI (registre national des entreprises)", ("registre-national-entreprises.inpi.fr",)),
     Policy("judilibre", "Judilibre", ("api.piste.gouv.fr", "oauth.piste.gouv.fr")),

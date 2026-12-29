@@ -17,6 +17,7 @@ from ..services.legal import control_grid, flag_legal
 from ..services.cross_rules import neighbours, refresh
 from ..services.global_index import remove
 from ..services import executive
+from ..services.balance_reading import reading
 from ..services.redflags import RULES_DOC, detect_red_flags
 
 router = APIRouter(prefix="/api")
@@ -404,12 +405,14 @@ def financials(inv_id: str, entity_id: str | None = None, db: Session = Depends(
         entity_id = root.id
     e = db.get(Entity, entity_id)
     fins = list(db.scalars(select(Financial).where(Financial.entity_id == entity_id)))
+    inpi = (e.data or {}).get("comptes_inpi") or {}
     # Comparaison : sociétés liées disposant de comptes publics
     peers = db.execute(
         select(Entity.id, Entity.label, func.count(Financial.id)).join(Financial, Financial.entity_id == Entity.id)
         .where(Entity.investigation_id == inv_id).group_by(Entity.id, Entity.label)
     ).all()
     return {"entity": entity_out(e), "analysis": financial.analyze(fins, (e.data or {}).get("identite")),
+            "lecture_bilan": reading(inpi.get("bilans_saisis"), inpi.get("source_id")),
             "benchmark": (e.data or {}).get("benchmark"),
             "entities_with_financials": [{"id": p[0], "label": p[1], "exercices": p[2]} for p in peers]}
 

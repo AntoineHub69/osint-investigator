@@ -9,6 +9,7 @@ from .h2a import H2aSanctionsConnector
 from .inpi import InpiRneConnector
 from .insee import InseeSireneConnector
 from .judilibre import JudilibreConnector
+from .offshore_leaks import OffshoreLeaksConnector
 from .pappers import PappersConnector
 from .press import GdeltPressConnector, GoogleNewsConnector
 from .ratios import RatiosConnector
@@ -29,8 +30,9 @@ gels = GelsAvoirsConnector()
 eu_sanctions = EuSanctionsConnector()
 boamp = BoampConnector()
 h2a = H2aSanctionsConnector()
+offshore_leaks = OffshoreLeaksConnector()
 
-ALL: list[Connector] = [annuaire, bodacc, ratios, decp, boamp, amf, gels, eu_sanctions, h2a, insee, inpi, google_news, gdelt, judilibre, pappers]
+ALL: list[Connector] = [annuaire, bodacc, ratios, decp, boamp, amf, gels, eu_sanctions, h2a, offshore_leaks, insee, inpi, google_news, gdelt, judilibre, pappers]
 
 # Sources identifiées mais pas encore intégrées (statut transparent dans l'interface).
 PLANNED = [
