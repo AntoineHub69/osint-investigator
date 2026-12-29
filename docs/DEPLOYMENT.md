@@ -21,6 +21,17 @@ Réveil de l'API : l'interface réveille `osint-api` dès son propre démarrage,
 les données quand l'API répond (jusqu'à 3 minutes). Les lectures sont relancées ; les écritures attendent le réveil et ne
 sont jamais envoyées deux fois. La cause exacte d'un échec est dans les journaux Render de `osint-web`.
 
+Lecture des actes : tous les actes de la cible et des sociétés reliées directement à elle sont lus, sans limite de temps. Sur
+l'offre gratuite (processeur très partagé) cela peut prendre des heures. Aucune requête web ne dure aussi longtemps : la
+lecture se fait dans un processus séparé et l'interface ne demande que l'avancement. Pour que Render n'endorme pas l'API au bout
+de 15 minutes, elle s'appelle elle-même toutes les 10 minutes par son adresse publique (`RENDER_EXTERNAL_URL`, fournie par
+Render), seulement pendant qu'un travail est en cours. Quotas à surveiller si des lectures tournent jour et nuit : 750 heures par
+mois pour l'ensemble des services gratuits Render (au-delà, ils sont suspendus jusqu'au mois suivant), 100 CU-heures chez Neon,
+10 000 appels ou 10 000 Mo par jour à l'INPI. Une lecture interrompue par l'un d'eux reprend où elle en était.
+
+Place en base : texte des documents lus plafonné (`DOCUMENT_CACHE_MAX_MB`, 80 Mo), réponses des sources plafonnées
+(`HTTP_CACHE_MAX_MB`, 250 Mo), les plus anciennes étant retirées, aussi pendant une longue lecture. Les PDF ne sont jamais conservés.
+
 Limites : réveil lent après inactivité ; une investigation profonde peut durer plusieurs minutes ;
 Render déconseille ses instances gratuites pour la production. Render Postgres gratuit expire après 30 jours
 (d'où Neon). Vercel Hobby est réservé à un usage non commercial.

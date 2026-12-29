@@ -8,7 +8,6 @@ Parcours en largeur à partir d'une entreprise racine :
 avec profondeur configurable, plafond d'entités, déduplication par clé et
 traçabilité de chaque fait vers la SourceRecord qui l'a produit."""
 import asyncio
-import copy
 import re
 import gc
 import logging
@@ -19,7 +18,6 @@ from datetime import date, datetime, timezone
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from sqlalchemy.orm.attributes import flag_modified
 
 from ..config import get_settings
 from ..connectors import registry
@@ -36,7 +34,8 @@ from .normalize import (
     mandate_profile,
 )
 from . import press_search, sources
-from .resume import Resumable, clear
+from .act_reading import ActReading, ActsUnread, GiveWay
+from .resume import AGAIN, Resumable, clear
 from .tx import Transactions
 from .press_search import PressTarget
 from .qualify import homonym_risk, normalize
@@ -60,7 +59,7 @@ DEFAULT_OPTIONS = {
 }
 
 
-class Investigator(Transactions, Resumable):
+class Investigator(Transactions, Resumable, ActReading):
     def __init__(self, db: Session, inv: Investigation):
         self.db = db
         self.inv = inv
@@ -72,16 +71,12 @@ class Investigator(Transactions, Resumable):
         self.seen_persons: set[str] = set()
         self.failed: set[str] = set()  # libellés des étapes en échec (source indisponible, délai dépassé)
         self.batch = max(2, self.settings.concurrency * 2)
-        self.cascade_budget = max(1, self.settings.cascade_budget_min) * 60  # au-delà : conclusion avec les données collectées
         # Statistiques par source et disjoncteur : une source qui échoue 3 fois de suite est
-        # écartée pour le reste de la cascade au lieu de consommer le budget de temps en délais.
+        # écartée pour le reste de la cascade au lieu de faire attendre le délai maximal à chaque société.
         self.source_stats: dict[str, dict] = {}
         self.source_failures: dict[str, int] = {}
         self.source_disabled: set[str] = set()
-        # Lecture des actes (OCR) : résultats par société et budget de temps commun
-        self.lectures: dict[str, dict] = {}
-        self.ocr_deadline: float | None = None
-        self.ocr_budget_hit = False
+        self.init_reading()
         # Historique : annonces BODACC réduites aux champs comparés, par SIREN, avec l'étendue de la lecture
         self.history_bodacc: dict[str, tuple[list[dict], str]] = {}
         self.ahead = Ahead()
@@ -272,7 +267,7 @@ class Investigator(Transactions, Resumable):
                 if breaker and self.source_failures[src] >= 3 and src not in self.source_disabled:
                     self.source_disabled.add(src)
                     self.logline(f"Source « {src} » indisponible (3 échecs consécutifs) : ignorée pour la suite de la "
-                                 "cascade afin de ne pas épuiser le budget de temps", "warning")
+                                 "cascade", "warning")
         return None
 
     # ------------------------------------------------------------------ résolution
@@ -835,299 +830,15 @@ class Investigator(Transactions, Resumable):
                     ))
                 self.store_accounts(root, res.data, sid)
                 self.db.flush()
-                # Les actes d'abord : ils révèlent des associés et des sociétés que la cascade doit suivre
-                await self.safe("INPI RNE – lecture des actes", self.read_acts(root, res.data["documents"], sid),
-                                timeout=self.settings.ocr_budget_min * 60 + 120)
+                # Texte des comptes seulement : ce qui est numérisé est lu plus tard, avec les actes (read_everything)
+                self.ocr_later = True
                 await self.safe("INPI RNE – analyse des comptes déposés", self.audit_account_pdfs(root, res.data["documents"]),
-                                timeout=180 + self.settings.ocr_budget_min * 60)
-                await self.link_acts(root)
-                self.store_lectures(root)
+                                timeout=STEP_TIMEOUT * 4)
         else:
             msg = "INPI RNE non configuré : actes et comptes PDF non listés (compte gratuit requis)"
             if (root.data.get("identite") or {}).get("non_diffusible"):
                 msg += ". Pour une entreprise non diffusible, le RNE permettrait aussi de récupérer la composition avec dates de naissance"
             self.logline(msg, "warning")
-        self.db.commit()
-
-    async def audit_account_pdfs(self, root: Entity, documents: list[dict], limit: int = 2):
-        """Télécharge les derniers comptes publics déposés (PDF), en extrait le texte (sans OCR) et
-        y recherche le rapport du commissaire aux comptes, l'opinion émise, les mentions de dons…
-        Un fichier à la fois, supprimé aussitôt analysé (mémoire limitée)."""
-        from .accounts_audit import extract_pdf_isolated
-        from .doc_cache import deposit
-
-        comptes = [d for d in documents if d["kind"] == "comptes" and not d.get("confidentiel")]
-        comptes.sort(key=lambda d: d.get("date_cloture") or d.get("date") or "", reverse=True)
-        audits = list((root.data or {}).get("audit_documents") or [])  # déjà analysés avant une coupure
-        read = {a["url"] for a in audits}
-        for doc in comptes[:limit]:
-            if doc["url"] in read:
-                continue
-            try:
-                self.checkpoint()
-                async with deposit(doc["url"], accounts=True) as dep:
-                    result = await asyncio.to_thread(extract_pdf_isolated, dep.path)
-                    result = await self.ocr_if_scanned(root, doc, dep, result)
-            except Exception as exc:
-                self.logline(f"Comptes clos le {doc.get('date_cloture')} : analyse impossible ({type(exc).__name__})", "warning")
-                continue
-            sid = self.record(ConnectorResult(
-                connector="inpi_rne", source_name="INPI – RNE (comptes déposés, PDF)", url=doc["url"],
-                public_url=f"https://data.inpi.fr/entreprises/{root.siren}", status_code=200, sha256=dep.sha256, data=None,
-                fetched_at=dep.fetched_at, payload={"date_cloture": doc.get("date_cloture"), "taille_octets": dep.size,
-                         "pages": result["pages_total"], "texte_exploitable": result["texte_exploitable"]},
-            ))
-            audits.append({"date_cloture": doc.get("date_cloture"), "date_depot": doc.get("date"), "url": doc["url"],
-                           "source_id": sid, **result})
-            etat = ("document numérisé, lu par OCR (lignes sûres seulement)" if result.get("lecture_ocr") else "texte analysé"
-                    if result["texte_exploitable"] else "document numérisé, texte non exploitable (OCR indisponible ou budget atteint)")
-            self.logline(f"Comptes clos le {doc.get('date_cloture')} : {result['pages_total']} page(s), {etat}")
-            root.data = {**root.data, "audit_documents": list(audits)}
-            gc.collect()
-        root.data = {**root.data, "audit_documents": audits}
-        self.db.flush()
-
-    # ------------------------------------------------------------------ lecture des actes (OCR)
-    ACT_TYPES = re.compile(r"cession|apport|capital|statuts|proces[- ]verbal|\bpv\b|decision|transmission|"
-                           r"fusion|souscri|actions?|parts?|nantissement|agrement|nomination|renouvel|mandat|changement de|demission|associes?|dissolution|liquidation|"
-                           r"prorogation|poursuite d.activite", re.I)
-    # Lus en premier : les actes qui disent qui détient la société
-    ACT_FIRST = re.compile(r"cession|statuts|souscri|apport|capital|associes?", re.I)
-    ACT_MANDATES = re.compile(r"renouvel|nomination|mandat|changement de|commissaires? aux apports", re.I)
-
-    def ocr_ok(self) -> bool:
-        from .ocr import ocr_available
-
-        if not self.settings.ocr_enabled or not ocr_available():
-            return False
-        if self.ocr_deadline is None:
-            self.ocr_deadline = time.monotonic() + max(1, self.settings.ocr_budget_min) * 60
-        if time.monotonic() > self.ocr_deadline:
-            if not self.ocr_budget_hit:
-                self.ocr_budget_hit = True
-                self.logline(f"Lecture des documents numérisés : budget de {self.settings.ocr_budget_min} min atteint, "
-                             "documents suivants non lus (lisibles depuis l'onglet Documents)", "warning")
-            return False
-        return True
-
-    def doc_row(self, ent: Entity, doc: dict, sid: str | None) -> Document:
-        """Document de la bibliothèque correspondant à un acte ou des comptes INPI (créé si besoin)."""
-        row = self.db.scalar(select(Document).where(Document.investigation_id == self.inv.id, Document.url == doc["url"]))
-        if not row:
-            row = Document(investigation_id=self.inv.id, entity_id=ent.id, kind=doc["kind"], title=(doc.get("title") or "Document")[:500],
-                           url=doc["url"], date=to_date(doc.get("date") or doc.get("date_cloture")), publisher="INPI – RNE",
-                           qualification="information", homonym_risk="faible", data=doc, source_id=sid)
-            self.db.add(row)
-            self.db.flush()
-        return row
-
-    def lecture_bucket(self, ent: Entity) -> dict:
-        return self.lectures.setdefault(ent.siren or ent.id, {
-            "entity_id": ent.id, "siren": ent.siren, "societe": ent.label,
-            "documents": [], "operations": [], "a_verifier": [], "passages_a_verifier": []})
-
-    def add_reading(self, ent: Entity, doc: dict, reading: dict, sid: str):
-        """Range le résultat d'une lecture : opérations lues (texte natif ou dactylographié bien reconnu)
-        d'un côté, tout ce qui est manuscrit ou incertain de l'autre, chacun avec son document d'origine."""
-        from .act_index import index_reading
-        from .act_links import FACT_KEYS
-
-        summary = {k: reading.get(k) for k in ("pages_total", "pages_lues", "pages_texte", "pages_ocr", "pages_non_lues",
-                                                "lignes_ocr", "lignes_incertaines", "erreurs")}
-        facts = {k: v for k, v in (reading.get("faits") or {}).items() if k in FACT_KEYS} or None
-
-        def save() -> Document:
-            row = self.doc_row(ent, doc, sid)
-            row.data = {**(row.data or {}), "lecture": {**summary, "operations": len(reading.get("operations") or []),
-                                                        "a_verifier": len(reading.get("a_verifier") or [])}}
-            index_reading(self.db, ent, doc, facts)
-            return row
-
-        row = self.write(save)
-        pdf = f"/api/investigations/{self.inv.id}/documents/{row.id}/pdf"
-        ref = {"document_id": row.id, "document": doc.get("title"), "date_document": doc.get("date"), "pdf": pdf, "source_id": sid,
-               "siren_document": ent.siren, "societe_document": ent.label}
-        if doc.get("date_cloture"):
-            ref["exercice"] = doc["date_cloture"]
-        b = self.lecture_bucket(ent)
-        for k in ("documents", "operations", "a_verifier", "passages_a_verifier"):  # relecture : remplace la précédente
-            b[k] = [x for x in b.get(k) or [] if x.get("document_id") != row.id]
-        b["documents"].append({**ref, **summary, "kind": doc.get("kind"), "faits": facts})
-        b["operations"] += [{**o, **ref, "pdf": f"{pdf}#page={o['page']}"} for o in reading.get("operations") or []]
-        b["a_verifier"] += [{**o, **ref, "pdf": f"{pdf}#page={o['page']}"} for o in reading.get("a_verifier") or []]
-        b["passages_a_verifier"] += [{**p, **ref, "pdf": f"{pdf}#page={p['page']}"} for p in reading.get("passages_a_verifier") or []]
-        if self.active and (root := self.root_entity()) is not None:
-            def keep():
-                self.store_lectures(root)
-                self.save_state()
-
-            self.write(keep)  # une coupure ne fait relire aucun document
-
-    async def read_pdf_url(self, ent: Entity, doc: dict) -> tuple[dict, str]:
-        from .doc_cache import deposit
-        from .ocr import read_document_isolated
-
-        siren, max_pages = ent.siren, self.settings.ocr_max_pages if self.ocr_ok() else 0
-        self.checkpoint()  # téléchargement et OCR durent plusieurs minutes : aucune transaction ouverte pendant ce temps
-        async with deposit(doc["url"]) as dep:
-            reading = await asyncio.to_thread(read_document_isolated, dep.path, siren, max_pages, timeout=self.read_timeout())
-        reading["deja_lu"] = dep.cached
-        reading.pop("_pages_sures", None)
-        result = ConnectorResult(
-            connector="inpi_rne", source_name="INPI – RNE (acte déposé, PDF)", url=doc["url"],
-            public_url=f"https://data.inpi.fr/entreprises/{siren}", status_code=200, sha256=dep.sha256, data=None,
-            fetched_at=dep.fetched_at, payload={"titre": doc.get("title"), "date": doc.get("date"), "taille_octets": dep.size,
-                     **{k: reading.get(k) for k in ("pages_total", "pages_texte", "pages_ocr", "lignes_incertaines")}})
-        return reading, self.write(lambda: self.record(result))
-
-    async def read_acts(self, ent: Entity, documents: list[dict], list_sid: str | None = None):
-        """Lit les actes les plus récents touchant au capital (cessions, apports, augmentations, statuts, PV) :
-        texte natif ou OCR, montants contre titres, et passages manuscrits à vérifier à la main."""
-        from .accounts_audit import _norm
-        from .doc_cache import fully_read
-
-        actes = [d for d in documents if d.get("kind") == "acte"
-                 and self.ACT_TYPES.search(_norm(" ".join([d.get("title") or "", *[t or "" for t in d.get("types") or []]])))]
-        actes.sort(key=lambda d: d.get("date") or "", reverse=True)
-        actes.sort(key=lambda d: not self.ACT_FIRST.search(_norm(" ".join([d.get("title") or "", *[t or "" for t in d.get("types") or []]]))))
-        b = self.lecture_bucket(ent)
-        b["actes_disponibles"] = sum(1 for d in documents if d.get("kind") == "acte")
-        b["actes_capital"] = len(actes)
-        # Liste des dépôts : un renouvellement ou un rapport de commissaire aux apports peut y figurer sans avoir été lu
-        b["depots_actes"] = [{"date": (d.get("date") or "")[:10], "titre": d.get("title")} for d in documents if d.get("kind") == "acte"]
-        limit = self.settings.ocr_docs_per_company
-        # En plus des actes sur le capital : les derniers portant sur les mandats, et les rapports sur les apports
-        extra = [d for d in actes[limit:] if self.ACT_MANDATES.search(_norm(d.get("title") or ""))]
-        extra.sort(key=lambda d: d.get("date") or "", reverse=True)
-        b["non_lus"] = []
-        read = self.read_urls(b)
-        for doc in actes[:limit] + extra[:self.settings.ocr_mandate_docs]:
-            if doc.get("url") in read:  # lu avant une coupure
-                continue
-            if not self.ocr_ok() and self.ocr_budget_hit and not fully_read(doc["url"]):
-                b.setdefault("non_lus", []).append({"document": doc.get("title"), "date": doc.get("date"),
-                                                    "document_id": self.doc_row(ent, doc, list_sid).id})
-                continue
-            try:
-                reading, sid = await self.read_pdf_url(ent, doc)
-            except Exception as exc:
-                self.logline(f"Acte « {doc.get('title')} » de {ent.label} : lecture impossible ({type(exc).__name__})", "warning")
-                continue
-            self.add_reading(ent, doc, reading, sid)
-            self.logline(f"Acte « {(doc.get('title') or '')[:60]} » ({ent.label}) : {reading['pages_total']} page(s), "
-                         f"{reading['pages_ocr']} lue(s) par OCR{' (déjà lu, repris du cache)' if reading.get('deja_lu') else ''}, {len(reading['operations'])} opération(s) lue(s), "
-                         f"{len(reading['a_verifier'])} mention(s) et {len(reading['passages_a_verifier'])} page(s) à vérifier à la main")
-            gc.collect()
-        self.db.flush()
-
-    async def ocr_if_scanned(self, ent: Entity, doc: dict, dep, result: dict) -> dict:
-        """Comptes numérisés : OCR, puis analyse (CAC, participations…) sur les seules lignes sûres.
-        Les mentions manuscrites ou incertaines vont dans la lecture « à vérifier à la main »."""
-        from .accounts_audit import analyze_pdf_text
-        from .doc_cache import fully_read
-        from .ocr import read_document_isolated
-
-        native = bool(result.get("texte_exploitable"))
-        if not native and not self.ocr_ok() and not fully_read(doc["url"]):
-            return result
-        siren = ent.siren
-        self.checkpoint()
-        # Texte natif : pas d'OCR, seuls les faits (filiales, mandats déclarés, cautions) sont relevés
-        try:
-            reading = await asyncio.to_thread(read_document_isolated, dep.path, siren, 0 if native else self.settings.ocr_max_pages,
-                                              timeout=120 if native else self.read_timeout())
-        except Exception as exc:
-            if not native:
-                raise
-            # L'analyse du texte est déjà faite : seul le relevé complémentaire manque
-            self.logline(f"Comptes de {ent.label} : relevé des faits impossible ({type(exc).__name__})", "warning")
-            return result
-        sure = reading.pop("_pages_sures", [])
-        sid = self.record(ConnectorResult(
-            connector="inpi_rne", source_name="INPI – RNE (comptes déposés, PDF)" if native else "INPI – RNE (comptes déposés, PDF lu par OCR)", url=doc["url"],
-            public_url=f"https://data.inpi.fr/entreprises/{ent.siren}", status_code=200, sha256=dep.sha256, data=None,
-            fetched_at=dep.fetched_at, payload={"date_cloture": doc.get("date_cloture"), **{k: reading.get(k) for k in ("pages_total", "pages_ocr", "lignes_incertaines")}}))
-        self.add_reading(ent, doc, reading, sid)
-        if native:
-            return result
-        analysis = analyze_pdf_text(sure)
-        return {**result, **analysis, "pages_total": result.get("pages_total"), "lecture_ocr": True,
-                "texte_exploitable": analysis["texte_exploitable"]}
-
-    def read_timeout(self) -> int:
-        """Un seul document ne peut pas consommer plus de la moitié du budget de lecture commun."""
-        total = max(1, self.settings.ocr_budget_min) * 60
-        left = (self.ocr_deadline - time.monotonic()) if self.ocr_deadline else total
-        return int(max(120, min(left, total / 2) + 60))
-
-    async def link_acts(self, ent: Entity):
-        """Relie à la cartographie ce que les actes ont révélé. Une erreur ici ne fait jamais échouer l'investigation."""
-        from .act_links import link_facts
-
-        try:
-            await link_facts(self, ent, self.lecture_bucket(ent))
-        except Exception as exc:
-            log.exception("Liens tirés des actes")
-            self.logline(f"Actes de {ent.label} : liens non établis ({type(exc).__name__})", "warning")
-
-    def cross_acts(self, root: Entity):
-        """Recoupe le réseau avec les actes lus lors d'autres investigations (index local)."""
-        from .act_index import cross_check
-
-        try:
-            found = cross_check(self, root)
-        except Exception as exc:
-            log.exception("Index des actes")
-            self.logline(f"Recoupement avec les actes déjà lus impossible ({type(exc).__name__})", "warning")
-            return
-        for c in found:
-            if c["certain"] and c["siren_societe"]:
-                owner, _ = self.upsert_entity("company", company_key(c["siren_societe"]), c["societe"],
-                                              self.db.get(Entity, c["entity_id"]).depth + 1, None, siren=c["siren_societe"])
-                self.add_relation(owner, self.db.get(Entity, c["entity_id"]), "cite_acte", f"Cité dans un acte : {c['role']}"[:200],
-                                  pdf=c["pdf"], index=True)
-        root.data = {**root.data, "recoupements_actes": found}
-        if found:
-            self.logline(f"Actes lus lors d'autres investigations : {len(found)} citation(s) de sociétés ou personnes de ce réseau")
-        self.db.commit()
-
-    async def read_linked_acts(self, root: Entity):
-        """Lit aussi les actes des sociétés entrées au capital de la cible (ou détenues par elle) : c'est souvent là que
-        se trouve le maillon suivant. Limité à quelques sociétés et au budget de lecture commun."""
-        if not registry.inpi.is_configured():
-            return
-        order = {"actionnaire": 0, "ancien_actionnaire": 0, "dirigeant_pm": 1, "participation": 2}
-        targets: dict[str, int] = {}
-        for r in self.db.scalars(select(Relation).where(Relation.investigation_id == self.inv.id, Relation.kind.in_(order))):
-            if root.id in (r.source_id, r.target_id):
-                other = r.target_id if r.source_id == root.id else r.source_id
-                targets[other] = min(order[r.kind], targets.get(other, 9))
-        by_id = {e.id: e for e in self.entities.values()}
-        linked = [by_id[i] for i in sorted(targets, key=targets.get) if i in by_id and by_id[i].kind == "company" and by_id[i].siren]
-        done, known = 0, set(self.entities)
-        for ent in linked:
-            if done >= self.settings.ocr_linked_companies or not self.ocr_ok() or self.memory_tight():
-                break
-            if ent.siren in self.lectures:
-                continue
-            res = await self.safe(f"INPI documents {ent.siren}", registry.inpi.attachments(ent.siren), timeout=STEP_TIMEOUT)
-            if not res:
-                continue
-            done += 1
-            sid = self.record(res)
-            self.store_accounts(ent, res.data, sid)
-            await self.safe(f"Lecture des actes {ent.siren}", self.read_acts(ent, res.data["documents"], sid),
-                            timeout=self.settings.ocr_budget_min * 60 + 120)
-            await self.link_acts(ent)
-        if done:
-            self.store_lectures(root)
-        # La cascade est terminée : les sociétés découvertes ici n'ont encore ni identité ni dirigeants
-        new = [e for e in list(self.entities.values()) if e.kind == "company" and e.siren and e.key not in known
-               and not (e.data or {}).get("identite")]
-        for ent in new[:self.settings.ocr_linked_companies * 2]:
-            if self.memory_tight():
-                break
-            await self.safe(f"Société découverte dans un acte {ent.siren}", self.process_company(ent.siren, ent.depth), timeout=STEP_TIMEOUT)
         self.db.commit()
 
     @staticmethod
@@ -1170,16 +881,6 @@ class Investigator(Transactions, Resumable):
         if targets:
             self.logline(f"Comptes détaillés de {read} société(s) liée(s) obtenus pour les contrôles de légalité"
                          + (f" ({len(targets) - limit} autre(s) au-delà du plafond de {limit})" if len(targets) > limit else ""))
-
-    def store_lectures(self, root: Entity):
-        from .ocr import ocr_available
-
-        root.data = {**root.data, "lecture_actes": {
-            "ocr_disponible": bool(self.settings.ocr_enabled and ocr_available()),
-            "budget_atteint": self.ocr_budget_hit, "budget_min": self.settings.ocr_budget_min,
-            "societes": copy.deepcopy(list(self.lectures.values()))}}
-        flag_modified(root, "data")  # les lectures sont complétées sur place : la comparaison ne verrait aucun changement
-        self.db.flush()
 
     async def cascade(self) -> float:
         """Parcours en largeur : mandats des personnes, puis sociétés liées, niveau par niveau."""
@@ -1240,9 +941,6 @@ class Investigator(Transactions, Resumable):
                 if self.memory_tight():
                     stop_reason = f"Mémoire du serveur proche de sa limite ({rss_mb()} Mo)"
                     return None
-                if time.monotonic() - started > self.cascade_budget:
-                    stop_reason = f"Budget de temps de la cascade atteint ({self.cascade_budget // 60} min)"
-                    return None
                 return s_, d_, await self.fetch_company(s_, d_)
 
             self.checkpoint()  # les liens viennent d'être relus : aucune transaction ouverte pendant les collectes
@@ -1271,9 +969,7 @@ class Investigator(Transactions, Resumable):
             self.save_state()
             self.logline(f"Niveau {level + 1} traité : {len(self.entities)} entités au total")
             self.set_progress(int(30 + span * (level + 1)))
-            if time.monotonic() - started > self.cascade_budget:
-                break
-            if not next_items and not any(e.kind == "person" and not e.expanded and e.depth == level + 1 for e in self.entities.values()):
+            if not next_items and not self.queue and not any(e.kind == "person" and not e.expanded and e.depth == level + 1 for e in self.entities.values()):
                 break
             level += 1
             if len(self.entities) >= self.settings.max_entities:
@@ -1342,8 +1038,6 @@ class Investigator(Transactions, Resumable):
                 continue
             sid = self.record(res)
             self.store_accounts(ent, res.data, sid)
-            await self.safe(f"Lecture des actes {ent.siren}", self.read_acts(ent, res.data["documents"], sid),
-                            timeout=self.settings.ocr_budget_min * 60 + 120)
             comptes = sorted([d for d in res.data["documents"] if d["kind"] == "comptes"],
                              key=lambda d: d.get("date_cloture") or d.get("date") or "", reverse=True)
             public = [d for d in comptes if not d.get("confidentiel")]
@@ -1369,7 +1063,7 @@ class Investigator(Transactions, Resumable):
                 public_url=f"https://data.inpi.fr/entreprises/{ent.siren}", status_code=200, sha256=dep.sha256, data=None,
                 fetched_at=dep.fetched_at, payload={"date_cloture": doc.get("date_cloture"), "participations": result.get("participations")}))
             if not result.get("texte_exploitable"):
-                item["statut"] = "scanne"  # document numérisé : texte non lisible sans OCR
+                item["statut"] = "a_lire" if result.get("ocr_a_faire") else "scanne"  # document numérisé : texte non lisible sans OCR
                 continue
             parts = result.get("participations") or {}
             found = []
@@ -1475,25 +1169,42 @@ class Investigator(Transactions, Resumable):
 
         async def participations():
             """Filiales et participations citées dans les comptes déposés de ses sociétés."""
-            confirmed = self.confirmed_mandates(root)
-            own = [e for e in self.entities.values() if e.id in confirmed]
-            own.sort(key=lambda e: (((e.data or {}).get("identite") or {}).get("etat_administratif") == "C",
-                                    not str(((e.data or {}).get("identite") or {}).get("activite_principale") or "").startswith(("64", "70.10"))))
+            own = self.own_companies(root)
             await self.safe("Remontée des holdings", self.climb_holdings(own), timeout=STEP_TIMEOUT * 4)
             report = await self.scan_participations(own)
             root.data = {**root.data, "participations": report}
             await self.safe("Comptes des sociétés liées", self.read_linked_accounts(root), timeout=LINKED_STEP_TIMEOUT * 10)
-            for ent in own:
-                if ent.siren in self.lectures:
-                    await self.link_acts(ent)
-            self.store_lectures(root)
-            self.cross_acts(root)
 
-        await self.step("participations", "Comptes et actes de ses sociétés", participations)
+        async def acts():
+            own = self.own_companies(root)
+            complete = await self.read_all(own)
+            report = list((root.data or {}).get("participations") or [])
+            waiting = [e for e in own if any(p.get("entity_id") == e.id and p.get("statut") == "a_lire" for p in report)]
+            if waiting:  # comptes numérisés laissés de côté pour les premiers résultats
+                done = {p["entity_id"]: p for p in await self.scan_participations(waiting, len(waiting))}
+                root.data = {**root.data, "participations": [done.get(p.get("entity_id"), p) for p in report]}
+                for ent in waiting:
+                    await self.link_acts(ent)
+            return complete
+
+        def profile():
+            return {"profil_personne": build_profile(self.db, self.inv, root)}
+
+        self.ocr_later = True
+        await self.step("participations", "Comptes de ses sociétés", participations)
         await self.public_life(root)
         await self.screening(root)
         await self.step("presse", "Presse", lambda: self.press_and_judicial(root))
-        await self.conclude(root, lambda: {"profil_personne": build_profile(self.db, self.inv, root)})
+        await self.read_everything(root, acts, self.own_companies(root), profile)
+        await self.conclude(root, profile)
+
+    def own_companies(self, root: Entity) -> list[Entity]:
+        """Sociétés de la personne (mandats confirmés), les holdings en activité d'abord."""
+        confirmed = self.confirmed_mandates(root)
+        own = [e for e in self.entities.values() if e.id in confirmed]
+        own.sort(key=lambda e: (((e.data or {}).get("identite") or {}).get("etat_administratif") == "C",
+                                not str(((e.data or {}).get("identite") or {}).get("activite_principale") or "").startswith(("64", "70.10"))))
+        return own
 
     def confirmed_mandates(self, root: Entity) -> set[str]:
         """Sociétés dont le registre confirme le mandat (par opposition aux seules mentions du BODACC)."""
@@ -1619,11 +1330,6 @@ class Investigator(Transactions, Resumable):
             await self.step("adresses", "Adresses partagées", lambda: self.shared_address(root), 30)
         await self.step("cascade", "Cascade", self.run_cascade)
 
-        async def linked_acts():
-            await self.safe("Actes des sociétés liées", self.read_linked_acts(root), timeout=self.settings.ocr_budget_min * 60 + 300)
-            self.cross_acts(root)
-
-        await self.step("actes_lies", "Actes des sociétés liées", linked_acts)
         await self.step("holdings", "Remontée des holdings",
                         lambda: self.safe("Remontée des holdings", self.climb_holdings([root]), timeout=STEP_TIMEOUT * 4))
         await self.step("comptes_lies", "Comptes des sociétés liées",
@@ -1633,7 +1339,87 @@ class Investigator(Transactions, Resumable):
         await self.step("boamp", "Marchés publics (BOAMP)", lambda: self.boamp_notices(root))
         await self.screening(root)
         await self.step("presse", "Presse et justice", lambda: self.press_and_judicial(root))
+
+        async def acts():
+            complete = await self.read_all([root])
+            comptes = [d.data for d in self.db.scalars(select(Document).where(Document.entity_id == root.id, Document.kind == "comptes"))]
+            await self.audit_account_pdfs(root, comptes)
+            await self.link_acts(root)  # les comptes citent aussi des filiales et des mandats
+            return await self.read_linked_acts(root) and complete
+
+        await self.read_everything(root, acts, [root])
         await self.conclude(root)
+
+    # ------------------------------------------------------------------ lecture des actes, après les premiers résultats
+    async def read_everything(self, root: Entity, acts, holders: list[Entity], extra=None):
+        """Publie les premiers résultats, lit tous les actes sans limite de temps, puis complète l'investigation avec ce qu'ils
+        ont révélé : sociétés et personnes nouvelles suivies, contrôlées et criblées comme les autres."""
+        self.ocr_later = False
+        if not registry.inpi.is_configured():
+            return
+
+        async def read():
+            try:
+                complete = await acts()
+            except (GiveWay, asyncio.CancelledError):  # pause ou arrêt : les dernières lectures restent visibles
+                if self.unsaved:
+                    try:
+                        self.keep_lectures()
+                    except SQLAlchemyError:
+                        log.exception("Dernières lectures non enregistrées")
+                raise
+            self.store_lectures(root)
+            if not complete:
+                raise ActsUnread("des actes n'ont pas pu être obtenus de l'INPI, « Reprendre » ne redemandera que ceux-là")
+
+        if "actes" not in self.done_steps:
+            # Reprise d'une lecture incomplète : ce qu'elle va révéler doit être suivi à son tour
+            self.done_steps = [k for k in self.done_steps if not k.endswith(AGAIN)]
+            await self.step("premiers_resultats", "Premiers résultats", lambda: self.publish(root, extra))
+            self.save_progress()
+            await self.step("actes", "Lecture des actes", read)
+        self.suffix = AGAIN
+        try:
+            await self.follow_acts(root, holders)
+        finally:
+            self.suffix = ""
+
+    async def publish(self, root: Entity, extra=None):
+        """Signaux, score et synthèse (par règles, sans IA) d'après ce qui est déjà collecté : consultables pendant la lecture."""
+        from .ai import build_context, deterministic_summary
+        from .redflags import detect_red_flags
+
+        if self.resumed or self.replayed:
+            self.remove_duplicates()
+        self.inv.sources_state = {k: dict(v) for k, v in self.health.state.items()}
+        detect_red_flags(self.db, self.inv)
+        if extra:
+            root.data = {**root.data, **extra()}
+        self.inv.summary = (deterministic_summary(build_context(self.db, self.inv))
+                            + "\n\nRésultats PROVISOIRES : la lecture des actes déposés se poursuit et peut les compléter.")
+        self.inv.summary_engine = "règles (résultats provisoires)"
+        self.open_results(root, len(self.entities))
+        self.logline("Premiers résultats consultables. La lecture des actes se poursuit, sans limite de temps")
+        self.set_progress(80)
+
+    async def follow_acts(self, root: Entity, holders: list[Entity]):
+        async def cascade():
+            self.level = 0
+            await self.run_cascade()
+
+        async def linked():
+            await self.safe("Remontée des holdings", self.climb_holdings(holders), timeout=STEP_TIMEOUT * 4)
+            await self.develop_found()
+            await self.safe("Comptes des sociétés liées", self.read_linked_accounts(root), timeout=LINKED_STEP_TIMEOUT * 10)
+
+        if self.new_entities():
+            await self.step("cascade", "Sociétés et personnes révélées par les actes", cascade)
+            await self.step("holdings", "Sociétés révélées par les actes", linked)
+            await self.public_life(root)
+            await self.screening(root)
+        else:
+            await self.step("h2a", "Sanctions H2A", lambda: self.h2a_check(root))  # commissaires aux comptes lus dans les comptes numérisés
+        await self.step("recoupements", "Recoupement des actes", lambda: self.cross_acts(root))
 
     async def identify(self):
         inv = self.inv
@@ -1706,7 +1492,7 @@ class Investigator(Transactions, Resumable):
         from .redflags import detect_red_flags
 
         inv = self.inv
-        if self.resumed or self.replayed:
+        if self.resumed or self.replayed or "actes" in self.done_steps:  # certaines étapes ont été refaites
             self.remove_duplicates()
         await self.step("historique", "Historique des changements", self.record_history, 85)
         down = [s["nom"] for s in sources.report(self.health.state) if s["statut"] == "indisponible"]
@@ -1815,40 +1601,3 @@ def rss_mb() -> int | None:
     except OSError:
         return None
     return None
-
-
-async def read_one_document(inv_id: str, doc_id: str) -> None:
-    """Lecture à la demande d'un acte ou de comptes INPI (bouton « Lire » de l'onglet Documents),
-    sans budget de temps global : seule la limite de pages par document s'applique."""
-    db = SessionLocal()
-    try:
-        inv = db.get(Investigation, inv_id)
-        row = db.get(Document, doc_id)
-        if not inv or not row or row.investigation_id != inv_id:
-            return
-        ent = db.get(Entity, row.entity_id) if row.entity_id else None
-        root = db.scalar(select(Entity).where(Entity.investigation_id == inv_id, Entity.is_root.is_(True)))
-        if not ent or not root:
-            return
-        inv_ = Investigator(db, inv)
-        inv_.ocr_deadline = time.monotonic() + 3600
-        prev = (root.data or {}).get("lecture_actes") or {}
-        for b in prev.get("societes") or []:
-            inv_.lectures[b.get("siren") or b.get("entity_id")] = b
-        doc = {**(row.data or {}), "url": row.url, "kind": row.kind, "title": row.title}
-        b = inv_.lecture_bucket(ent)
-        b["non_lus"] = [x for x in b.get("non_lus") or [] if x.get("document_id") != row.id]
-        try:
-            reading, sid = await inv_.read_pdf_url(ent, doc)
-            inv_.add_reading(ent, doc, reading, sid)
-            inv_.entities = {e.key: e for e in db.scalars(select(Entity).where(Entity.investigation_id == inv_id))}
-            await inv_.link_acts(ent)
-            inv_.logline(f"Lecture à la demande de « {row.title[:60]} » : {len(reading['operations'])} opération(s) lue(s), "
-                         f"{len(reading['a_verifier'])} mention(s) à vérifier à la main")
-        except Exception as exc:
-            inv_.checkpoint()  # session remise en état si la base a coupé la connexion
-            row.data = {**(row.data or {}), "lecture": {"erreur": f"{type(exc).__name__}: {exc}"[:300]}}
-        inv_.store_lectures(root)
-        db.commit()
-    finally:
-        db.close()

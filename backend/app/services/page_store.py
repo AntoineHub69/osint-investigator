@@ -1,8 +1,7 @@
 """Pages déjà lues d'un document déposé : texte du PDF et résultat de l'OCR, page par page.
 
 C'est la lecture brute qui est conservée, pas son interprétation : une règle améliorée s'applique aussitôt aux documents
-déjà lus, sans nouvel OCR. Une page illisible ou laissée de côté faute de temps n'est pas enregistrée, elle sera donc
-retentée. Ce module sert aux processus de lecture : il n'importe ni la base ni les modèles."""
+déjà lus, sans nouvel OCR. Une page illisible n'est pas enregistrée, elle sera donc retentée à la prochaine lecture. Ce module sert aux processus de lecture : il n'importe ni la base ni les modèles."""
 from __future__ import annotations
 
 import gzip
@@ -12,7 +11,7 @@ import os
 # À incrémenter quand la reconnaissance change (résolution, prétraitement, classement des lignes) : tout est alors relu
 ENGINE = "ocr-2"
 SUFFIX = ".pages"
-MAX_READ, MAX_AUDIT = 60, 80   # pages lues par l'analyse des actes et par celle des comptes
+MAX_AUDIT = 80                 # pages lues par la recherche du rapport du commissaire aux comptes ; les actes sont lus en entier
 NATIVE_TEXT_MIN_CHARS = 80     # en dessous, la page est considérée comme une image et passe à l'OCR
 
 
@@ -68,8 +67,9 @@ class PageStore:
         """Vrai si le PDF n'est plus nécessaire : toutes les pages que l'analyse utilise sont connues."""
         if self.total is None or (accounts and self.signature is None):
             return False
-        for n in range(1, min(self.total, MAX_READ) + 1):
-            t = self.text(n)
-            if t is None or (len(t.strip()) < NATIVE_TEXT_MIN_CHARS and self.ocr(n) is None):
-                return False
-        return not accounts or all(self.text(n) is not None for n in range(1, min(self.total, MAX_AUDIT) + 1))
+        return not any(self.to_read(n) for n in range(1, self.total + 1))
+
+    def to_read(self, n: int) -> bool:
+        """Vrai si le texte de la page est inconnu, ou si c'est une image qui n'a pas été reconnue."""
+        t = self.text(n)
+        return t is None or (len(t.strip()) < NATIVE_TEXT_MIN_CHARS and self.ocr(n) is None)

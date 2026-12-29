@@ -120,12 +120,13 @@ def test_lecture_des_actes_dans_l_investigation(monkeypatch):
         engine.store_lectures(ent)
         db.commit()
         lec = ent.data["lecture_actes"]["societes"][0]
-        assert lec["siren"] == "820648632" and lec["actes_capital"] == 1 and len(lec["documents"]) == 1
-        doc = db.scalar(__import__("sqlalchemy").select(Document).where(Document.investigation_id == inv.id))
+        assert lec["siren"] == "820648632" and lec["actes_capital"] == 1
+        assert len(lec["documents"]) == 2 and lec["actes_disponibles"] == 2, "un transfert de siège est lu aussi"
+        doc = db.scalar(__import__("sqlalchemy").select(Document).where(Document.investigation_id == inv.id, Document.url == url))
         assert doc.data["lecture"]["pages_ocr"] == 3
         assert all(o["page"] != 2 for o in lec["operations"])
-        assert lec["passages_a_verifier"] and all(p["pdf"].startswith(f"/api/investigations/{inv.id}/documents/{doc.id}/pdf#page=")
-                                                  for p in lec["passages_a_verifier"])
+        mine = [p for p in lec["passages_a_verifier"] if p["document_id"] == doc.id]
+        assert mine and all(p["pdf"].startswith(f"/api/investigations/{inv.id}/documents/{doc.id}/pdf#page=") for p in mine)
         from app.services.report import render_html
 
         html = render_html(db, inv)

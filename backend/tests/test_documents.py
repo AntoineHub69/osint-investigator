@@ -62,13 +62,19 @@ def blank_pdf(pages: int, mark: str = "") -> bytes:
     return out.getvalue()
 
 
-def read(url: str, accounts: bool = False, **limits) -> dict:
+def read(url: str, accounts: bool = False, pages: int | None = None) -> dict:
     async def go():
         async with deposit(url, accounts) as dep:
             store = PageStore(dep.path + SUFFIX)
             if accounts:
                 accounts_audit.extract_pdf(dep.path, store=store)
-            return {**ocr.read_document(dep.path, store=store, **limits), "cached": dep.cached, "sha": dep.sha256, "le": dep.fetched_at}
+            if pages:
+                left = iter([False] * pages)
+                ocr.read_pages(dep.path, store, pause=lambda: next(left, True))
+                out = ocr.analyze_document(store)
+            else:
+                out = ocr.read_document(dep.path, store=store)
+            return {**out, "cached": dep.cached, "sha": dep.sha256, "le": dep.fetched_at}
 
     return asyncio.run(go())
 
@@ -96,9 +102,10 @@ def test_same_content_at_another_address_is_not_read_again(inpi, pages_read):
 def test_partial_reading_is_completed_not_restarted(inpi, pages_read):
     files, asked = inpi
     files["https://inpi.test/a"] = blank_pdf(5)
-    first = read("https://inpi.test/a", max_ocr_pages=2)
+    # Lecture coupée après deux pages (redémarrage, pause)
+    first = read("https://inpi.test/a", pages=2)
     assert first["pages_non_lues"] == 3 and not fully_read("https://inpi.test/a")
-    second = read("https://inpi.test/a", max_ocr_pages=40)
+    second = read("https://inpi.test/a")
     assert pages_read == [1, 2, 3, 4, 5] and second["pages_lues"] == 5 and second["pages_non_lues"] == 0
     read("https://inpi.test/a")
     assert len(asked) == 2 and len(pages_read) == 5
@@ -181,9 +188,9 @@ def test_purge_removes_the_least_recently_used(inpi, pages_read):
 def test_isolated_reading_is_the_same_from_the_cache(tmp_path):
     pdf = tmp_path / "acte.pdf"
     shutil.copy(SCAN, pdf)
-    first = ocr.read_document_isolated(str(pdf), "820648632")
+    first = asyncio.run(ocr.read_document_isolated(str(pdf), "820648632"))
     pdf.unlink()  # les pages connues suffisent
-    assert ocr.read_document_isolated(str(pdf), "820648632") == first and first["operations"]
+    assert asyncio.run(ocr.read_document_isolated(str(pdf), "820648632")) == first and first["operations"]
 
 
 # ------------------------------------------------------------------ images difficiles

@@ -25,7 +25,7 @@ import time
 import unicodedata
 
 from .memory import release
-from .page_store import MAX_READ, NATIVE_TEXT_MIN_CHARS, SUFFIX, PageStore
+from .page_store import NATIVE_TEXT_MIN_CHARS, SUFFIX, PageStore
 
 # Seuils de classement d'une ligne OCR (confiance Tesseract, 0-100)
 LINE_MIN_CONF = 72        # moyenne des mots de la ligne
@@ -33,6 +33,11 @@ WORD_LOW_CONF = 60        # un mot sous ce seuil est « douteux »
 LINE_MAX_DOUBTFUL = 0.3   # part maximale de mots douteux dans une ligne sûre
 MAX_PIXELS = 12_000_000   # page rendue : A4 à 220 ppp = 4,7 millions ; un plan A0 en ferait 75 (75 Mo par copie en mémoire)
 NUMBER_MIN_CONF = 85      # chiffres d'un montant ou d'un nombre de titres
+# Aucune limite sur la durée d'un document. Seule une page qui n'avance plus est abandonnée, pour ne pas bloquer les suivantes.
+# Une page dense demande une à deux minutes sur l'hébergement gratuit (un dixième de processeur).
+TESSERACT_TIMEOUT = 300   # une reconnaissance (jusqu'à trois par page : essai, orientation, page redressée)
+PAGE_STALL = 1200         # une page, rendu compris
+ANALYSIS_TIMEOUT = 1800   # analyse du texte d'un document entièrement lu
 
 
 # ------------------------------------------------------------------ OCR
@@ -100,7 +105,7 @@ def _unlimit():
     resource.setrlimit(resource.RLIMIT_AS, (hard, hard))
 
 
-def tesseract_tsv(image_path: str, timeout: int = 120) -> str:
+def tesseract_tsv(image_path: str, timeout: int = TESSERACT_TIMEOUT) -> str:
     env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
     proc = subprocess.run(["tesseract", image_path, "stdout", "-l", "fra", "--psm", "3", "tsv"],
                           capture_output=True, timeout=timeout, env=env, preexec_fn=_unlimit)
@@ -196,7 +201,7 @@ def sure_ratio(lines: list[dict]) -> float:
 def page_rotation(image_path: str) -> int:
     """Rotation (90, 180, 270) à appliquer pour remettre la page à l'endroit, 0 si elle l'est déjà ou si l'on ne sait pas."""
     try:
-        proc = subprocess.run(["tesseract", image_path, "stdout", "--psm", "0"], capture_output=True, timeout=60,
+        proc = subprocess.run(["tesseract", image_path, "stdout", "--psm", "0"], capture_output=True, timeout=TESSERACT_TIMEOUT,
                               env={**os.environ, "OMP_THREAD_LIMIT": "1"}, preexec_fn=_unlimit)
     except (OSError, subprocess.TimeoutExpired):
         return 0
@@ -539,101 +544,220 @@ def uncertain_passages(pages: list[Page], limit: int = 25) -> list[dict]:
 
 
 # ------------------------------------------------------------------ document complet
-def _native_texts(path: str, max_pages: int, store: PageStore) -> int:
-    """Texte du PDF des pages encore inconnues ; retourne le nombre de pages du document."""
-    if store.total is None or any(store.text(n) is None for n in range(1, min(store.total, max_pages) + 1)):
+STEP = ".encours"  # à côté du PDF : page en cours, écrite par le processus de lecture et suivie par celui qui l'a lancé
+
+
+def _native_text(reader, n: int) -> str:
+    try:
+        return reader.pages[n - 1].extract_text() or ""
+    except Exception:  # page illisible : elle passera à l'OCR
+        return ""
+
+
+def read_pages(path: str, store: PageStore, skip: set[int] = frozenset(), no_text: set[int] = frozenset(), dpi: int = 220,
+               step=lambda kind, page: None, pause=lambda: False) -> list[str]:
+    """Lit toutes les pages encore inconnues et les range dans `store`, enregistré après chaque page : une coupure ne perd
+    que la page en cours. skip : pages abandonnées ; no_text : pages dont le texte natif bloque l'extraction.
+    pause() vrai entre deux pages : la lecture s'arrête là et reprendra. Retourne les pages illisibles."""
+    errors = []
+    if store.total is None or any(store.text(n) is None for n in range(1, store.total + 1)):
         from pypdf import PdfReader
 
-        with open(path, "rb") as f:  # lu au fil de l'eau : le fichier (jusqu'à 25 Mo) n'est pas chargé en mémoire
+        step("texte", 0)
+        with open(path, "rb") as f:  # lu au fil de l'eau : le fichier (jusqu'à 100 Mo) n'est pas chargé en mémoire
             reader = PdfReader(f)
             store.total = len(reader.pages)
-            for i in range(min(store.total, max_pages)):
-                if store.text(i + 1) is None:
-                    try:
-                        store.set_text(i + 1, reader.pages[i].extract_text() or "")
-                    except Exception:
-                        store.set_text(i + 1, "")
-    return store.total
+            for n in range(1, store.total + 1):
+                if store.text(n) is None:
+                    step("texte", n)
+                    store.set_text(n, "" if n in no_text else _native_text(reader, n))
+                    if n % 20 == 0:
+                        store.save()
+        store.save()
+    for n in range(1, store.total + 1):
+        if n in skip or not store.to_read(n):
+            continue
+        if pause():
+            break
+        step("image", n)
+        try:
+            store.set_ocr(n, *ocr_page(path, n - 1, dpi))
+        except Exception as exc:  # page illisible : on continue
+            errors.append(f"page {n} : {type(exc).__name__}")
+            continue
+        store.save()
+    return errors
 
 
-def read_document(path: str, max_pages: int = MAX_READ, max_ocr_pages: int = 40, owner_siren: str | None = None,
-                  dpi: int = 220, time_limit: float | None = None, store: PageStore | None = None) -> dict:
-    """Texte natif quand il existe, OCR sinon (pages limitées), puis opérations sur le capital et
-    passages à vérifier. Le résultat ne contient que des extraits, jamais l'image ni le texte complet.
-    Les pages présentes dans `store` ne sont pas relues et ne comptent pas dans la limite d'OCR."""
+def analyze_document(store: PageStore, owner_siren: str | None = None, errors: list[str] = ()) -> dict:
+    """Opérations sur le capital, faits et passages à vérifier, d'après les pages connues. Le résultat ne contient que des
+    extraits, jamais l'image ni le texte complet."""
     from .act_facts import extract_facts
 
-    started = time.monotonic()
-    store = store or PageStore()
-    n = _native_texts(path, max_pages, store)
     pages: list[Page] = []
-    ocr_done, ocr_skipped, errors = 0, 0, []
-    for number in range(1, min(n, max_pages) + 1):
-        native = store.text(number) or ""
+    for n in range(1, store.total + 1):
+        native = store.text(n) or ""
         if len(native.strip()) >= NATIVE_TEXT_MIN_CHARS:
-            pages.append(Page.native(number, native))
-            continue
-        known = store.ocr(number)
-        if known is None:
-            if ocr_done >= max_ocr_pages or (time_limit and time.monotonic() - started > time_limit):
-                ocr_skipped += 1
-                continue
-            try:
-                known = ocr_page(path, number - 1, dpi)
-            except Exception as exc:  # page illisible : on continue
-                errors.append(f"page {number} : {type(exc).__name__}")
-                continue
-            store.set_ocr(number, *known)
-            ocr_done += 1
-            if ocr_done % 5 == 0:
-                store.save()  # un arrêt en cours de lecture ne perd que les dernières pages
-        pages.append(Page.from_ocr(number, *known))
-    store.save()
+            pages.append(Page.native(n, native))
+        elif (known := store.ocr(n)) is not None:
+            pages.append(Page.from_ocr(n, *known))
     ops = find_capital_operations(pages, owner_siren)
     passages = uncertain_passages(pages)
     ocr_lines = [ln for p in pages for ln in p.lines]
     return {
-        "pages_total": n, "pages_lues": len(pages),
+        "pages_total": store.total, "pages_lues": len(pages),
         "pages_texte": sum(p.origine == "texte" for p in pages), "pages_ocr": sum(p.origine == "ocr" for p in pages),
-        "pages_non_lues": ocr_skipped + max(0, n - max_pages),
+        "pages_non_lues": store.total - len(pages),
         "lignes_ocr": len(ocr_lines), "lignes_incertaines": sum(ln["statut"] == "incertain" for ln in ocr_lines),
         "operations": [o for o in ops if o["statut"] == "lu"],
         "a_verifier": [o for o in ops if o["statut"] == "a_verifier"],
         "passages_a_verifier": passages,
         "faits": extract_facts(pages, owner_siren),
-        "erreurs": errors[:5],
+        "erreurs": list(errors)[:5],
         # Texte exploitable (lignes sûres seulement) pour les analyses existantes (CAC, participations…)
         "_pages_sures": [p.sure_text() for p in pages],
     }
 
 
-def read_document_isolated(path: str, owner_siren: str | None = None, max_ocr_pages: int = 40,
-                           mem_limit_mb: int = 300, timeout: int = 600) -> dict:
-    """Lecture dans un processus séparé, plafonné en mémoire et en temps (Tesseract est lancé par ce processus).
-    Les pages lues sont écrites dans path + SUFFIX, et reprises de ce fichier s'il existe."""
+def read_document(path: str, owner_siren: str | None = None, store: PageStore | None = None) -> dict:
+    """Lecture complète dans ce processus : toutes les pages, puis l'analyse. Les pages déjà dans `store` ne sont pas relues."""
+    store = store or PageStore()
+    return analyze_document(store, owner_siren, read_pages(path, store))
+
+
+def _spawn_args(mode: str, path: str, params: dict, mem_limit_mb: int) -> tuple[list[str], dict]:
+    """Commande et options d'un processus de lecture : plafonné en mémoire, dans son propre groupe (Tesseract compris),
+    et tué par le système si le processus qui l'a lancé disparaît."""
+    import ctypes
     import json
+    import signal
     import sys
 
-    from .memory import heavy
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+    except OSError:
+        libc = None
 
-    def limit():
+    def prepare():
         import resource
 
-        b = mem_limit_mb * 1024 * 1024
         _, hard = resource.getrlimit(resource.RLIMIT_AS)
-        resource.setrlimit(resource.RLIMIT_AS, (b, hard))  # plafond « souple » : levé pour Tesseract seul
+        # plafond « souple » : levé pour Tesseract seul
+        resource.setrlimit(resource.RLIMIT_AS, (mem_limit_mb * 1024 * 1024, hard))
+        if libc is not None:
+            libc.prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
 
-    with heavy():
-        proc = subprocess.run(
-            [sys.executable, "-m", "app.services.ocr", path, owner_siren or "", str(max_ocr_pages), str(max(30, timeout - 60))],
-            capture_output=True, timeout=timeout, preexec_fn=limit, cwd=__file__.rsplit("/app/", 1)[0],
-            # Un seul fil de calcul : sinon numpy (OpenBLAS) réserve assez d'espace d'adressage pour que le rendu
-            # des pages suivantes échoue en silence sous le plafond mémoire.
-            env={**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "OMP_THREAD_LIMIT": "1"},
-        )
-    if proc.returncode != 0:
-        raise RuntimeError(f"lecture du PDF impossible (code {proc.returncode}) : {proc.stderr.decode(errors='replace')[-200:]}")
-    return json.loads(proc.stdout)
+    return ([sys.executable, "-m", "app.services.ocr", mode, path, json.dumps(params)],
+            {"preexec_fn": prepare, "start_new_session": True, "cwd": __file__.rsplit("/app/", 1)[0],
+             # Un seul fil de calcul : sinon numpy (OpenBLAS) réserve assez d'espace d'adressage pour que le rendu
+             # des pages suivantes échoue en silence sous le plafond mémoire.
+             "env": {**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "OMP_THREAD_LIMIT": "1"}})
+
+
+async def _run_isolated(mode: str, path: str, params: dict, watch, poll: float, mem_limit_mb: int) -> tuple[int | None, str]:
+    """Lance un processus de lecture et attend sa fin. watch() est appelé régulièrement ; il retourne vrai pour abandonner.
+    Code de sortie (None si abandonné) et fin du journal d'erreurs. Une annulation tue le processus et ce qu'il a lancé."""
+    import asyncio
+    import signal
+
+    from .memory import heavy_async
+
+    args, options = _spawn_args(mode, path, params, mem_limit_mb)
+    async with heavy_async():
+        with tempfile.TemporaryFile() as err:
+            proc = await asyncio.create_subprocess_exec(*args, stdout=subprocess.DEVNULL, stderr=err, **options)
+            waiting = asyncio.ensure_future(proc.wait())
+            abandoned = False
+            try:
+                while not (await asyncio.wait([waiting], timeout=poll))[0]:
+                    if await watch():
+                        abandoned = True
+                        break
+            finally:
+                if proc.returncode is None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    await asyncio.shield(waiting)
+            err.seek(0)
+            return None if abandoned else proc.returncode, err.read()[-2000:].decode(errors="replace")[-200:]
+
+
+async def read_document_isolated(path: str, owner_siren: str | None = None, on_progress=None, poll: float = 5,
+                                 mem_limit_mb: int = 300) -> dict:
+    """Lit un document en entier, aussi longtemps qu'il le faut, dans des processus séparés plafonnés en mémoire.
+
+    Les pages lues sont écrites au fur et à mesure dans path + SUFFIX. on_progress(lues, total) est appelé à chaque
+    nouvelle page et au moins toutes les `poll` secondes ; une exception qu'il lève arrête la lecture. Une page qui bloque
+    ou fait tomber le processus deux fois est abandonnée, et les suivantes sont lues."""
+    import json
+    from collections import Counter
+
+    pages_file, step_file = path + SUFFIX, path + STEP
+    failures, skip, no_text, errors = Counter(), set(), set(), {}
+
+    def load(file: str) -> dict:
+        try:
+            with open(file, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    while (store := PageStore(pages_file)).total is None or any(n not in skip and store.to_read(n) for n in range(1, store.total + 1)):
+        for old in (step_file, path + ".erreurs"):
+            if os.path.exists(old):
+                os.unlink(old)
+        seen, since = None, time.monotonic()
+
+        async def watch() -> bool:
+            nonlocal seen, since
+            now = load(step_file)
+            if now and now != seen:
+                seen, since = now, time.monotonic()
+            if on_progress:
+                await on_progress(now.get("lues") or 0, now.get("total"))
+            return time.monotonic() - since > PAGE_STALL
+
+        code, message = await _run_isolated("pages", path, {"skip": sorted(skip), "no_text": sorted(no_text)}, watch, poll, mem_limit_mb)
+        for text in load(path + ".erreurs").get("pages") or []:  # pages illisibles : elles ne sont pas retentées aussitôt
+            n = int(re.search(r"\d+", text).group())
+            skip.add(n)
+            errors[n] = text
+        if code == 0:
+            continue
+        at = load(step_file)
+        kind, page = at.get("etape"), at.get("page") or 0
+        failures[(kind, page)] += 2 if code is None else 1
+        if failures[(kind, page)] < 2:
+            continue
+        if not page:
+            raise RuntimeError(f"lecture du PDF impossible ({'aucune réponse' if code is None else f'code {code}'}) : {message}")
+        if kind == "texte":
+            no_text.add(page)
+        else:
+            skip.add(page)
+            errors[page] = f"page {page} : {'délai dépassé' if code is None else 'lecture interrompue'}"
+    return await analyze_isolated(path, owner_siren, [errors[n] for n in sorted(errors)], on_progress, poll)
+
+
+async def analyze_isolated(path: str, owner_siren: str | None = None, errors: list[str] = (), on_progress=None, poll: float = 5,
+                           mem_limit_mb: int = 400) -> dict:
+    """Analyse des pages connues, sans OCR. Le texte natif manquant est extrait."""
+    import json
+
+    started, total = time.monotonic(), PageStore(path + SUFFIX).total or 0
+
+    async def watch() -> bool:
+        if on_progress:
+            await on_progress(total, total)
+        return time.monotonic() - started > ANALYSIS_TIMEOUT
+
+    code, message = await _run_isolated("analyse", path, {"siren": owner_siren, "erreurs": list(errors)}, watch, poll, mem_limit_mb)
+    if code != 0:
+        raise RuntimeError(f"analyse du PDF impossible ({'délai dépassé' if code is None else f'code {code}'}) : {message}")
+    with open(path + ".resultat", encoding="utf-8") as f:
+        return json.load(f)
 
 
 def ocr_available() -> bool:
@@ -642,11 +766,31 @@ def ocr_available() -> bool:
     return bool(shutil.which("tesseract"))
 
 
+def _main(mode: str, path: str, params: dict) -> None:
+    import json
+
+    from .memory import someone_waits
+
+    def write(file: str, value: dict) -> None:
+        with open(file + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(value, f, ensure_ascii=False)
+        os.replace(file + ".tmp", file)
+
+    store = PageStore(path + SUFFIX)
+
+    def step(kind: str, page: int) -> None:
+        known = sum(not store.to_read(n) for n in range(1, store.total + 1)) if store.total else 0
+        write(path + STEP, {"etape": kind, "page": page, "lues": known, "total": store.total})
+
+    if mode == "pages":
+        write(path + ".erreurs", {"pages": read_pages(path, store, set(params["skip"]), set(params["no_text"]), step=step, pause=someone_waits)})
+        return
+    read_pages(path, store, no_text=set(params.get("no_text") or []), pause=lambda: True)  # texte natif encore inconnu, jamais d'OCR
+    write(path + ".resultat", analyze_document(store, params.get("siren"), params.get("erreurs") or []))
+
+
 if __name__ == "__main__":
     import json
     import sys
 
-    res = read_document(sys.argv[1], owner_siren=(sys.argv[2] if len(sys.argv) > 2 else None) or None,
-                        max_ocr_pages=int(sys.argv[3]) if len(sys.argv) > 3 else 40,
-                        time_limit=float(sys.argv[4]) if len(sys.argv) > 4 else None, store=PageStore(sys.argv[1] + SUFFIX))
-    print(json.dumps(res, ensure_ascii=False))
+    _main(sys.argv[1], sys.argv[2], json.loads(sys.argv[3]))

@@ -8,7 +8,15 @@ const MAP: Record<string, [string, string]> = {
   stopped: ["Arrêtée", "bg-slate-200 text-slate-700"],
 };
 
-export default function StatusBadge({ status, progress }: { status: string; progress?: number }) {
+export default function StatusBadge({ status, progress, lecture }: { status: string; progress?: number; lecture?: any }) {
+  if (lecture && (status === "running" || status === "pending")) {
+    return (
+      <span className="badge gap-1 bg-blue-50 text-blue-700" title="Résultats consultables, la lecture des actes se poursuit">
+        {status === "running" && <Loader2 className="h-3 w-3 animate-spin" />}
+        {status === "running" ? "Lecture des actes" : "Lecture en pause"} {lecture.lus ?? 0}/{lecture.total ?? "?"}
+      </span>
+    );
+  }
   const [label, cls] = MAP[status] || [status, "bg-slate-100"];
   return (
     <span className={`badge gap-1 ${cls}`}>

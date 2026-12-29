@@ -70,6 +70,10 @@ antérieure aux migrations. Nouvelle évolution : modifier `models.py`, puis ajo
 - **Cache des documents** (`services/doc_cache.py`, `services/page_store.py`) : la lecture brute est conservée page par page, pas son
   interprétation. Une règle modifiée s'applique donc aux documents déjà lus, sans nouvel OCR. Une lecture coupée est complétée, pas
   recommencée. Si la reconnaissance elle-même change (résolution, prétraitement), incrémenter `ENGINE` : tout est relu.
+- **Lecture sans limite** (`services/act_reading.py`) : `publish` rend les premiers résultats consultables, puis tous les actes sont
+  lus et `follow_acts` refait la cascade et les contrôles si les actes ont révélé de nouvelles entités. L'avancement tient dans la
+  ligne `lecture` de `investigation_checkpoints`, servie par `/suivi` ; les lectures complètes par `/actes`. La lecture cède la
+  place (`GiveWay`) à une investigation sans premiers résultats ou à une lecture plus courte (`jobs.should_give_way`).
 - **Images** (`clean_scan` dans `services/ocr.py`) : points parasites retirés, fond éclairci, page redressée avant Tesseract.
 - **Rapport PDF** (`services/pdf_parts.py`) : mis en page partie par partie, puis assemblé et numéroté. Une partie commence à chaque
   repère `<!-- partie -->` du modèle, toujours placé en début de page.

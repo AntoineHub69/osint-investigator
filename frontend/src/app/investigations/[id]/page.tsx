@@ -1,6 +1,6 @@
 "use client";
 import { Fragment, Suspense, use, useCallback, useMemo, useState, useEffect } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FileDown, RotateCw, AlertTriangle, Sparkles, Send, Loader2, Square, GitCompare, Bell, Play } from "lucide-react";
@@ -21,6 +21,7 @@ import SanctionsPanel from "@/components/SanctionsPanel";
 import OffshorePanel from "@/components/OffshorePanel";
 import BalancePanel from "@/components/BalancePanel";
 import ActsPanel from "@/components/ActsPanel";
+import ReadingBanner from "@/components/ReadingBanner";
 import ExecutiveSummary from "@/components/ExecutiveSummary";
 import BridgesPanel from "@/components/BridgesPanel";
 import { ActCrossings } from "@/components/ActCitations";
@@ -57,15 +58,22 @@ function InvestigationPage({ id }: { id: string }) {
   const tab = search.get("tab") || "synthese";
   const { data: inv, mutate, error: pollError } = useSWR<any>(`/api/investigations/${id}`, fetcher, {
     // Le suivi continue même après une erreur réseau (API en redémarrage, délai dépassé)
-    refreshInterval: (d) => (!d || d.status === "running" || d.status === "pending" ? 2500 : 0),
+    // Pendant la lecture des actes, qui peut durer des heures, seul le suivi léger ci-dessous est relancé
+    refreshInterval: (d) => (!d || ((d.status === "running" || d.status === "pending") && !d.lecture) ? 2500 : 0),
     refreshWhenHidden: true,
     errorRetryInterval: 3000,
     errorRetryCount: 1000,
     dedupingInterval: 1000,
   });
+  const { mutate: mutateAll } = useSWRConfig();
   const { run, error: actionError, busy, clear } = useAction();
   const { run: runPdf, error: pdfError, busy: pdfBusy, clear: clearPdf } = useAction();
-  const done = inv?.status === "done";
+  const reading = !!inv?.lecture && (inv.status === "running" || inv.status === "pending");
+  const { data: follow, error: followError } = useSWR<any>(reading ? `/api/investigations/${id}/suivi` : null, fetcher, {
+    refreshInterval: 5000, refreshWhenHidden: true, errorRetryInterval: 5000, errorRetryCount: 100000,
+  });
+  // Les résultats sont consultables dès les premiers résultats, avant la fin de la lecture des actes
+  const done = inv?.status === "done" || reading;
   const key = (p: string) => (done ? `/api/investigations/${id}/${p}` : null);
   const { data: flags, mutate: mutateFlags } = useSWR<any[]>(key("redflags"), fetcher);
   const { data: legality, mutate: mutateLegality } = useSWR<any>(tab === "synthese" || tab === "legalite" ? key("legality") : null, fetcher);
@@ -75,11 +83,19 @@ function InvestigationPage({ id }: { id: string }) {
   const { data: timeline } = useSWR<any[]>(tab === "timeline" ? key("timeline") : null, fetcher);
   const { data: docs, mutate: mutateDocs } = useSWR<any[]>(tab === "documents" || tab === "sanctions" ? key("documents") : null, fetcher,
     { refreshInterval: (d) => (d?.some((x: any) => x.data?.lecture?.en_cours) ? 4000 : 0) });
+  const { data: actes, mutate: mutateActes } = useSWR<any>(tab === "actes" ? key("actes") : null, fetcher);
   const { data: sources } = useSWR<any[]>(tab === "sources" ? key("sources") : null, fetcher);
   const { data: press } = useSWR<any>(tab === "presse" ? key("press") : null, fetcher);
   const { data: contracts } = useSWR<any>(tab === "marches" ? key("public-contracts") : null, fetcher);
   const { data: hyp } = useSWR<any>(tab === "synthese" ? key("hypotheses") : null, fetcher);
   const { data: changes } = useSWR<any>(tab === "historique" ? key("changes") : null, fetcher);
+  const followed = follow?.lecture ? `${follow.lecture.lus}/${follow.lecture.total}` : null;
+  useEffect(() => { if (followed) mutateActes(); }, [followed, mutateActes]);
+  // Fin de la lecture (ou arrêt) : tout est relu, les actes ont pu compléter chaque onglet
+  const over = reading && follow && !follow.lecture;
+  useEffect(() => {
+    if (over) void mutateAll((k) => typeof k === "string" && k.startsWith(`/api/investigations/${id}`));
+  }, [over, id, mutateAll]);
   const onSelect = useCallback((eid: string) => router.push(`/investigations/${id}/entities/${eid}`), [id, router]);
   const setTab = (t: string) => router.replace(`/investigations/${id}?tab=${t}`, { scroll: false });
 
@@ -99,8 +115,8 @@ function InvestigationPage({ id }: { id: string }) {
           <Link href="/investigations" className="text-xs text-slate-500 hover:underline">← Investigations</Link>
           <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight">{root?.label || inv.title}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-500">
-            <StatusBadge status={inv.status} progress={inv.progress} />
-            {pollError && (inv.status === "running" || inv.status === "pending") && (
+            <StatusBadge status={inv.status} progress={inv.progress} lecture={reading ? follow?.lecture || inv.lecture : null} />
+            {(pollError || followError) && (inv.status === "running" || inv.status === "pending") && (
               <span className="text-xs text-amber-700">Connexion à l'API interrompue, nouvelle tentative…</span>
             )}
             {inv.root_siren && <span>SIREN {inv.root_siren}</span>}
@@ -142,7 +158,7 @@ function InvestigationPage({ id }: { id: string }) {
               <Bell className="h-4 w-4" /> Surveiller
             </button>
           )}
-          <Link className={`btn-ghost ${done ? "" : "pointer-events-none opacity-50"}`} href={`/comparer?a=${id}`}>
+          <Link className={`btn-ghost ${inv.status === "done" ? "" : "pointer-events-none opacity-50"}`} href={`/comparer?a=${id}`}>
             <GitCompare className="h-4 w-4" /> Comparer
           </Link>
           <button className="btn-primary" disabled={!done || pdfBusy} onClick={runPdf(() => downloadFile(`/api/investigations/${id}/report.pdf`))}>
@@ -156,7 +172,8 @@ function InvestigationPage({ id }: { id: string }) {
         </div>
       )}
 
-      {inv.status !== "done" && (
+      {reading && <ReadingBanner lecture={follow?.lecture || inv.lecture} paused={(follow?.status || inv.status) === "pending"} log={follow?.log} onOpen={() => setTab("actes")} />}
+      {!done && (
         <div className="card p-5">
           {inv.status === "stopped" ? (
             <div className="flex items-center gap-2 text-slate-700"><Square className="h-4 w-4" /> Investigation arrêtée avant la collecte de l'entreprise cible. Vous pouvez la relancer.</div>
@@ -260,7 +277,7 @@ function InvestigationPage({ id }: { id: string }) {
           )}
 
           {tab === "legalite" && (
-            <LegalityPanel data={legality} flags={flags} invId={id} busy={busy}
+            <LegalityPanel data={legality} flags={flags} invId={id} busy={busy || reading}
               onRefresh={run(async () => {
                 await mutateLegality(api(`/api/investigations/${id}/legality`, { method: "POST" }), { revalidate: false });
                 await Promise.all([mutateFlags(), mutate()]);
@@ -292,9 +309,9 @@ function InvestigationPage({ id }: { id: string }) {
           {tab === "sanctions" && <SanctionsPanel data={root?.data?.sanctions} h2a={root?.data?.h2a} docs={docs} invId={id} />}
           {tab === "offshore" && <OffshorePanel data={root?.data?.offshore} invId={id} />}
           {tab === "h2a" && <H2aPanel data={root?.data?.h2a} invId={id} />}
-          {tab === "actes" && <div className="space-y-6"><ActCrossings items={root?.data?.recoupements_actes} /><ActsPanel lecture={root?.data?.lecture_actes} invId={id} /></div>}
+          {tab === "actes" && <div className="space-y-6"><ActCrossings items={actes?.recoupements} />{actes ? <ActsPanel lecture={actes.lecture} invId={id} reading={reading} /> : <p>Chargement…</p>}</div>}
           {tab === "historique" && <ChangesPanel data={changes} siren={inv.root_siren} />}
-          {tab === "documents" && (docs ? <DocumentsTable docs={docs} invId={id} onChange={() => { mutateDocs(); mutate(); }} /> : <p>Chargement…</p>)}
+          {tab === "documents" && (docs ? <DocumentsTable docs={docs} invId={id} reading={reading} onChange={() => { mutateDocs(); mutate(); }} /> : <p>Chargement…</p>)}
           {tab === "sources" && <div className="space-y-4"><SourcesState sources={inv.sources_etat} /><SourcesTable sources={sources || []} invId={id} /></div>}
           {tab === "journal" && <div className="card p-5"><LogList log={inv.log} /></div>}
         </>

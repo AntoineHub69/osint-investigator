@@ -2,9 +2,11 @@
 
 Trois traitements pèsent à eux seuls 100 à 200 Mo : l'investigation, la lecture d'un document, le rapport PDF.
 - heavy() : un seul document lu ou rapport mis en page à la fois, tous processus confondus ;
+- ask_turn() : un rapport demandé pendant une longue lecture passe à la fin de la page en cours ;
 - wait_for_room() : un rapport ne démarre que s'il tient dans la mémoire restante."""
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import ctypes
 import fcntl
@@ -46,6 +48,47 @@ def heavy(timeout: float | None = None):
         yield
     finally:
         os.close(fd)
+
+
+@contextlib.asynccontextmanager
+async def heavy_async():
+    """heavy() sans bloquer la boucle d'événements. Laisse passer d'abord un rapport qui attend."""
+    fd = os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        while True:
+            if not someone_waits():
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    pass
+            await asyncio.sleep(0.2)
+        yield
+    finally:
+        os.close(fd)
+
+
+TURN_FILE = LOCK_FILE + ".attente"
+TURN = 90   # secondes : au-delà, la demande est abandonnée et la lecture reprend
+
+
+def someone_waits() -> bool:
+    """Vrai si un rapport attend que la lecture en cours lui laisse la place."""
+    try:
+        return time.time() - os.stat(TURN_FILE).st_mtime < TURN
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def ask_turn(timeout: float):
+    """heavy() prioritaire. En cas d'échec la demande reste valable jusqu'à TURN : un nouvel essai aussitôt après aboutit."""
+    with open(TURN_FILE, "w"):
+        pass
+    with heavy(timeout):
+        with contextlib.suppress(OSError):
+            os.unlink(TURN_FILE)
+        yield
 
 
 def _status(pid: int) -> tuple[int, int] | None:
