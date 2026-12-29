@@ -26,7 +26,9 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Gouvernance dans le temps, procédures collectives (y compris sociétés liées)
 - ✅ Profondeur configurable (0-3), plafond d'entités, déduplication, journal, traçabilité SHA-256
 - ✅ Collecte parallèle (4 simultanées, quotas par hôte respectés), progression et journal par société
-- ✅ Délai maximal par appel (90 s) et budget de cascade (15 min) : conclusion avec les données obtenues
+- ✅ Délai maximal par appel (90 s), sans limite de temps pour la cascade ni pour la lecture des actes
+- ✅ Premiers résultats consultables avant la lecture des actes, qui se poursuit en arrière-plan : avancement affiché, pause au
+  profit d'une nouvelle investigation, reprise après coupure, puis contrôle des sociétés et personnes révélées par les actes
 - ✅ Bouton « Arrêter » (et « Tout arrêter ») : résultats partiels conservés, red flags et synthèse calculés
 - ✅ Après un redémarrage du serveur, les investigations interrompues reprennent seules à la première étape inachevée, sans relire les actes déjà lus ; erreur après 3 reprises sans avancée ; bouton « Reprendre » après un arrêt ou une erreur
 - ✅ Score de risque global de 0 à 100, avec les points apportés par chaque signal ; « incomplet » si une source essentielle manquait
@@ -103,7 +105,8 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Comptes saisis (liasse) : charges exceptionnelles de gestion (dons, libéralités, pénalités), confidentialité (y compris rapport du CAC confidentiel), exercices de durée atypique, dépôts tardifs
 - ✅ Texte des 2 derniers comptes publics (PDF, sans OCR) : rapport du CAC présent ou absent, réserves, refus de certifier, continuité d'exploitation, bloc de signature ou signature électronique, mentions de dons / mécénat / conventions réglementées / comptes courants d'associés
 - ✅ CAC absent alors que 2 des 3 seuils légaux sont dépassés (5 M€ de bilan, 10 M€ de CA, 50 salariés ; 4 M€ et 8 M€ pour les exercices ouverts avant 2024)
-- ✅ OCR des documents numérisés, pages tournées redressées (processus séparé, plafonné en mémoire et en temps)
+- ✅ OCR des documents numérisés en entier, pages tournées redressées (processus séparé, plafonné en mémoire ; seule une page
+  bloquée plus de 20 minutes est abandonnée et signalée)
 
 
 ## Pistes d'investigation (automatisées)
@@ -218,7 +221,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
   (le `POST` réapplique les règles aux données déjà collectées)
 - ✅ Actes : durée des mandats (décision, statuts, ou six exercices pour le commissaire aux comptes), renouvellements, apports en nature
   chiffrés, intervention, dispense ou réserve du commissaire aux apports ; quatre règles (`MANDAT_EXPIRE`, `APPORT_SANS_COMMISSAIRE`,
-  `APPORT_VALEUR_CONTESTEE`, `APPORT_NATURE_IMPORTANT`) ; deux actes de plus lus par société sur ces sujets (`OCR_MANDATE_DOCS`)
+  `APPORT_VALEUR_CONTESTEE`, `APPORT_NATURE_IMPORTANT`)
 - ✅ Signaux inspirés d'affaires publiques et de la méthode manuelle : autres créances en hausse, dettes fiscales en hausse et trésorerie en
   baisse, siège et dirigeant modifiés avant une procédure, direction entièrement remplacée, fonds vendu à une société liée avant une
   procédure, profil de société éphémère, holding sans moyens, SCI à la même adresse, activité commerciale d'un commissaire aux comptes,

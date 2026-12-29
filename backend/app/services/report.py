@@ -369,7 +369,7 @@ def render_pdf_isolated(inv_id: str, timeout: int = 240) -> bytes:
     import sys
     import tempfile
 
-    from .memory import heavy, wait_for_room
+    from .memory import ask_turn, wait_for_room
 
     def run(module: str, *args: str) -> None:
         proc = subprocess.run([sys.executable, "-m", module, *args], capture_output=True, timeout=timeout,
@@ -380,7 +380,7 @@ def render_pdf_isolated(inv_id: str, timeout: int = 240) -> bytes:
 
     with tempfile.TemporaryDirectory() as tmp:
         html, pdf = os.path.join(tmp, "rapport.html"), os.path.join(tmp, "rapport.pdf")
-        with heavy(PDF_WAIT):
+        with ask_turn(PDF_WAIT):
             wait_for_room(PDF_MB, PDF_WAIT)
             run("app.services.report", inv_id, html)
             run("app.services.pdf_parts", html, pdf, str(TEMPLATES))

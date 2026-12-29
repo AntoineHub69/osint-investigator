@@ -10,7 +10,10 @@ import { LEVEL } from "@/components/ScorePanel";
 import { useAction } from "@/lib/useAction";
 
 export default function Investigations() {
-  const { data, mutate } = useSWR<any[]>("/api/investigations", fetcher, { refreshInterval: 4000 });
+  const { data, mutate } = useSWR<any[]>("/api/investigations", fetcher, {
+    // Une lecture d'actes peut durer des heures : la liste est alors relue moins souvent
+    refreshInterval: (d) => (d?.some((i) => (i.status === "running" || i.status === "pending") && !i.lecture) ? 4000 : 15000),
+  });
   const { run, error, busy, clear } = useAction();
   const [byScore, setByScore] = useState(false);
   const rows = byScore ? [...(data || [])].sort((a, b) => (b.risk_score ?? -1) - (a.risk_score ?? -1)) : data || [];
@@ -57,9 +60,9 @@ export default function Investigations() {
                   <Link href={`/investigations/${inv.id}`} className="font-medium hover:underline">{inv.title}</Link>
                   <div className="text-xs text-slate-500">Requête : {inv.query}</div>
                 </td>
-                <td className="td"><StatusBadge status={inv.status} progress={inv.progress} /></td>
+                <td className="td"><StatusBadge status={inv.status} progress={inv.progress} lecture={inv.lecture} /></td>
                 <td className="td whitespace-nowrap tabular-nums">
-                  {inv.risk_score === null || inv.status !== "done" ? <span className="text-slate-400">n.c.</span> : (
+                  {inv.risk_score === null || (inv.status !== "done" && !inv.lecture) ? <span className="text-slate-400">n.c.</span> : (
                     <span className={`badge ${LEVEL[inv.risk_niveau]}`} title={inv.risk_incomplet ? "Incomplet : une source essentielle manquait" : undefined}>
                       {inv.risk_score}/100{inv.risk_incomplet ? " *" : ""}
                     </span>

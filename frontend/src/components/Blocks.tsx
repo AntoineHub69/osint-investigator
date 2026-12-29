@@ -92,7 +92,7 @@ export function Timeline({ events, invId, showEntity = true }: { events: any[]; 
 
 const INPI_API = "https://registre-national-entreprises.inpi.fr/api/";
 
-function ReadButton({ d, invId, onChange }: { d: any; invId: string; onChange?: () => void }) {
+function ReadButton({ d, invId, reading, onChange }: { d: any; invId: string; reading?: boolean; onChange?: () => void }) {
   const [err, setErr] = useState<string | null>(null);
   const l = d.data?.lecture;
   if (l?.en_cours) return <span className="text-xs text-slate-500">Lecture en cours…</span>;
@@ -104,20 +104,20 @@ function ReadButton({ d, invId, onChange }: { d: any; invId: string; onChange?: 
         </span>
       )}
       {l?.erreur && <span className="mr-2 text-red-600">Lecture impossible</span>}
-      <button className="font-medium text-blue-700 hover:underline" title="Lire le document (texte ou OCR) ; résultat dans l'onglet Actes"
+      {reading ? (!l && d.kind === "acte" && <span className="text-slate-500">Sera lu automatiquement</span>) : <button className="font-medium text-blue-700 hover:underline" title="Lire le document (texte ou OCR) ; résultat dans l'onglet Actes"
         onClick={async () => {
           setErr(null);
           try { await api(`/api/investigations/${invId}/documents/${d.id}/read`, { method: "POST" }); onChange?.(); }
           catch (e: any) { setErr(e.message); }
         }}>
         {l ? "Relire" : "Lire"}
-      </button>
+      </button>}
       {err && <span className="ml-2 text-red-600">{err}</span>}
     </span>
   );
 }
 
-export function DocumentsTable({ docs, invId, onChange }: { docs: any[]; invId: string; onChange?: () => void }) {
+export function DocumentsTable({ docs, invId, reading, onChange }: { docs: any[]; invId: string; reading?: boolean; onChange?: () => void }) {
   if (!docs.length) return <p className="text-sm text-slate-500">Aucun document.</p>;
   return (
     <div className="card overflow-x-auto">
@@ -133,7 +133,7 @@ export function DocumentsTable({ docs, invId, onChange }: { docs: any[]; invId: 
                   <a href={d.url.startsWith(INPI_API) ? apiFile(`/api/investigations/${invId}/documents/${d.id}/pdf`) : d.url}
                     target="_blank" rel="noreferrer" className="font-medium hover:underline">{d.title}</a>
                 ) : d.title}
-                {d.url?.startsWith(INPI_API) && <div><ReadButton d={d} invId={invId} onChange={onChange} /></div>}
+                {d.url?.startsWith(INPI_API) && <div><ReadButton d={d} invId={invId} reading={reading} onChange={onChange} /></div>}
                 <div className="text-xs text-slate-500">{d.publisher}{d.entity_label ? ` · ${d.entity_label}` : ""}</div>
                 {d.excerpt && <div className="mt-1 line-clamp-2 text-xs text-slate-600">{d.excerpt}</div>}
                 <SourceRefs ids={d.source_id ? [d.source_id] : []} invId={invId} />

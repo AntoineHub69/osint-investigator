@@ -25,7 +25,8 @@ function DocRef({ o }: { o: any }) {
 
 /** Actes et comptes INPI lus (texte natif ou OCR). Ce qui est manuscrit ou mal reconnu est rangé
  *  à part, « à vérifier à la main », jamais mêlé aux mentions lues. */
-export default function ActsPanel({ lecture, invId }: { lecture: any; invId: string }) {
+export default function ActsPanel({ lecture, invId, reading }: { lecture: any; invId: string; reading?: boolean }) {
+  if (!lecture && reading) return <p className="text-sm text-slate-500">Lecture commencée : les premiers actes lus s'afficheront ici, sans recharger la page.</p>;
   if (!lecture) {
     return <p className="text-sm text-slate-500">Aucun acte lu pour cette investigation (identifiants INPI non configurés, ou investigation lancée avant cette fonction : relancez-la).</p>;
   }
@@ -39,9 +40,11 @@ export default function ActsPanel({ lecture, invId }: { lecture: any; invId: str
         <b>Tout ce qui est manuscrit ou mal reconnu est rangé dans « À vérifier à la main »</b> : ces éléments ne sont jamais présentés
         comme des faits, ne créent aucun lien dans la cartographie et aucun signal d'alerte.
         {!lecture.ocr_disponible && <div className="mt-2 text-amber-700">Reconnaissance de caractères indisponible sur le serveur : seuls les PDF contenant du texte ont été lus.</div>}
-        {lecture.budget_atteint && <div className="mt-2 text-amber-700">Budget de lecture ({lecture.budget_min} min) atteint : certains actes n'ont pas été lus. Vous pouvez les lire depuis l'onglet Documents (bouton « Lire »).</div>}
+        {!reading && lecture.actes_deposes > lecture.actes_lus && (
+          <div className="mt-2 text-amber-700">{lecture.actes_lus} acte(s) lu(s) sur {lecture.actes_deposes} déposé(s). « Reprendre », s'il est proposé en haut de page, lit les actes restants ; le bouton « Lire » de l'onglet Documents en lit un seul.</div>
+        )}
       </div>
-      {!societes.length && <p className="text-sm text-slate-500">Aucun acte touchant au capital n'a été trouvé dans les dépôts consultés.</p>}
+      {!societes.length && <p className="text-sm text-slate-500">Aucun acte n'a été trouvé dans les dépôts consultés.</p>}
       {societes.map((s) => (
         <section key={s.siren || s.entity_id} className="space-y-4">
           <div className="flex flex-wrap items-baseline gap-2">
@@ -50,7 +53,10 @@ export default function ActsPanel({ lecture, invId }: { lecture: any; invId: str
             </h2>
             {s.siren && <span className="text-xs text-slate-500">SIREN {s.siren}</span>}
             <span className="text-xs text-slate-500">
-              · {s.documents?.length || 0} document(s) lu(s){s.actes_capital != null ? ` sur ${s.actes_capital} acte(s) touchant au capital (${s.actes_disponibles} déposé(s))` : ""}
+              · {s.actes_disponibles != null
+                ? `${(s.documents || []).filter((d: any) => d.kind === "acte").length} acte(s) lu(s) sur ${s.actes_disponibles} déposé(s)`
+                : `${s.documents?.length || 0} document(s) lu(s)`}
+              {s.depots_indisponibles ? " · liste des dépôts non obtenue de l'INPI" : ""}
             </span>
           </div>
 
@@ -134,8 +140,11 @@ export default function ActsPanel({ lecture, invId }: { lecture: any; invId: str
             </div>
           )}
 
+          {(s.documents || []).some((d: any) => d.pages_non_lues > 0) && (
+            <p className="text-xs text-amber-700">Pages illisibles : {s.documents.filter((d: any) => d.pages_non_lues > 0).map((d: any) => `${d.document} (${d.pages_non_lues} sur ${d.pages_total})`).join(" ; ")}.</p>
+          )}
           {(s.non_lus || []).length > 0 && (
-            <p className="text-xs text-slate-500">Non lus (budget atteint) : {s.non_lus.map((d: any) => d.document).join(" ; ")}.</p>
+            <p className="text-xs text-amber-700">Non lus : {s.non_lus.map((d: any) => `${d.document}${d.date ? ` du ${dateFr(d.date)}` : ""} (${d.raison || "non obtenu"})`).join(" ; ")}.</p>
           )}
         </section>
       ))}

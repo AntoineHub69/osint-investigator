@@ -59,7 +59,7 @@ class InvestigationCheckpoint(Base):
     __tablename__ = "investigation_checkpoints"
 
     investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id", ondelete="CASCADE"), primary_key=True)
-    key: Mapped[str] = mapped_column(String(80), primary_key=True)  # « etat » ou « bodacc:SIREN »
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)  # « etat », « lecture » ou « bodacc:SIREN »
     value: Mapped[dict] = mapped_column(JSONType, default=dict)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 

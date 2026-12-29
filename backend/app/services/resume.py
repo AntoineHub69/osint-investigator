@@ -20,6 +20,8 @@ from . import sources
 
 log = logging.getLogger(__name__)
 STATE = "etat"
+READING = "lecture"   # présent dès que les premiers résultats sont consultables ; porte l'avancement de la lecture des actes
+AGAIN = ":2"          # suffixe des étapes refaites après la lecture des actes
 
 
 def checkpoint_row(db, inv_id: str, key: str = STATE) -> InvestigationCheckpoint | None:
@@ -40,6 +42,7 @@ class Resumable:
         self.replayed = False
         self.active = False                              # vrai pendant l'exécution : chaque validation enregistre l'avancement
         self.broken: list[str] = []                      # étapes en échec, à retenter en cas de reprise
+        self.suffix = ""                                 # AGAIN pendant les étapes refaites après la lecture
 
     # ------------------------------------------------------------------ enregistrement
     def save_state(self, progressed: bool = True):
@@ -48,7 +51,7 @@ class Resumable:
         d'essais sans avancée repart de zéro."""
         todo = [(s, d) for s, d in self.in_progress if not self.is_expanded(s)]
         value = {"etapes": list(self.done_steps), "niveau": self.level, "file": [*todo, *self.queue],
-                 "echecs": sorted(self.failed), "budget_ocr_atteint": self.ocr_budget_hit}
+                 "echecs": sorted(self.failed)}
         row = checkpoint_row(self.db, self.inv.id)
         if row is None:
             self.db.add(InvestigationCheckpoint(investigation_id=self.inv.id, key=STATE, value=value))
@@ -83,7 +86,6 @@ class Resumable:
         self.level = v.get("niveau") or 0
         self.queue = deque((s, d) for s, d in v.get("file") or [])
         self.failed = set(v.get("echecs") or [])
-        self.ocr_budget_hit = bool(v.get("budget_ocr_atteint"))
         self.entities = {e.key: e for e in self.db.scalars(select(Entity).where(Entity.investigation_id == self.inv.id))}
         self.seen_persons = {k for k, e in self.entities.items() if e.kind == "person" and e.expanded}
         for r in self.db.scalars(select(InvestigationCheckpoint).where(InvestigationCheckpoint.investigation_id == self.inv.id,
@@ -92,6 +94,7 @@ class Resumable:
         root = self.root_entity()
         for b in (((root.data or {}).get("lecture_actes") or {}).get("societes") or []) if root else []:
             self.lectures[b.get("siren") or b.get("entity_id")] = json.loads(json.dumps(b))  # copie : complétée sur place
+        self.passages_kept = sum(len(json.dumps(b.get("passages_a_verifier") or [], ensure_ascii=False)) for b in self.lectures.values())
         self.resumed = True
         return True
 
@@ -107,6 +110,7 @@ class Resumable:
     async def step(self, key: str, label: str, fn, progress: int | None = None, required: bool = False):
         """Exécute une étape une seule fois. Une étape facultative en échec est signalée au journal sans arrêter la suite ;
         elle n'est pas inscrite comme terminée et sera donc retentée si l'investigation est reprise."""
+        key += self.suffix
         if key in self.done_steps:
             return
 

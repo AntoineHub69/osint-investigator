@@ -4,6 +4,9 @@
   et le renouvelle tant qu'elle travaille.
 - Un bail expiré signale une instance disparue (redémarrage, manque de mémoire, mise en veille) : l'investigation est
   reprise à sa première étape inachevée (services/resume.py).
+- Les investigations sans premiers résultats passent avant celles qui n'ont plus que des actes à lire ; une longue lecture
+  leur cède la place (should_give_way), puis reprend là où elle en était.
+- Tant qu'une investigation avance, l'API se maintient éveillée sur Render (_keep_awake).
 - Après RESUME_MAX_ATTEMPTS reprises sans aucune avancée, elle passe en erreur : pas de boucle de plantages."""
 from __future__ import annotations
 
@@ -19,8 +22,8 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import SessionLocal
-from ..models import Entity, Investigation, InvestigationCheckpoint
-from .resume import checkpoint_row, clear
+from ..models import Document, Entity, Investigation, InvestigationCheckpoint
+from .resume import READING, checkpoint_row, clear
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +36,9 @@ STOP = "arret"             # point de reprise signalant un arrêt demandé par l
 STOP_REASON = "Investigation arrêtée par l'utilisateur"
 
 RUNNING: dict[str, asyncio.Task] = {}   # investigations exécutées par cette instance
+READING_ALONE: set[str] = set()         # documents lus à la demande par cette instance
+AWAKE_EVERY = 600          # secondes entre deux appels de maintien en éveil (Render endort après 15 min sans visite)
+_awake: asyncio.Task | None = None
 _poller: asyncio.Task | None = None
 _closing = False
 
@@ -67,13 +73,39 @@ def resumable(db: Session, inv: Investigation) -> bool:
     return bool(row and (row.value or {}).get("etapes"))
 
 
+def reading_progress(db: Session, ids: list[str]) -> dict[str, dict]:
+    """Avancement de la lecture des actes des investigations dont les premiers résultats sont déjà consultables."""
+    return {i: v or {} for i, v in db.execute(select(InvestigationCheckpoint.investigation_id, InvestigationCheckpoint.value).where(
+        InvestigationCheckpoint.key == READING, InvestigationCheckpoint.investigation_id.in_(ids)))}
+
+
+def _left(progress: dict) -> int:
+    return max(0, (progress.get("total") or 0) - (progress.get("lus") or 0) - (progress.get("non_lus") or 0))
+
+
+def _in_turn(db: Session, *conditions) -> list[str]:
+    """Ordre de passage : d'abord celles qui n'ont encore aucun résultat, puis les lectures les plus courtes à finir.
+    À égalité, la plus ancienne (une investigation interrompue garde sa date de mise en file)."""
+    ids = list(db.scalars(select(Investigation.id).where(*conditions)
+                          .order_by(func.coalesce(Investigation.queued_at, Investigation.created_at))))
+    reading = reading_progress(db, ids)
+    return sorted(ids, key=lambda i: (i in reading, _left(reading.get(i, {}))))
+
+
+def should_give_way(investigation_id: str, progress: dict) -> bool:
+    """Vrai si une investigation en attente doit passer avant la suite de cette lecture."""
+    with SessionLocal() as db:
+        ids = [i for i in _in_turn(db, Investigation.status == "pending") if i != investigation_id]
+        reading = reading_progress(db, ids)
+    return bool(ids) and (ids[0] not in reading or _left(reading[ids[0]]) < _left(progress))
+
+
 def position(db: Session, inv: Investigation) -> int | None:
     """Rang dans la file (1 = la prochaine)."""
     if inv.status != "pending":
         return None
-    ahead = db.scalar(select(func.count()).select_from(Investigation).where(
-        Investigation.status == "pending", Investigation.queued_at < inv.queued_at)) if inv.queued_at else 0
-    return (ahead or 0) + 1
+    ids = _in_turn(db, Investigation.status == "pending")
+    return ids.index(inv.id) + 1 if inv.id in ids else 1
 
 
 def _available(now: datetime):
@@ -90,14 +122,16 @@ def claim(only: str | None = None) -> str | None:
     with SessionLocal() as db:
         while True:
             now = _now()
-            q = select(Investigation).where(_available(now))
+            conditions = [_available(now)]
             if only:
-                q = q.where(Investigation.id == only)
+                conditions.append(Investigation.id == only)
             if RUNNING:
-                q = q.where(Investigation.id.not_in(list(RUNNING)))
-            # Une investigation interrompue garde sa date de mise en file : elle passe donc avant les suivantes
-            inv = db.scalar(q.order_by(func.coalesce(Investigation.queued_at, Investigation.created_at))
-                            .limit(1).with_for_update(skip_locked=True))
+                conditions.append(Investigation.id.not_in(list(RUNNING)))
+            inv = None
+            for i in _in_turn(db, *conditions):  # None : une autre instance vient de la prendre
+                inv = db.scalar(select(Investigation).where(Investigation.id == i, _available(now)).with_for_update(skip_locked=True))
+                if inv is not None:
+                    break
             if inv is None:
                 return None
             if inv.status == "running":  # instance disparue
@@ -163,6 +197,33 @@ def kick() -> None:
         RUNNING[investigation_id] = task
         task.add_done_callback(lambda t, i=investigation_id: _finished(i, t))
     _watch_queue()
+    keep_awake()
+
+
+def keep_awake() -> None:
+    """Sur Render (offre gratuite), l'API s'endort après 15 minutes sans visite, même en plein travail. Tant qu'un travail
+    est en cours, et seulement dans ce cas, elle s'appelle elle-même par son adresse publique."""
+    global _awake
+    if not get_settings().render_external_url or not (RUNNING or READING_ALONE):
+        return
+    if _awake and not _awake.done() and _awake.get_loop() is asyncio.get_running_loop():
+        return
+    _awake = asyncio.create_task(_keep_awake())
+
+
+async def _keep_awake() -> None:
+    import httpx
+
+    url = get_settings().render_external_url.rstrip("/") + "/api/health"
+    async with httpx.AsyncClient(timeout=60) as client:
+        while not _closing:
+            await asyncio.sleep(AWAKE_EVERY)
+            if not (RUNNING or READING_ALONE):
+                return
+            try:
+                await client.get(url)
+            except httpx.HTTPError as exc:
+                log.warning("Maintien en éveil : %s", exc)
 
 
 def _finished(investigation_id: str, task: asyncio.Task) -> None:
@@ -232,6 +293,7 @@ async def _execute(investigation_id: str) -> None:
 
 async def run_here(investigation_id: str, owner: str) -> None:
     """Exécute l'investigation dans ce processus (processus fils, ou API si WORKER_PROCESS=false)."""
+    from .act_reading import GiveWay
     from .investigation import Investigator
 
     with SessionLocal() as db:
@@ -241,6 +303,11 @@ async def run_here(investigation_id: str, owner: str) -> None:
         investigator = Investigator(db, inv)
         try:
             await investigator.run()
+        except GiveWay:  # la lecture des actes reprendra à son tour
+            db.rollback()
+            db.execute(update(Investigation).where(Investigation.id == investigation_id, Investigation.lease_owner == owner)
+                       .values(status="pending", lease_owner=None, lease_until=None))
+            db.commit()
         except asyncio.CancelledError:
             db.rollback()
             _settle(investigation_id, owner)
@@ -335,8 +402,9 @@ async def shutdown() -> None:
     """Fermeture du serveur : les investigations en cours retournent en file avec leur point de reprise."""
     global _closing
     _closing = True
-    if _poller:
-        _poller.cancel()
+    for t in (_poller, _awake):
+        if t:
+            t.cancel()
     tasks = list(RUNNING.values())
     for t in tasks:
         t.cancel()
@@ -347,7 +415,19 @@ async def shutdown() -> None:
 def startup() -> None:
     global _closing
     _closing = False
+    forget_cut_readings()
     kick()
+
+
+def forget_cut_readings() -> None:
+    """Documents dont la lecture à la demande a été coupée par un redémarrage : sans cela ils resteraient « en cours »."""
+    try:
+        with SessionLocal() as db:
+            for d in db.scalars(select(Document).where(Document.data["lecture"]["en_cours"].as_boolean().is_(True))):
+                d.data = {**d.data, "lecture": {"erreur": "Lecture interrompue par un redémarrage du serveur, relancez-la"}}
+            db.commit()
+    except Exception:
+        log.exception("Lectures à la demande interrompues non signalées")
 
 
 def finalize_partial(db: Session, inv: Investigation, reason: str) -> None:

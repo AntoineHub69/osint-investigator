@@ -11,7 +11,7 @@ from ..config import get_settings
 from ..connectors import registry
 from ..db import get_db
 from ..models import ActCitation, Document, Entity, Event, Financial, Investigation, InvestigationCheckpoint, RedFlag, Relation, SourceRecord
-from ..services import ai, financial, investigation as engine, jobs, sources as source_policy
+from ..services import act_reading, ai, financial, jobs, sources as source_policy
 from ..services.http import HttpError
 from ..services.legal import control_grid, flag_legal
 from ..services.cross_rules import neighbours, refresh
@@ -102,6 +102,17 @@ def get_inv(db: Session, inv_id: str) -> Investigation:
     if not inv:
         raise HTTPException(404, "Investigation introuvable")
     return inv
+
+
+def reading_state(db: Session, inv: Investigation) -> dict | None:
+    """Avancement de la lecture des actes, si l'investigation est déjà consultable pendant qu'elle se poursuit."""
+    return jobs.reading_progress(db, [inv.id]).get(inv.id) if inv.status in ("running", "pending") else None
+
+
+def ensure_idle(inv: Investigation) -> None:
+    """L'investigation en cours réécrit ses résultats au fil de l'eau : une modification simultanée serait perdue."""
+    if inv.status in ("running", "pending"):
+        raise HTTPException(409, "Possible une fois la lecture des actes terminée, ou l'investigation arrêtée")
 
 
 # ------------------------------------------------------------------ routes générales
@@ -221,7 +232,8 @@ def list_investigations(db: Session = Depends(get_db)):
     invs = list(db.scalars(select(Investigation).order_by(Investigation.created_at.desc())))
     flag_counts = dict(db.execute(select(RedFlag.investigation_id, func.count()).group_by(RedFlag.investigation_id)).all())
     ent_counts = dict(db.execute(select(Entity.investigation_id, func.count()).group_by(Entity.investigation_id)).all())
-    return [inv_out(i, {"red_flags": flag_counts.get(i.id, 0), "entities": ent_counts.get(i.id, 0)}) for i in invs]
+    reading = jobs.reading_progress(db, [i.id for i in invs if i.status in ("running", "pending")])
+    return [{**inv_out(i, {"red_flags": flag_counts.get(i.id, 0), "entities": ent_counts.get(i.id, 0)}), "lecture": reading.get(i.id)} for i in invs]
 
 
 @router.post("/investigations", status_code=201)
@@ -320,14 +332,34 @@ def get_investigation(inv_id: str, db: Session = Depends(get_db)):
         "red_flags": dict(Counter(f.severity for f in flags)),
     }
     out = inv_out(inv, counts)
+    out["lecture"] = reading = reading_state(db, inv)
     out["log"] = inv.log
     out["risk_detail"] = inv.risk_detail
-    out["synthese"] = executive.build(flags, {e.id: e for e in ents}, inv.risk_detail) if inv.status == "done" else None
+    out["synthese"] = executive.build(flags, {e.id: e for e in ents}, inv.risk_detail) if inv.status == "done" or reading else None
     out["sources_etat"] = source_policy.report(inv.sources_state)
     out["reprenable"] = jobs.resumable(db, inv)
     out["position"] = jobs.position(db, inv)
     out["root"] = entity_out(root, full=True) if root else None
+    if root:  # plusieurs Mo quand tous les actes sont lus : servi à part, à l'ouverture de l'onglet Actes
+        out["root"]["data"] = {k: v for k, v in out["root"]["data"].items() if k != "lecture_actes"}
     return out
+
+
+@router.get("/investigations/{inv_id}/suivi")
+def follow(inv_id: str, db: Session = Depends(get_db)):
+    """Avancement seul, léger : l'interface le demande toutes les quelques secondes, parfois pendant des heures."""
+    inv = get_inv(db, inv_id)
+    return {"status": inv.status, "progress": inv.progress, "position": jobs.position(db, inv), "lecture": reading_state(db, inv),
+            "log": (inv.log or [])[-5:]}
+
+
+@router.get("/investigations/{inv_id}/actes")
+def acts(inv_id: str, db: Session = Depends(get_db)):
+    """Lecture des actes et comptes : résultats complets, enrichis au fil de la lecture."""
+    get_inv(db, inv_id)
+    root = db.scalar(select(Entity).where(Entity.investigation_id == inv_id, Entity.is_root.is_(True)))
+    data = (root.data or {}) if root else {}
+    return {"lecture": data.get("lecture_actes"), "recoupements": data.get("recoupements_actes")}
 
 
 @router.get("/investigations/{inv_id}/graph")
@@ -421,7 +453,7 @@ def financials(inv_id: str, entity_id: str | None = None, db: Session = Depends(
 async def compute_benchmark(inv_id: str, entity_id: str | None = None, db: Session = Depends(get_db)):
     from ..services.benchmark import benchmark_entity
 
-    get_inv(db, inv_id)
+    ensure_idle(get_inv(db, inv_id))
     e = db.get(Entity, entity_id) if entity_id else db.scalar(
         select(Entity).where(Entity.investigation_id == inv_id, Entity.is_root.is_(True)))
     if not e or e.investigation_id != inv_id or e.kind != "company":
@@ -615,10 +647,11 @@ async def inpi_pdf(url: str, name: str) -> FileResponse:
 @router.post("/investigations/{inv_id}/documents/{doc_id}/read", status_code=202)
 def document_read(inv_id: str, doc_id: str, background: BackgroundTasks, db: Session = Depends(get_db)):
     """Lit un acte ou des comptes à la demande (texte natif ou OCR) ; résultat dans l'onglet Actes."""
+    ensure_idle(get_inv(db, inv_id))
     d = inpi_document(db, inv_id, doc_id)
     d.data = {**(d.data or {}), "lecture": {"en_cours": True}}
     db.commit()
-    background.add_task(engine.read_one_document, inv_id, doc_id)
+    background.add_task(act_reading.read_one_document, inv_id, doc_id)
     return {"statut": "en_cours"}
 
 
@@ -657,6 +690,7 @@ async def ask(inv_id: str, body: AskBody, db: Session = Depends(get_db)):
 @router.post("/investigations/{inv_id}/summary")
 async def regenerate_summary(inv_id: str, db: Session = Depends(get_db)):
     inv = get_inv(db, inv_id)
+    ensure_idle(inv)
     inv.summary, inv.summary_engine = await ai.summarize_investigation(db, inv)
     db.commit()
     return {"summary": inv.summary, "engine": inv.summary_engine}
@@ -676,7 +710,7 @@ def report_pdf(inv_id: str, db: Session = Depends(get_db)):
     from ..services.report import render_pdf, render_pdf_isolated
 
     inv = get_inv(db, inv_id)
-    if inv.status != "done":
+    if inv.status != "done" and reading_state(db, inv) is None:
         raise HTTPException(409, "Le rapport est disponible une fois l'investigation terminée")
     if get_settings().worker_process:
         db.commit()  # aucune transaction ouverte pendant la mise en page

@@ -165,7 +165,7 @@ class InpiRneConnector(Connector):
             size = await download_to_file(url, path, headers=headers, max_bytes=80_000_000)
 
             def parse():
-                for prefix, bucket, limit in (("actes.item", actes, 300), ("bilans.item", bilans, 60)):
+                for prefix, bucket, limit in (("actes.item", actes, 5000), ("bilans.item", bilans, 60)):
                     with open(path, "rb") as f:
                         for i, item in enumerate(ijson.items(f, prefix, use_float=True)):
                             if i >= limit:
@@ -219,7 +219,7 @@ class InpiRneConnector(Connector):
             public_url=f"https://data.inpi.fr/entreprises/{siren}",
         )
 
-    async def download_pdf(self, url: str, path: str, max_bytes: int = 25_000_000) -> int:
+    async def download_pdf(self, url: str, path: str, max_bytes: int = 100_000_000) -> int:
         """Télécharge un acte ou des comptes (PDF) vers un fichier local."""
         headers = await self._auth()
         headers["Accept"] = "application/pdf, application/octet-stream, */*"

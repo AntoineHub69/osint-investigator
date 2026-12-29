@@ -63,7 +63,6 @@ class Settings(BaseSettings):
     holding_max_companies: int = 25
     # Ressources (valeurs adaptées à une instance gratuite de 512 Mo)
     concurrency: int = 4                  # collectes simultanées au sein d'une investigation
-    cascade_budget_min: int = 25          # durée maximale de la cascade (minutes)
     max_concurrent_investigations: int = 1  # investigations exécutées en parallèle (les autres attendent)
     # Chaque investigation tourne dans un processus séparé : un manque de mémoire n'arrête qu'elle, jamais l'API
     worker_process: bool = True
@@ -83,14 +82,11 @@ class Settings(BaseSettings):
     watch_auto: bool = True
     # Conseillers municipaux sans fonction (environ 450 000 lignes) : désactivé par défaut pour ménager une base gratuite
     elus_all_municipal_councillors: bool = False
-    # Lecture des actes et comptes numérisés (OCR Tesseract) : budget par investigation
+    # Lecture des actes et comptes numérisés (OCR Tesseract) : tous les actes, sans limite de temps ni de pages
     ocr_enabled: bool = True
-    ocr_budget_min: int = 15          # durée maximale cumulée de lecture des PDF par investigation
+    # Adresse publique de l'API, fournie par Render : elle s'y appelle pour ne pas s'endormir pendant une lecture
+    render_external_url: str | None = None
     document_cache_max_mb: int = 80   # texte des actes et comptes déjà lus, conservé en base (compressé)
-    ocr_max_pages: int = 40           # pages numérisées lues par document
-    ocr_docs_per_company: int = 6     # actes lus par société (les plus récents touchant au capital)
-    ocr_mandate_docs: int = 2         # actes lus en plus sur les mandats et les rapports du commissaire aux apports
-    ocr_linked_companies: int = 3     # sociétés associées ou détenues dont les actes sont lus aussi
     linked_accounts_companies: int = 8  # sociétés liées dont les comptes détaillés (liasse INPI) sont contrôlés aussi
 
     @property

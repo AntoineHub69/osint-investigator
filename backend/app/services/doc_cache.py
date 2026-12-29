@@ -4,6 +4,7 @@ Un document déposé ne change jamais. Une fois ses pages lues, il n'est plus ni
 retrouvé sous une autre adresse. Le volume est plafonné : les documents les plus anciennement utilisés sont retirés."""
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import logging
@@ -21,6 +22,7 @@ from ..models import DocumentFile, DocumentPages
 from .page_store import ENGINE, SUFFIX, PageStore
 
 log = logging.getLogger(__name__)
+DOWNLOAD_MAX = 900  # secondes, nouveaux essais compris : un serveur qui répond au compte-gouttes ne bloque pas la suite
 
 
 @dataclass
@@ -30,6 +32,13 @@ class Deposit:
     size: int
     fetched_at: datetime       # téléchargement du PDF
     cached: bool = False       # vrai si le document n'a pas été téléchargé de nouveau
+
+    def keep(self) -> None:
+        """Enregistre en base les pages lues jusqu'ici : une coupure pendant un long document ne les perd pas."""
+        try:
+            _save(self)
+        except Exception:
+            log.exception("Cache des documents : écriture impossible")
 
 
 def _aware(d: datetime) -> datetime:
@@ -100,7 +109,7 @@ async def deposit(url: str, accounts: bool = False):
         except Exception:
             log.exception("Cache des documents illisible")
         if dep is None or not PageStore(pages).complete(accounts):
-            size = await registry.inpi.download_pdf(url, path)
+            size = await asyncio.wait_for(registry.inpi.download_pdf(url, path), DOWNLOAD_MAX)
             with open(path, "rb") as f:
                 sha = hashlib.file_digest(f, "sha256").hexdigest()
             if dep is not None and dep.sha256 != sha:
@@ -115,10 +124,7 @@ async def deposit(url: str, accounts: bool = False):
             yield dep
         finally:
             if os.path.exists(pages) and os.stat(pages).st_mtime_ns != before:
-                try:
-                    _save(dep)
-                except Exception:
-                    log.exception("Cache des documents : écriture impossible")
+                dep.keep()
 
 
 def purge(max_mb: int | None = None) -> int:

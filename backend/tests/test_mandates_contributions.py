@@ -125,8 +125,8 @@ def test_contribution_value_reserve():
     assert "APPORT_VALEUR_CONTESTEE" in got and points["4.6"] == "signal"
 
 
-def test_mandate_acts_are_read_in_addition(monkeypatch):
-    """Les actes sur le capital restent lus en premier ; les plus récents sur les mandats s'y ajoutent."""
+def test_every_act_is_read_the_most_telling_first(monkeypatch):
+    """Tous les actes sont lus, sans limite de nombre : ceux sur le capital, puis les autres actes sociaux, puis le reste."""
     import asyncio
 
     from app.services.investigation import Investigator
@@ -138,14 +138,15 @@ def test_mandate_acts_are_read_in_addition(monkeypatch):
         raise ValueError("lecture simulée")
 
     monkeypatch.setattr(Investigator, "read_pdf_url", read)
-    monkeypatch.setattr(Investigator, "ocr_ok", lambda self: True)
     with SessionLocal() as db:
         n = net(db)
         root = n.company("LECTURES", root=True)
         engine = Investigator(db, n.inv)
         docs = [{"kind": "acte", "id": f"c{i}", "date": f"2020-01-{i + 1:02d}", "title": "Cession de parts", "types": []} for i in range(8)]
         docs += [{"kind": "acte", "id": f"m{i}", "date": f"202{i}-05-01", "title": "Renouvellement de mandat", "types": []} for i in range(3)]
+        docs += [{"kind": "acte", "id": "x", "date": "2024-01-01", "title": "Divers", "types": []}]
+        docs = [{**d, "url": f"https://inpi.test/{d['id']}"} for d in docs]
         asyncio.run(engine.read_acts(root, docs))
-        limit = engine.settings.ocr_docs_per_company
-        assert seen[:limit] == [f"c{7 - i}" for i in range(limit)] and seen[limit:] == ["m2", "m1"]
-        assert len(engine.lecture_bucket(root)["depots_actes"]) == 11
+        assert seen == [*(f"c{7 - i}" for i in range(8)), "m2", "m1", "m0", "x"]
+        b = engine.lecture_bucket(root)
+        assert len(b["depots_actes"]) == 12 and len(b["non_lus"]) == 12 and b["complet"], "illisibles : signalés, pas redemandés"

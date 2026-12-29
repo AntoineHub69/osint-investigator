@@ -174,12 +174,13 @@ def test_actes_des_associes_lus_a_leur_tour(engine, monkeypatch):
     monkeypatch.setattr(registry.inpi, "attachments", attachments)
     monkeypatch.setattr(engine, "read_pdf_url", read_pdf_url)
     monkeypatch.setattr(engine, "process_company", process_company)
-    monkeypatch.setattr(engine, "ocr_ok", lambda: True)
     monkeypatch.setattr(engine, "memory_tight", lambda: False)
     root = engine.entities["company:111111118"]
-    asyncio.run(engine.read_linked_acts(root))
+    assert asyncio.run(engine.read_linked_acts(root))
+    root.is_root = True
+    asyncio.run(engine.develop_found())
     rels = {(r.kind, r.source_id, r.target_id) for r in engine.db.scalars(select(Relation).where(Relation.investigation_id == engine.inv.id))}
     ids = {e.siren: e.id for e in engine.entities.values()}
     assert ("actionnaire", ids["666666664"], ids["222222226"]) in rels
-    assert developed == ["666666664"]
+    assert developed == ["222222226", "666666664"]
     assert {s["siren"] for s in root.data["lecture_actes"]["societes"]} == {"111111118", "222222226"}

@@ -66,7 +66,7 @@ def test_no_transaction_open_while_reading_acts(engine, monkeypatch):
         Path(path).write_bytes(b"%PDF-1.4")
         return 8
 
-    def ocr(*args, **kw):
+    async def ocr(*args, **kw):
         seen.append(engine.db.in_transaction())
         return dict(READING)
 
