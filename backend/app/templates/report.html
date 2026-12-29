@@ -252,6 +252,12 @@
 {% else %}
 <p>Aucun compte annuel public disponible dans le jeu ouvert INPI/BCE (comptes confidentiels, non déposés, ou entreprise non soumise).</p>
 {% endif %}
+{% if lecture_bilan %}<h3>Lire le bilan</h3>
+<table><tr><th>Repère</th>{% for x in lecture_bilan.exercices %}<th class="num">{{ x.exercice[:4] }}</th>{% endfor %}<th>Ce que cela mesure</th></tr>
+{% for l in lecture_bilan.lignes %}<tr><td>{{ l.libelle }}</td>{% for x in lecture_bilan.exercices %}<td class="num">{% if x[l.cle] is none %}n.c.{% elif l.unite == 'eur' %}{{ x[l.cle]|eur }}{% elif l.unite == 'pct' %}{{ x[l.cle]|pct }}{% else %}{{ x[l.cle] }}{% endif %}</td>{% endfor %}<td class="small">{{ l.aide }}</td></tr>{% endfor %}
+</table>
+<ul class="small">{% for o in lecture_bilan.observations %}<li>{% if o.niveau == 'attention' %}<b>À surveiller :</b> {% endif %}{{ o.texte }}</li>{% endfor %}</ul>
+<p class="small muted">{{ lecture_bilan.note }} Source : comptes déposés saisis par l'INPI {{ refs([lecture_bilan.source_id]) }}.</p>{% endif %}
 {% if comptes and comptes.lignes %}
 <h3>Postes des comptes déposés (liasse saisie par l'INPI)</h3>
 <table>
@@ -372,6 +378,14 @@
 {% for d in sanctions %}<tr><td>{{ d.date or '' }}</td><td><a href="{{ d.url }}">{{ d.title }}</a><br><span class="small muted">{{ d.publisher }}</span> <span class="ref">{{ refs([d.source_id]) }}</span></td>
   <td class="small">{{ qualif.get(d.qualification, d.qualification) }} — {{ (d.excerpt or '')[:300] }}</td><td>{{ d.homonym_risk }}</td></tr>{% endfor %}
 </table>{% endif %}
+{% if offshore and offshore.statut != 'sans_objet' %}<h3>Offshore Leaks (ICIJ)</h3>
+<p class="small">{% if offshore.statut == 'inaccessible' %}<b>Non vérifié.</b> {{ offshore.erreur }}{% else %}{{ offshore.societes + offshore.personnes }} noms recherchés, {{ offshore.correspondances|length }} fiche(s) au nom identique {{ refs([offshore.source_id]) }}. {{ offshore.erreur or '' }}{% endif %} {{ offshore.avertissement }}</p>
+{% set liees = offshore.correspondances|selectattr('lien_france')|list %}
+{% if liees %}<table><tr><th>Dans le dossier</th><th>Fiche ICIJ</th><th>Rôle</th><th>Fuite</th><th>Pays</th></tr>
+{% for x in liees[:30] %}<tr><td>{{ x.entite }}</td><td><a href="{{ x.url }}">{{ x.nom }}</a> <span class="ref">{{ refs([x.source_id]) }}</span></td><td class="small">{{ x.type or '' }}</td><td class="small">{{ x.enquete or '' }}</td><td>{{ (x.pays or [])|join(', ') }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% if offshore.correspondances|length > liees|length %}<p class="small muted">{{ offshore.correspondances|length - liees|length }} autre(s) fiche(s) au même nom, sans lien établi avec la France : voir l'onglet Offshore.</p>{% endif %}
+<p class="small muted">Source : International Consortium of Investigative Journalists (ICIJ), licences ODbL et CC BY-SA 3.0.</p>{% endif %}
 {% if h2a %}<h3>Sanctions des commissaires aux comptes (H2A, ex-H3C)</h3>
 <p class="small"><b>Périmètre :</b> la H2A ne sanctionne que les commissaires aux comptes et les sociétés de commissariat aux comptes.
 {{ h2a.couverture.avertissement }}</p>

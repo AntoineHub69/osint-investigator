@@ -126,6 +126,7 @@ export const QUALIF: Record<string, string> = {
   transaction_homologuee: "Transaction AMF",
   gel_avoirs: "Gel des avoirs",
   sanction_ue: "Sanction UE",
+  fuite_offshore: "Offshore Leaks",
   sanction_h2a: "Sanction H2A",
   decision_h2a_sans_sanction: "Décision H2A sans sanction",
 };

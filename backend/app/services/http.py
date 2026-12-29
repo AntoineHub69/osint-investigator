@@ -29,6 +29,7 @@ HOST_MIN_INTERVAL = {
     "news.google.com": 1.5,  # pas de quota publié : rythme prudent
     "registre-national-entreprises.inpi.fr": 0.5,
     "api.piste.gouv.fr": 0.3,
+    "offshoreleaks.icij.org": 0.5,  # pas de quota publié : rythme prudent
 }
 
 

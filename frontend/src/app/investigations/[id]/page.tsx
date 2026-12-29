@@ -18,6 +18,8 @@ import PressPanel from "@/components/PressPanel";
 import ContractsPanel from "@/components/ContractsPanel";
 import H2aPanel from "@/components/H2aPanel";
 import SanctionsPanel from "@/components/SanctionsPanel";
+import OffshorePanel from "@/components/OffshorePanel";
+import BalancePanel from "@/components/BalancePanel";
 import ActsPanel from "@/components/ActsPanel";
 import ExecutiveSummary from "@/components/ExecutiveSummary";
 import BridgesPanel from "@/components/BridgesPanel";
@@ -37,7 +39,7 @@ const BODACC_LIB: Record<string, string> = {
 const TABS = [
   ["synthese", "Synthèse"], ["legalite", "Légalité"], ["redflags", "Red flags"], ["graphe", "Graphe"], ["carto", "Cartographie"], ["finances", "Finances"],
   ["personnes", "Dirigeants"], ["societes", "Sociétés liées"], ["timeline", "Chronologie"],
-  ["marches", "Marchés publics"], ["presse", "Presse et web"], ["sanctions", "Sanctions"], ["h2a", "Auditeurs (H2A)"], ["actes", "Actes"], ["historique", "Historique"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
+  ["marches", "Marchés publics"], ["presse", "Presse et web"], ["sanctions", "Sanctions"], ["offshore", "Offshore Leaks"], ["h2a", "Auditeurs (H2A)"], ["actes", "Actes"], ["historique", "Historique"], ["documents", "Documents"], ["sources", "Sources"], ["journal", "Journal"],
 ] as const;
 
 export default function Page({ params }: { params: Promise<{ id: string }> }) {
@@ -278,6 +280,7 @@ function InvestigationPage({ id }: { id: string }) {
           {tab === "finances" && (
             <div className="space-y-6">
               <FinancialPanel analysis={fin?.analysis} />
+              <BalancePanel data={fin?.lecture_bilan} invId={id} />
               {fin?.analysis?.series?.length > 0 && <SectorPanel invId={id} benchmark={fin?.benchmark} onDone={() => mutateFin()} />}
             </div>
           )}
@@ -287,6 +290,7 @@ function InvestigationPage({ id }: { id: string }) {
           {tab === "marches" && <ContractsPanel data={contracts} invId={id} />}
           {tab === "presse" && <PressPanel data={press} invId={id} />}
           {tab === "sanctions" && <SanctionsPanel data={root?.data?.sanctions} h2a={root?.data?.h2a} docs={docs} invId={id} />}
+          {tab === "offshore" && <OffshorePanel data={root?.data?.offshore} invId={id} />}
           {tab === "h2a" && <H2aPanel data={root?.data?.h2a} invId={id} />}
           {tab === "actes" && <div className="space-y-6"><ActCrossings items={root?.data?.recoupements_actes} /><ActsPanel lecture={root?.data?.lecture_actes} invId={id} /></div>}
           {tab === "historique" && <ChangesPanel data={changes} siren={inv.root_siren} />}

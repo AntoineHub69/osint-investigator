@@ -67,7 +67,7 @@ def test_references_are_well_formed():
     for keys, todo in RULE_LEGAL.values():
         assert todo and all(k in ARTICLES or k in NEP for k in keys)
     assert all(weak <= {c for g in GRID if g[0] == pid for c in g[2]} for pid, weak in INDIRECT.items())
-    assert len(GRID) == 35 and len({g[0] for g in GRID}) == 35
+    assert len(GRID) == 36 and len({g[0] for g in GRID}) == 36
     for _, _, codes, needs, texts, limit in GRID:
         assert set(codes) <= set(RULES_DOC) and set(needs) <= set(NEEDS) and limit and texts
         assert all(k in ARTICLES or k in NEP for k in texts)
@@ -228,7 +228,7 @@ def test_grid_api_and_refresh():
     with TestClient(app) as client:
         url = f"/api/investigations/{inv_id}/legality"
         before = client.get(url).json()
-        assert before["a_actualiser"] and len(before["points"]) == 35
+        assert before["a_actualiser"] and len(before["points"]) == 36
         after = client.post(url).json()
         assert not after["a_actualiser"]
         status = {p["id"]: p["statut"] for p in after["points"]}

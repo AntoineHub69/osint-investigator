@@ -97,6 +97,7 @@ ARTICLES = {
     "CP-226-4-1": (CP, "226-4-1", "LEGIARTI000042193593", "2020-07-31", "Usurpation d'identité"),
     "CP-314-7": (CP, "314-7", "LEGIARTI000006418226", "2000-09-22", "Organisation frauduleuse de l'insolvabilité, pour échapper à une condamnation"),
     "CP-432-12": (CP, "432-12", "LEGIARTI000053152943", "2025-12-23", "Prise illégale d'intérêts"),
+    "CP-432-15": (CP, "432-15", "LEGIARTI000042780068", "2020-12-27", "Détournement de fonds ou de biens publics par la personne qui en a la charge"),
     "CP-441-1": (CP, "441-1", "LEGIARTI000006418753", "2000-09-22", "Faux et usage de faux"),
     "CT-L8221-3": (CT, "L. 8221-3", "LEGIARTI000044056622", "2023-01-01", "Travail dissimulé par dissimulation d'activité"),
     "CT-L8221-5": (CT, "L. 8221-5", "LEGIARTI000033024966", "2016-08-10", "Travail dissimulé par dissimulation d'emploi salarié"),
@@ -181,6 +182,10 @@ RULE_LEGAL: dict[str, tuple[tuple[str, ...], str]] = {
     "FERMETURE_CAPITAUX_NEGATIFS": (("CC-1844-5", "L631-4", "L653-4"), "Règlement des dettes avant la fermeture, comptes de liquidation, opposition de créanciers."),
     "ELU_ACHETEUR_MARCHES": (("CP-432-12",), "Dates du mandat et des marchés, participation de l'élu à la décision, déport."),
     "ELU_MARCHES_PUBLICS": (("CP-432-12",), "Participation de l'élu à la décision, déport, déclaration d'intérêts."),
+    "SUBVENTIONS_ELEVEES": (("CP-432-15",), "Convention de subvention, compte rendu d'emploi des fonds, contrôle exercé par la collectivité."),
+    "OFFSHORE_LEAKS": ((), "Identité de la personne ou de la société (adresse, associés de la fiche ICIJ), période de détention, déclaration de la structure et de ses comptes à l'administration fiscale."),
+    "CONFIDENTIALITE_HORS_SEUILS": ((), "Effectif et chiffre d'affaires réels des deux derniers exercices, appartenance à un groupe, déclaration de confidentialité jointe au dépôt."),
+    "TRESORERIE_NETTE_NEGATIVE": (("L631-4",), "Échéancier des dettes, lignes de crédit autorisées, avances du groupe, trésorerie depuis la clôture."),
     # Règles inter-dossiers (services/cross_rules.py)
     "ELU_LIE_ATTRIBUTAIRE": (("CP-432-12",), "Dates du mandat et des marchés, participation de l'élu à la décision, déport, déclaration d'intérêts."),
     "PONT_ENTRE_DOSSIERS": (CONVENTIONS, "Contrats, prêts et facturations entre les deux groupes ; mention parmi les conventions réglementées."),
@@ -286,7 +291,9 @@ GRID = [
      "Une hausse peut venir d'un passage à la sous-traitance."),
     ("3.7", "Rémunération excessive non votée", (), (), ABS,
      "La rémunération individuelle du dirigeant n'est pas publiée hors sociétés cotées."),
-    ("4.1", "Comptes incohérents ou certifiés avec réserves", ("COMPTES_OUVERTURE_INCOHERENTS", "CERTIFICATION_REFUSEE", "CERTIFICATION_RESERVES"), ("liasse",), (*ABS, "NEP-240"),
+    ("3.8", "Détournement de fonds publics", ("SUBVENTIONS_ELEVEES", "ELU_LIE_ATTRIBUTAIRE", "ELU_ACHETEUR_MARCHES", "ELU_MARCHES_PUBLICS"), ("liasse",), ("CP-432-15", "CP-432-12"),
+     "L'article 432-15 vise celui qui a la charge des fonds publics (élu, agent, comptable public), pas la société qui les reçoit. Des subventions ou marchés indiquent seulement où chercher : délibérations, conventions, rapports de la chambre régionale des comptes."),
+    ("4.1", "Comptes incohérents ou certifiés avec réserves", ("COMPTES_OUVERTURE_INCOHERENTS", "BILAN_DESEQUILIBRE", "CERTIFICATION_REFUSEE", "CERTIFICATION_RESERVES"), ("liasse",), (*ABS, "NEP-240"),
      "Contrôle de cohérence entre exercices ; il ne voit pas une fausse facture ou un stock inventé."),
     ("4.2", "Dividendes fictifs", ("DISTRIBUTION_CAPITAUX_INSUFFISANTS", "DISTRIBUTION_SUPERIEURE_RESULTAT"), ("liasse",), ("L232-11", "L232-12", *ABS),
      "Distribution estimée par différence entre deux bilans."),
@@ -315,7 +322,7 @@ GRID = [
     ("5.8", "Absence d'approbation annuelle des comptes", ("DEPOT_TARDIF", "COMPTES_NON_DEPOSES"), ("bodacc",), APPROBATION,
      "L'amende vise les SARL (L. 241-5) et les SA (L. 242-10). L'article L. 244-1 n'étend pas ce délit aux SAS."),
 ]
-CONTROLS_VERSION = 4
+CONTROLS_VERSION = 5
 
 
 def coverage(ents: list[Entity]) -> dict[str, int]:
@@ -340,7 +347,7 @@ def coverage(ents: list[Entity]) -> dict[str, int]:
 
 
 # Points dont la règle ne couvre qu'une petite partie : sans constat, ils restent à contrôler à la main
-PARTIEL = {"1.4", "1.8"}
+PARTIEL = {"1.4", "1.8", "3.8"}
 # Constats trop indirects pour allumer un point à eux seuls : ils y sont affichés, mais le contrôle reste manuel
 INDIRECT = {
     "1.2": {"PERSONNE_ACTES_HORS_REGISTRE"},
@@ -350,6 +357,8 @@ INDIRECT = {
     "3.1": {"AUTRES_CREANCES_HAUSSE"},
     "3.2": {"CHARGES_EXTERNES_HAUSSE"},
     "3.3": {"SCI_LIEE_AUTRE_DOSSIER", "ADRESSE_COMMUNE_DIRIGEANTS", "CHARGES_EXTERNES_HAUSSE"},
+    "3.8": {"SUBVENTIONS_ELEVEES", "ELU_LIE_ATTRIBUTAIRE", "ELU_ACHETEUR_MARCHES", "ELU_MARCHES_PUBLICS"},
+    "4.1": {"BILAN_DESEQUILIBRE"},
     "5.3": {"CARROUSEL_DOMICILIATION", "ADRESSE_DOMICILIATION", "TRANSFERTS_SIEGE"},
     "5.6": {"ADRESSE_COMMUNE_DIRIGEANTS"},
 }

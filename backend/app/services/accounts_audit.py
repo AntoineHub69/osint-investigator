@@ -37,6 +37,10 @@ CODES_NORMAL = {
     # Cohérence entre exercices et charges
     "DD": "reserve_legale", "DE": "reserves_statutaires", "DF": "reserves_reglementees", "DG": "autres_reserves",
     "DH": "report_a_nouveau", "DI": "resultat_bilan", "FW": "charges_externes", "FY": "salaires",
+    # Équilibre et échéances du bilan (lecture guidée, services/balance_reading.py)
+    "BJ": "actif_immobilise", "CJ": "actif_circulant", "CO": "total_actif", "CD": "valeurs_mobilieres", "DO": "autres_fonds_propres",
+    "DR": "provisions", "DS": "emprunts_obligataires_convertibles", "DT": "autres_emprunts_obligataires", "EC": "total_dettes",
+    "EG": "dettes_moins_un_an", "EH": "concours_bancaires",
     "DB": "primes_emission", "DV": "dettes_financieres_diverses", "GJ": "produits_participations",
 }
 CODES_SIMPLIFIE = {"232": "total_produits_exploitation", "226": "subventions_exploitation", "290": "produits_exceptionnels",
@@ -77,6 +81,8 @@ def reduce_bilan_saisi(item: dict) -> dict:
                 val = _num(l.get(col))
                 if val is None and col != "m1":
                     val = _num(l.get("m1"))
+                    if val is not None and col == "m3" and codes is CODES_NORMAL and str(page.get("numero", "")).zfill(2) == "01":
+                        val -= _num(l.get("m2")) or 0  # actif : net absent, brut moins amortissements
                 if val is not None:
                     postes[name] = val
     conf = str(ident.get("codeConfidentialite") if ident.get("codeConfidentialite") is not None else "")

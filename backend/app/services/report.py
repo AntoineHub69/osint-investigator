@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import Document, Entity, Event, Financial, Investigation, RedFlag, Relation, SourceRecord
 from .act_links import fr
-from . import ai, executive, financial, legal, network
+from . import ai, balance_reading, executive, financial, legal, network
 from . import sources as source_policy
 from .accounts_audit import _by_year, bfr_series, flows_series
 from .normalize import TRANCHES_EFFECTIFS
@@ -31,6 +31,7 @@ QUALIF = {
     "procedure_en_cours": "Procédure en cours", "decision_publiee": "Décision publiée",
     "mention_mediatique": "Mention médiatique", "information": "Information", "procedure_collective": "Procédure collective",
     "sanction_administrative": "Sanction AMF", "transaction_homologuee": "Transaction AMF", "gel_avoirs": "Gel des avoirs", "sanction_ue": "Sanction UE (liste consolidée)",
+    "fuite_offshore": "Nom présent dans Offshore Leaks",
     "sanction_h2a": "Sanction H2A (commissaire aux comptes)", "decision_h2a_sans_sanction": "Décision H2A sans sanction",
 }
 REL_LABEL = {"dirigeant": "Dirigeant", "dirigeant_pm": "Dirigeant personne morale", "ancien_dirigeant": "Ancien dirigeant",
@@ -306,6 +307,8 @@ def build_report_context(db: Session, inv: Investigation) -> dict:
         "mandats_publics": mandats_publics,
         "lobbying": lobbying,
         "comptes": accounts_table((rdata.get("comptes_inpi") or {}).get("bilans_saisis") or []),
+        "lecture_bilan": balance_reading.reading((rdata.get("comptes_inpi") or {}).get("bilans_saisis"), (rdata.get("comptes_inpi") or {}).get("source_id")),
+        "offshore": rdata.get("offshore"),
         "audit_documents": rdata.get("audit_documents") or [],
         "participations": [p for p in rdata.get("participations") or [] if p.get("statut") == "lu"],
         "boamp": rdata.get("boamp"),

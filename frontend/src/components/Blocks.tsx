@@ -5,7 +5,7 @@ import { ExternalLink } from "lucide-react";
 import ProofButton from "@/components/ProofButton";
 import { SEVERITY, QUALIF, dateFr, api, apiFile } from "@/lib/api";
 
-const DOC_KIND: Record<string, string> = { mandat_public: "mandat électif", lobbying: "représentant d'intérêts" };
+const DOC_KIND: Record<string, string> = { mandat_public: "mandat électif", lobbying: "représentant d'intérêts", offshore: "fuite offshore" };
 
 export function SourceRefs({ ids, invId }: { ids?: string[]; invId: string }) {
   if (!ids?.length) return null;

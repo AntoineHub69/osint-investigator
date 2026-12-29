@@ -16,6 +16,7 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ Annuaire des entreprises · ✅ BODACC · ✅ Ratios INPI/BCE · ✅ GDELT presse · ✅ Google Actualités (presse française, plusieurs années)
 - 🟡 INSEE Sirene · 🟡 INPI RNE · 🟡 Judilibre · ✅ architecture d'extension (Pappers prêt, désactivé)
 - ✅ AMF (sanctions et transactions) · ✅ Registre national des gels des avoirs · ✅ Sanctions financières de l'UE (liste consolidée) · ✅ DECP (marchés publics)
+- ✅ Offshore Leaks (ICIJ) : sociétés et personnes du dossier, homonymie signalée, onglet dédié et PDF
 - ✅ BOAMP (avis d'attribution) · ❌ ACPR (site fermé aux accès automatisés : lien direct) · 🟡 BALO (compte PISTE) · ⏳ Légifrance · ✅ HATVP (répertoire des représentants d'intérêts) · ✅ Répertoire national des élus · ❌ Bénéficiaires effectifs (accès réservé par la loi)
 
 ## C. Investigation en cascade
@@ -40,6 +41,8 @@ Légende : ✅ opérationnel et testé · 🟡 développé, dépend d'un compte 
 - ✅ 5 derniers exercices : CA, marge brute, EBE, EBIT, résultat net, marges, endettement, autonomie financière,
   liquidité, BFR, délais clients/fournisseurs, CAF, effectifs, CA par salarié, TCAM
 - ✅ Comparaison pluriannuelle, graphiques, bilans sociaux / consolidés non mélangés, détection de doublons de source
+- 🟡 Lecture guidée du bilan (comptes INPI) : fonds de roulement, besoin en fonds de roulement, trésorerie nette, liquidité, solvabilité,
+  endettement, chacun expliqué, puis constats en clair ; contrôle de l'égalité actif/passif et de l'option de confidentialité
 - ✅ Tendances pluriannuelles : sens de chaque indicateur (hausse/baisse continue ou irrégulière), lecture favorable/défavorable
 - ✅ Comparaison sectorielle : sociétés actives de même NAF et de taille voisine (Annuaire), derniers comptes publics (ratios INPI/BCE),
   CA entre 1/5 et 5 fois celui de la cible ; médiane, quartiles et position pour 10 ratios ; minimum 8 comparables
