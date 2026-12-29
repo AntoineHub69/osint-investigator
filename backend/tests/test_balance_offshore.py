@@ -81,6 +81,7 @@ def test_confidential_income_statement_above_small_company_size():
 # ------------------------------------------------------------------ Offshore Leaks
 def test_names_must_be_identical():
     assert company_same(["BOREAL TRADING SAS"], "Boreal Trading Ltd.")
+    assert company_same(["BOREAL TRADING SAS"], "BOREAL TRADING, S.A.") and company_same(["BOREAL TRADING SAS"], "Boreal Trading S.A.R.L.")
     assert not company_same(["BOREAL TRADING SAS"], "Boreal Trading Europe Ltd")
     assert not company_same(["CAPITAL SAS"], "Capital Ltd"), "nom trop générique"
     assert person_same("TESTOV", "Ivan, Petrovich", "TESTOV Ivan") and person_same("TESTOV", "Ivan, Petrovich", "Mr. Ivan Petrovich Testov")
@@ -136,8 +137,8 @@ def test_screen_separates_french_records_from_namesakes():
                                          for k, v in q.items()})
 
     respx.post(f"{BASE}/api/v1/reconcile").mock(side_effect=reconcile)
-    respx.get(f"{BASE}/api/v1/rest/nodes/1").respond(json={"id": 1, "properties": {"country_codes": "VGB", "data_source": "Panama Papers"}})
-    respx.get(f"{BASE}/api/v1/rest/nodes/2").respond(json={"id": 2, "properties": {"country_codes": "FRA", "data_source": "Pandora Papers"}})
+    respx.get(f"{BASE}/api/v1/rest/nodes/1").respond(json={"id": 1, "properties": {"country_codes": ["VG"], "data_source": "Panama Papers"}})
+    respx.get(f"{BASE}/api/v1/rest/nodes/2").respond(json={"id": 2, "properties": {"country_codes": ["FR"], "data_source": "Pandora Papers"}})
     with SessionLocal() as db:
         n, root, ents = dossier(db)
         eng = Engine(n, ents)

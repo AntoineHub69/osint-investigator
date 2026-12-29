@@ -19,7 +19,9 @@ AVERTISSEMENT = (
     "Figurer dans la base Offshore Leaks ne signifie pas avoir commis une infraction : une société à l'étranger est légale si elle est "
     "déclarée. La base ne publie ni date de naissance ni SIREN, donc une correspondance de nom peut être un homonyme. À l'inverse, "
     "l'absence de résultat ne prouve rien : ces fuites ne couvrent que quelques cabinets et s'arrêtent au plus tard en 2020.")
-FRANCE = {"FRA", "GLP", "MTQ", "GUF", "REU", "MYT", "BLM", "MAF", "SPM", "PYF", "NCL", "WLF"}  # France et outre-mer
+# Les fiches donnent le pays sur deux lettres (« FR »), la documentation de l'API sur trois (« FRA ») : les deux sont reconnus
+FRANCE = {"FR", "GP", "MQ", "GF", "RE", "YT", "BL", "MF", "PM", "PF", "NC", "WF",
+          "FRA", "GLP", "MTQ", "GUF", "REU", "MYT", "BLM", "MAF", "SPM", "PYF", "NCL", "WLF"}  # France et outre-mer
 FOREIGN_FORMS = r"\b(ltd|limited|inc|incorporated|corp|corporation|llc|plc|gmbh|ag|bv|nv|spa|srl)\b"
 CIVILITY = {"m", "mr", "mme", "mrs", "ms", "miss", "mlle", "monsieur", "madame", "dr", "de", "du", "la", "le", "des", "d", "et"}
 TYPES = {"Entity": "Société ou structure offshore", "Officer": "Dirigeant, actionnaire ou bénéficiaire", "Intermediary": "Intermédiaire",
@@ -28,7 +30,8 @@ MAX_DETAILS = 25
 
 
 def _core(name: str | None) -> str:
-    return re.sub(r"\s+", " ", re.sub(FOREIGN_FORMS, " ", company_core(name))).strip()
+    joined = re.sub(r"\b(?:[A-Za-z]\.){2,}(?!\w)", lambda m: m.group().replace(".", ""), name or "")  # « S.A. » : « SA »
+    return re.sub(r"\s+", " ", re.sub(FOREIGN_FORMS, " ", company_core(joined))).strip()
 
 
 def company_same(names: list[str | None], listed: str) -> bool:
