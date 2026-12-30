@@ -73,7 +73,8 @@ class Settings(BaseSettings):
     rate_ai_per_hour: int = 20
     # Essais successifs sans aucune avancée avant de renoncer à reprendre une investigation interrompue
     resume_max_attempts: int = 3
-    max_entities: int = 250
+    max_entities: int = 250               # sociétés et personnes par investigation, réglable au lancement
+    max_entities_limit: int = 1000        # plus grand plafond qu'une investigation peut demander
     enable_press: bool = True
     # Référentiels croisés avec les dirigeants : élus (data.gouv.fr) et représentants d'intérêts (HATVP).
     # Chargés en base au démarrage s'ils sont vides ou anciens (plus de 30 jours), puis chaque mois.

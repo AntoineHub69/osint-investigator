@@ -42,6 +42,7 @@ class Resumable:
         self.replayed = False
         self.active = False                              # vrai pendant l'exécution : chaque validation enregistre l'avancement
         self.broken: list[str] = []                      # étapes en échec, à retenter en cas de reprise
+        self.causes: dict[str, str] = {}                 # raison d'un échec, montrée avec l'étape
         self.suffix = ""                                 # AGAIN pendant les étapes refaites après la lecture
 
     # ------------------------------------------------------------------ enregistrement
@@ -51,7 +52,7 @@ class Resumable:
         d'essais sans avancée repart de zéro."""
         todo = [(s, d) for s, d in self.in_progress if not self.is_expanded(s)]
         value = {"etapes": list(self.done_steps), "niveau": self.level, "file": [*todo, *self.queue],
-                 "echecs": sorted(self.failed)}
+                 "echecs": sorted(self.failed), "ecartees": sorted(self.refused)}
         row = checkpoint_row(self.db, self.inv.id)
         if row is None:
             self.db.add(InvestigationCheckpoint(investigation_id=self.inv.id, key=STATE, value=value))
@@ -86,6 +87,7 @@ class Resumable:
         self.level = v.get("niveau") or 0
         self.queue = deque((s, d) for s, d in v.get("file") or [])
         self.failed = set(v.get("echecs") or [])
+        self.refused = set(v.get("ecartees") or [])
         self.entities = {e.key: e for e in self.db.scalars(select(Entity).where(Entity.investigation_id == self.inv.id))}
         self.seen_persons = {k for k, e in self.entities.items() if e.kind == "person" and e.expanded}
         for r in self.db.scalars(select(InvestigationCheckpoint).where(InvestigationCheckpoint.investigation_id == self.inv.id,

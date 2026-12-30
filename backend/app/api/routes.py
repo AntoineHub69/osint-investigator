@@ -3,7 +3,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -27,10 +27,21 @@ SEV_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
 
 # ------------------------------------------------------------------ schémas
+MIN_ENTITIES = 50
+
+
 class InvestigationCreate(BaseModel):
     query: str = Field(min_length=2, max_length=300, description="SIREN, SIRET ou dénomination")
     depth: int = Field(default=2, ge=0, le=3)
-    options: dict = Field(default_factory=dict)
+    options: dict = Field(default_factory=dict, description="press, judicial… et max_entities, le plafond de sociétés et de personnes")
+
+    @field_validator("options")
+    @classmethod
+    def check_cap(cls, v: dict) -> dict:
+        cap, limit = v.get("max_entities"), get_settings().max_entities_limit
+        if cap is not None and (type(cap) is not int or not MIN_ENTITIES <= cap <= limit):
+            raise ValueError(f"Plafond d'entités entre {MIN_ENTITIES} et {limit}")
+        return v
 
 
 class AskBody(BaseModel):
@@ -260,11 +271,13 @@ async def create_investigation(body: InvestigationCreate, db: Session = Depends(
 
 
 @router.post("/investigations/{inv_id}/rerun")
-async def rerun(inv_id: str, db: Session = Depends(get_db)):
+async def rerun(inv_id: str, max_entities: int | None = Query(default=None, ge=MIN_ENTITIES), db: Session = Depends(get_db)):
     inv = get_inv(db, inv_id)
     if inv.status in ("running", "pending"):
         raise HTTPException(409, "Investigation déjà en cours : arrêtez-la d'abord")
     inv.options = {k: v for k, v in (inv.options or {}).items() if not k.startswith("_")}  # clés internes d'anciennes versions
+    if max_entities:
+        inv.options = {**inv.options, "max_entities": min(max_entities, get_settings().max_entities_limit)}
     jobs.enqueue(db, inv)
     jobs.kick()
     db.refresh(inv)

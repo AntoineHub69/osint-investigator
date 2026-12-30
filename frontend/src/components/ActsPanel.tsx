@@ -56,7 +56,7 @@ export default function ActsPanel({ lecture, invId, reading }: { lecture: any; i
               · {s.actes_disponibles != null
                 ? `${(s.documents || []).filter((d: any) => d.kind === "acte").length} acte(s) lu(s) sur ${s.actes_disponibles} déposé(s)`
                 : `${s.documents?.length || 0} document(s) lu(s)`}
-              {s.depots_indisponibles ? " · liste des dépôts non obtenue de l'INPI" : ""}
+              {s.depots_indisponibles ? ` · liste des dépôts non obtenue de l'INPI${s.depots_motif ? ` (${s.depots_motif})` : ""}` : s.depots_motif ? ` · ${s.depots_motif}` : ""}
             </span>
           </div>
 

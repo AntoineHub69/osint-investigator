@@ -5,6 +5,7 @@ Documentation : https://recherche-entreprises.api.gouv.fr/docs/
 Limite publiée : 7 requêtes / seconde."""
 from .base import Connector, ConnectorResult
 from ..services.http import get_json
+from ..services.normalize import valid_siren
 
 BASE = "https://recherche-entreprises.api.gouv.fr"
 PUBLIC = "https://annuaire-entreprises.data.gouv.fr/entreprise/{siren}"
@@ -27,6 +28,8 @@ class AnnuaireConnector(Connector):
         return ConnectorResult.from_http(self, res, payload.get("results", []), payload=_trim(payload))
 
     async def get_company(self, siren: str) -> ConnectorResult | None:
+        if not valid_siren(siren):  # l'API refuse les termes trop courts (HTTP 400) et chercherait les autres dans les noms
+            return None
         res, payload = await get_json(f"{BASE}/search", params={"q": siren, "per_page": 5})
         match = next((r for r in payload.get("results", []) if r.get("siren") == siren), None)
         if not match:

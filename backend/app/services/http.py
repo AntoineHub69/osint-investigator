@@ -238,7 +238,9 @@ async def request(
             await _limiter.wait(host)
             wait, give_up = policy.delay(attempt), False
             try:
-                async with client.stream(method, full_url, headers=hdrs, data=data, json=json_body) as resp:
+                # Réponse lente : abandonnée à temps pour qu'un nouvel essai tienne dans le délai de l'étape
+                async with client.stream(method, full_url, headers=hdrs, data=data, json=json_body,
+                                         timeout=policy.timeout or settings.http_timeout) as resp:
                     status = resp.status_code
                     retry_after = resp.headers.get("Retry-After")
                     encoding = resp.encoding or "utf-8"

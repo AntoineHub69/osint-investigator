@@ -23,6 +23,7 @@ export default function SearchLauncher({ large = false }: { large?: boolean }) {
   const [launching, setLaunching] = useState(false);
   const [depth, setDepth] = useState(2);
   const [press, setPress] = useState(true);
+  const [cap, setCap] = useState(0); // 0 : plafond par défaut du serveur
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<"company" | "person">("company");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -54,7 +55,7 @@ export default function SearchLauncher({ large = false }: { large?: boolean }) {
     try {
       const inv = await api<{ id: string }>("/api/investigations", {
         method: "POST",
-        body: JSON.stringify({ query, depth, options: { press } }),
+        body: JSON.stringify({ query, depth, options: { press, ...(cap ? { max_entities: cap } : {}) } }),
       });
       router.push(`/investigations/${inv.id}`);
     } catch (e: any) {
@@ -133,9 +134,16 @@ export default function SearchLauncher({ large = false }: { large?: boolean }) {
           Investiguer
         </button>
       </form>
-      <div className="mt-2 flex items-center gap-4 px-1 text-xs text-slate-500">
+      <div className="mt-2 flex flex-wrap items-center gap-4 px-1 text-xs text-slate-500">
         <label className="flex items-center gap-1.5">
           <input type="checkbox" checked={press} onChange={(e) => setPress(e.target.checked)} /> Recherche presse
+        </label>
+        <label className="flex items-center gap-1.5" title="Sociétés et personnes collectées au plus. Un plafond plus haut allonge la collecte.">Plafond
+          <select value={cap} onChange={(e) => setCap(Number(e.target.value))} className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5">
+            <option value={0}>par défaut</option>
+            <option value={500}>500 entités</option>
+            <option value={1000}>1 000 entités</option>
+          </select>
         </label>
         <span>Profondeur : 0 = entreprise seule · 1 = + mandats des dirigeants · 2-3 = sociétés liées en cascade</span>
       </div>
