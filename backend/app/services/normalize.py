@@ -18,6 +18,21 @@ def company_key(siren: str) -> str:
     return f"company:{siren}"
 
 
+def valid_siren(value) -> bool:
+    """Neuf chiffres. Le registre publie parfois « 0 » ou un numéro étranger à la place du SIREN d'un dirigeant personne morale."""
+    return isinstance(value, str) and len(value) == 9 and value.isascii() and value.isdigit() and value != "000000000"
+
+
+def officer_company_key(dg: dict) -> tuple[str, str | None] | None:
+    """(clé, SIREN) d'un dirigeant personne morale. Sans SIREN exploitable, la société est identifiée par son nom, avec un
+    préfixe distinct : elle n'est jamais interrogée ni rapprochée d'une autre par ce numéro. None si rien ne l'identifie."""
+    siren = dg.get("siren")
+    if valid_siren(siren):
+        return company_key(siren), siren
+    name = normalize(dg.get("denomination") or "").strip()
+    return (f"sans_siren:{name}"[:200], None) if siren and name and not is_masked(dg.get("denomination")) else None
+
+
 def split_prenoms(prenoms: str | None) -> str:
     if not prenoms:
         return ""

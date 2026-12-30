@@ -28,6 +28,7 @@ import { ActCrossings } from "@/components/ActCitations";
 import ChangesPanel from "@/components/ChangesPanel";
 import LegalityPanel, { LegalitySummary } from "@/components/LegalityPanel";
 import ScorePanel from "@/components/ScorePanel";
+import TruncatedBanner, { nextCap } from "@/components/TruncatedBanner";
 import SourcesState, { DegradedBanner } from "@/components/SourcesState";
 import { DocumentsTable, KV, RedFlagCard, SourceRefs, Timeline } from "@/components/Blocks";
 
@@ -192,6 +193,8 @@ function InvestigationPage({ id }: { id: string }) {
       {done && (
         <>
           {inv.error && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{inv.error}. « Reprendre » ne refait que ces étapes.</div>}
+          <TruncatedBanner cut={root?.data?.collecte_tronquee} busy={busy || inv.status !== "done"}
+            onRerun={run(async () => { await api(`/api/investigations/${id}/rerun?max_entities=${nextCap(root.data.collecte_tronquee)}`, { method: "POST" }); await mutate(); })} />
           <DegradedBanner sources={inv.sources_etat} onOpen={() => setTab("sources")} />
           <section className="grid grid-cols-2 gap-3 md:grid-cols-6">
             {[

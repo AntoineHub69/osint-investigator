@@ -93,6 +93,10 @@
 {% if problemes_sources %}<div class="flag" style="border-left-color:#d97706; margin-top:10px"><b>Sources en défaut pendant la collecte.</b>
   {% for s in problemes_sources %}{{ s.nom }} : {{ etat_source[s.statut] }}{% if s.copie_du %} du {{ s.copie_du[8:10] }}/{{ s.copie_du[5:7] }}/{{ s.copie_du[:4] }}{% endif %}{{ ' ; ' if not loop.last }}{% endfor %}.
   L'absence de signal sur ces sources ne vaut pas vérification.</div>{% endif %}
+{% set cut = (root.data or {}).get('collecte_tronquee') if root else none %}
+{% if cut %}<div class="flag" style="border-left-color:#d97706; margin-top:10px"><b>Collecte tronquée au plafond de {{ cut.plafond }} entités.</b>
+  {{ 'Au moins ' if cut.au_moins }}{{ cut.societes_ecartees }} société(s) et {{ cut.personnes_ecartees }} personne(s) repérées ont été écartées, {{ cut.societes_non_analysees }} société(s) retenue(s) n'ont pas été analysées.
+  Le réseau présenté est incomplet.</div>{% endif %}
 <div class="summary">{{ inv.summary or 'Synthèse non disponible.' }}</div>
 {% if synthese.faits %}
 <h3>Faits marquants</h3>

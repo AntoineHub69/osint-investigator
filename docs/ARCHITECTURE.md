@@ -43,7 +43,9 @@ antérieure aux migrations. Nouvelle évolution : modifier `models.py`, puis ajo
 2. **Entreprise racine** : identité, siège, dirigeants (RNE), comptes publics, annonces BODACC complètes,
    historique Sirene et établissements (si clé INSEE), composition et documents RNE (si compte INPI).
 3. **Adresses partagées** : recherche géographique (rayon 50 m) puis égalité stricte de l'adresse normalisée.
-4. **Cascade par niveaux** (profondeur 0 à 3, plafond `MAX_ENTITIES`) :
+4. **Cascade par niveaux** (profondeur 0 à 3, plafond `MAX_ENTITIES`, réglable au lancement jusqu'à `MAX_ENTITIES_LIMIT`) :
+   - plafond atteint : ce qui a été écarté est compté et signalé en tête du dossier et dans le rapport ;
+   - société que l'Annuaire n'a pas servie : redemandée une fois à la fin du niveau ;
    - personne → autres mandats via recherche `nom + prénom + mois de naissance`, puis vérification que la
      personne retrouvée dans chaque société a **la même clé** (sinon homonyme écarté) ;
    - dirigeant personne morale → société liée (holding, associée), développée au niveau suivant ;

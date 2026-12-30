@@ -30,7 +30,7 @@ from ..models import (
 from .ahead import Ahead
 from .http import HttpError
 from .normalize import (
-    TRANCHES_EFFECTIFS, address_signature, clean, is_masked, to_float, company_key, parse_bodacc_person, person_key, person_label, split_prenoms,
+    TRANCHES_EFFECTIFS, address_signature, clean, is_masked, to_float, company_key, officer_company_key, valid_siren, parse_bodacc_person, person_key, person_label, split_prenoms,
     mandate_profile,
 )
 from . import press_search, sources
@@ -46,6 +46,8 @@ LINKED_BODACC_FAMILIES = ("collective", "radiation", "conciliation", "retablisse
 STEP_TIMEOUT = 90          # délai maximal d'un appel de connecteur (nouvelles tentatives comprises)
 MEMORY_SOFT_LIMIT_MB = int(__import__("os").environ.get("MEMORY_SOFT_LIMIT_MB", "380"))  # instance de 512 Mo
 LINKED_STEP_TIMEOUT = 30   # délai par source pour les sociétés et personnes liées
+RETRY_PAUSE = 20           # secondes laissées à une source avant de redemander les sociétés qu'elle n'a pas servies
+REFUSED_MAX = 1000         # entités écartées par le plafond dont la clé est retenue pour les compter
 # La concurrence est réglée par CONCURRENCY (2 par défaut, adapté à 512 Mo de RAM).
 
 DEFAULT_OPTIONS = {
@@ -66,7 +68,9 @@ class Investigator(Transactions, Resumable, ActReading):
         self.settings = get_settings()
         self.options = {**DEFAULT_OPTIONS, **(inv.options or {})}
         self.max_depth = min(inv.depth, self.settings.max_depth)
+        self.max_entities = min(self.options.get("max_entities") or self.settings.max_entities, self.settings.max_entities_limit)
         self.entities: dict[str, Entity] = {}
+        self.refused: set[str] = set()  # sociétés et personnes repérées mais écartées par le plafond d'entités
         self.queue: deque[tuple[str, int]] = deque()
         self.seen_persons: set[str] = set()
         self.failed: set[str] = set()  # libellés des étapes en échec (source indisponible, délai dépassé)
@@ -181,11 +185,33 @@ class Investigator(Transactions, Resumable, ActReading):
         self.db.expunge(sr)  # la trace est en base : inutile de la garder en mémoire
         return sr.id
 
+    def full(self) -> bool:
+        return len(self.entities) >= self.max_entities
+
+    def truncation(self) -> dict | None:
+        """Ce que le plafond d'entités a laissé de côté, pour ne jamais présenter une collecte tronquée comme complète."""
+        if not self.full():
+            return None
+        waiting = {s for s, _ in self.queue if not self.is_expanded(s)}
+        if not self.refused and not waiting:
+            return None
+        companies = sum(1 for k in self.refused if not k.startswith("person:"))
+        return {"plafond": self.max_entities, "maximum": self.settings.max_entities_limit, "societes_ecartees": companies,
+                "personnes_ecartees": len(self.refused) - companies, "au_moins": len(self.refused) >= REFUSED_MAX,
+                "societes_non_analysees": len(waiting)}
+
+    def note_truncation(self, root: Entity):
+        data = {k: v for k, v in (root.data or {}).items() if k != "collecte_tronquee"}
+        cut = self.truncation()
+        root.data = {**data, "collecte_tronquee": cut} if cut else data
+
     def upsert_entity(self, kind: str, key: str, label: str, depth: int, source_id: str | None, **fields) -> tuple[Entity, bool]:
         ent = self.entities.get(key)
         created = False
         if ent is None:
-            if len(self.entities) >= self.settings.max_entities:
+            if self.full():
+                if len(self.refused) < REFUSED_MAX:
+                    self.refused.add(key)
                 return None, False
             ent = Entity(investigation_id=self.inv.id, kind=kind, key=key, label=label, depth=depth, data={}, source_ids=[])
             self.db.add(ent)
@@ -232,6 +258,7 @@ class Investigator(Transactions, Resumable, ActReading):
         src = self.source_of(label)
         if breaker and src in self.source_disabled:
             coro.close()
+            self.failed.add(label)  # non demandée : la donnée manque, elle n'est pas « introuvable »
             return None
         st = self.source_stats.setdefault(src, {"n": 0, "err": 0, "s": 0.0})
         t0 = time.monotonic()
@@ -240,6 +267,7 @@ class Investigator(Transactions, Resumable, ActReading):
             self.checkpoint()  # aucune transaction ouverte pendant l'appel
             res = await asyncio.wait_for(coro, timeout)
             ok = True
+            self.failed.discard(label)
             return res
         except asyncio.TimeoutError:
             self.failed.add(label)
@@ -286,6 +314,8 @@ class Investigator(Transactions, Resumable, ActReading):
     # ------------------------------------------------------------------ étapes
     async def fetch_company(self, siren: str, depth: int) -> dict:
         """Collecte concurrente (Annuaire, ratios, BODACC) ; l'écriture en base reste séquentielle."""
+        if not valid_siren(siren):  # point de reprise ou lien d'une ancienne version
+            return {}
         full = depth == 0
         # Sociétés liées : délai court et disjoncteur ; la racine (et, pour une personne, ses propres sociétés) garde le délai long
         primary = full or (self.options.get("mode") == "person" and depth == 1)
@@ -315,6 +345,8 @@ class Investigator(Transactions, Resumable, ActReading):
             return
         sid = self.record(res)
         d = res.data
+        if known := self.entities.get(company_key(siren)):  # obtenue après un premier échec
+            known.data = {k: v for k, v in (known.data or {}).items() if k not in ("collecte_incomplete", "introuvable")}
         ent, _ = self.upsert_entity(
             "company", company_key(siren), d.get("nom_complet") or siren, depth, sid, siren=siren,
             is_root=(depth == 0 and siren == self.inv.root_siren),
@@ -377,16 +409,15 @@ class Investigator(Transactions, Resumable, ActReading):
 
         # Dirigeants
         for dg in d.get("dirigeants") or []:
-            if dg.get("type_dirigeant") == "personne morale" and dg.get("siren"):
-                other, created = self.upsert_entity(
-                    "company", company_key(dg["siren"]), dg.get("denomination") or dg["siren"], depth + 1, sid, siren=dg["siren"],
-                )
+            if dg.get("type_dirigeant") == "personne morale" and (ident := officer_company_key(dg)):
+                key, pm_siren = ident
+                other, created = self.upsert_entity("company", key, dg.get("denomination") or pm_siren, depth + 1, sid, siren=pm_siren)
                 is_auditor = "commissaire" in normalize(dg.get("qualite"))
                 if other:
                     self.add_relation(other, ent, "commissaire_aux_comptes" if is_auditor else "dirigeant_pm",
                                       dg.get("qualite") or "", sid)
-                    if created and not is_auditor and self.options["expand_pm"] and depth + 1 <= self.max_depth:
-                        self.queue.append((dg["siren"], depth + 1))
+                    if created and pm_siren and not is_auditor and self.options["expand_pm"] and depth + 1 <= self.max_depth:
+                        self.queue.append((pm_siren, depth + 1))
             elif dg.get("type_dirigeant") == "personne physique" and dg.get("nom") and not is_masked(dg.get("nom")):
                 birth = dg.get("date_de_naissance") or dg.get("annee_de_naissance")
                 pkey = person_key(dg.get("nom"), dg.get("prenoms"), birth)
@@ -775,13 +806,13 @@ class Investigator(Transactions, Resumable, ActReading):
                                    "date_de_naissance": dg.get("date_de_naissance"), "origine": "RNE (INPI)"}
                     self.add_relation(person, root, "dirigeant", (dg.get("qualite") or "") + " – selon RNE", sid)
                     added += 1
-            elif dg.get("siren"):
-                other, created = self.upsert_entity("company", company_key(dg["siren"]), dg.get("denomination") or dg["siren"], 1, sid,
-                                                    siren=dg["siren"])
+            elif ident := officer_company_key(dg):
+                key, pm_siren = ident
+                other, created = self.upsert_entity("company", key, dg.get("denomination") or pm_siren, 1, sid, siren=pm_siren)
                 if other:
                     self.add_relation(other, root, "dirigeant_pm", (dg.get("qualite") or "") + " – selon RNE", sid)
-                    if created and self.options["expand_pm"] and self.max_depth >= 1:
-                        self.queue.append((dg["siren"], 1))
+                    if created and pm_siren and self.options["expand_pm"] and self.max_depth >= 1:
+                        self.queue.append((pm_siren, 1))
                     added += 1
         if rne.get("denomination") and root.label.startswith("Entreprise non diffusible"):
             root.label = rne["denomination"]
@@ -964,6 +995,8 @@ class Investigator(Transactions, Resumable, ActReading):
                 self.logline(f"{stop_reason} : {len(next_items) - done_n} société(s) non développée(s) (les moins connectées), "
                              "conclusion avec les données collectées", "warning")
                 next_items = []
+            else:
+                await self.retry_missing(level + 1)
             self.in_progress = []
             self.level = level + 1
             self.save_state()
@@ -972,10 +1005,37 @@ class Investigator(Transactions, Resumable, ActReading):
             if not next_items and not self.queue and not any(e.kind == "person" and not e.expanded and e.depth == level + 1 for e in self.entities.values()):
                 break
             level += 1
-            if len(self.entities) >= self.settings.max_entities:
-                self.logline(f"Plafond de {self.settings.max_entities} entités atteint : cascade arrêtée", "warning")
+            if self.full():
+                cut = self.truncation() or {}
+                self.logline(f"Plafond de {self.max_entities} entités atteint : cascade arrêtée"
+                             + (f", {'au moins ' if cut['au_moins'] else ''}{cut['societes_ecartees']} société(s) et {cut['personnes_ecartees']} personne(s) "
+                                f"repérées mais écartées, {cut['societes_non_analysees']} société(s) non analysée(s)" if cut else ""), "warning")
                 break
         return started
+
+    async def retry_missing(self, depth: int):
+        """Redemande une fois les sociétés de ce niveau que l'Annuaire n'a pas servies (lenteur ou panne passagère). Elles
+        n'ont encore ni identité, ni dirigeants, ni annonces : sans cela, leur branche entière manquerait au réseau."""
+        lost = [e for e in self.entities.values() if e.kind == "company" and e.depth == depth and valid_siren(e.siren)
+                and (e.data or {}).get("collecte_incomplete")]
+        if not lost:
+            return
+        self.logline(f"Annuaire : {len(lost)} société(s) non obtenue(s), nouvel essai dans {RETRY_PAUSE} s", "warning")
+        self.checkpoint()
+        await asyncio.sleep(RETRY_PAUSE)
+        self.source_disabled.clear()  # une source encore en panne sera de nouveau écartée après trois échecs
+        self.source_failures.clear()
+        got = 0
+        for ent in lost:
+            if self.memory_tight() or "Annuaire" in self.source_disabled:
+                break
+            siren = ent.siren
+            pre = await self.fetch_company(siren, depth)
+            if pre.get("annuaire"):
+                await self.replay(lambda: self.process_company(siren, depth, prefetched=pre))
+                got += 1
+        self.logline(f"Annuaire : {got}/{len(lost)} société(s) récupérée(s) au second essai"
+                     + (", les autres restent signalées comme incomplètes" if got < len(lost) else ""), "info" if got == len(lost) else "warning")
 
     async def climb_holdings(self, starts: list[Entity]):
         """Remonte les chaînes de holdings au-delà de la profondeur demandée.
@@ -1003,7 +1063,7 @@ class Investigator(Transactions, Resumable, ActReading):
             reached = level
             todo = [p for p in parents if not any((p.data or {}).get(k) for k in ("identite", "introuvable", "collecte_incomplete"))]
             for p in todo:
-                if fetched >= cap or self.memory_tight() or len(self.entities) >= self.settings.max_entities:
+                if fetched >= cap or self.memory_tight() or self.full():
                     self.logline(f"Holdings : remontée arrêtée au niveau {level} (plafond atteint)", "warning")
                     self.db.commit()
                     return self.logline_holdings(reached, fetched)
@@ -1370,7 +1430,8 @@ class Investigator(Transactions, Resumable, ActReading):
                 raise
             self.store_lectures(root)
             if not complete:
-                raise ActsUnread("des actes n'ont pas pu être obtenus de l'INPI, « Reprendre » ne redemandera que ceux-là")
+                self.causes["Lecture des actes"] = why = self.unread_reason()
+                raise ActsUnread(f"{why}. « Reprendre » ne redemandera que ceux-là")
 
         if "actes" not in self.done_steps:
             # Reprise d'une lecture incomplète : ce qu'elle va révéler doit être suivi à son tour
@@ -1393,6 +1454,7 @@ class Investigator(Transactions, Resumable, ActReading):
             self.remove_duplicates()
         self.inv.sources_state = {k: dict(v) for k, v in self.health.state.items()}
         detect_red_flags(self.db, self.inv)
+        self.note_truncation(root)
         if extra:
             root.data = {**root.data, **extra()}
         self.inv.summary = (deterministic_summary(build_context(self.db, self.inv))
@@ -1504,6 +1566,7 @@ class Investigator(Transactions, Resumable, ActReading):
         async def score():
             inv.sources_state = {k: dict(v) for k, v in self.health.state.items()}
             flags = detect_red_flags(self.db, inv)
+            self.note_truncation(root)
             if extra:
                 root.data = {**root.data, **extra()}
             return flags
@@ -1521,7 +1584,8 @@ class Investigator(Transactions, Resumable, ActReading):
             inv.finished_at = datetime.now(timezone.utc)
             inv.lease_owner = inv.lease_until = None
             if self.broken:  # point de reprise conservé : « Reprendre » retente ces seules étapes
-                inv.error = "Résultats incomplets, étape(s) en échec : " + ", ".join(self.broken)
+                inv.error = "Résultats incomplets, étape(s) en échec : " + ", ".join(
+                    f"{b} ({self.causes[b]})" if b in self.causes else b for b in self.broken)
             else:
                 clear(self.db, inv.id)
 

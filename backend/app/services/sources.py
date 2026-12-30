@@ -29,6 +29,7 @@ class Policy:
     pause_after: int = 4             # échecs complets consécutifs avant mise en pause
     pause: float = 120.0             # durée de la pause (secondes)
     max_copy_age: int = 30 * DAY     # copie de secours la plus ancienne acceptée quand la source est en panne
+    timeout: float | None = None     # attente maximale d'une réponse (HTTP_TIMEOUT par défaut)
     expects: str | None = None       # clé présente dans toute réponse JSON valable, même sans résultat
 
     def delay(self, attempt: int) -> float:
@@ -38,7 +39,8 @@ class Policy:
 
 
 POLICIES = [
-    Policy("annuaire", "Annuaire des entreprises", ("recherche-entreprises.api.gouv.fr",), expects="results"),
+    Policy("annuaire", "Annuaire des entreprises", ("recherche-entreprises.api.gouv.fr",),
+           timeout=12, expects="results"),
     Policy("bodacc", "BODACC", ("bodacc-datadila.opendatasoft.com",), expects="results"),
     Policy("boamp", "BOAMP (marchés publics)", ("boamp-datadila.opendatasoft.com",), expects="results"),
     Policy("ratios_inpi_bce", "Ratios financiers INPI/BCE", ("data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/ratios_inpi_bce",), expects="results"),

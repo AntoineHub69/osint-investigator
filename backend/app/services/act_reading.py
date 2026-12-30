@@ -25,8 +25,8 @@ from ..connectors.base import ConnectorResult
 from ..connectors.bodacc import to_date
 from ..db import SessionLocal
 from ..models import Document, Entity, Investigation, InvestigationCheckpoint, Relation
-from .http import HttpError
-from .normalize import company_key
+from .http import HttpError, ResponseTooLarge
+from .normalize import company_key, valid_siren
 from .resume import READING, checkpoint_row
 
 log = logging.getLogger(__name__)
@@ -38,6 +38,7 @@ TURN_EVERY = 30            # secondes entre deux examens de la file d'attente
 SAVE_EVERY = 5             # pages lues entre deux enregistrements en base
 PURGE_EVERY = 20           # documents lus entre deux purges du cache
 PASSAGES_MAX = 2_000_000   # caractères d'extraits manuscrits conservés par investigation
+NO_ANSWER = "INPI sans réponse"
 LINKS = {"actionnaire": 0, "ancien_actionnaire": 0, "dirigeant_pm": 1, "participation": 2}   # liens suivis, par priorité
 
 
@@ -346,7 +347,7 @@ class ActReading:
 
         def finish():
             b["non_lus"] = [{"document": d.get("title"), "date": d.get("date"), "raison": why, "document_id": self.doc_row(ent, d, list_sid).id}
-                            for d, why in [*unreadable, *((d, "INPI sans réponse") for d in todo)]]
+                            for d, why in [*unreadable, *((d, NO_ANSWER) for d in todo)]]
             b["complet"] = not todo
 
         self.write(finish)
@@ -385,10 +386,31 @@ class ActReading:
             await asyncio.sleep(min(left, TURN_EVERY))
 
     # ------------------------------------------------------------------ toute l'investigation
-    async def list_deposits(self, ent: Entity) -> tuple[list[dict], str] | None:
-        res = await self.safe(f"INPI documents {ent.siren}", registry.inpi.attachments(ent.siren), timeout=LIST_TIMEOUT)
+    async def list_deposits(self, ent: Entity) -> tuple[list[dict], str | None] | None:
+        """Dépôts d'une société. None si l'INPI n'a pas répondu : la liste est à redemander."""
+        async def ask():
+            try:
+                return await registry.inpi.attachments(ent.siren)
+            except HttpError as exc:
+                if _may_come_back(exc):
+                    raise
+                return exc  # réponse définitive : redemander cette liste ne donnerait rien de plus
+
+        b = self.lecture_bucket(ent)
+        b.pop("depots_motif", None)
+        res = await self.safe(f"INPI documents {ent.siren}", ask(), timeout=LIST_TIMEOUT)
+        b["depots_indisponibles"] = not res
         if not res:
             return None
+        if isinstance(res, HttpError):
+            absent = res.status_code in (404, 410)
+            b["depots_indisponibles"] = not absent
+            b["depots_motif"] = ("aucun dossier au registre de l'INPI" if absent else
+                                 "liste des dépôts trop volumineuse" if isinstance(res, ResponseTooLarge) else f"refusée par l'INPI, HTTP {res.status_code}")
+            b["complet"] = True
+            self.logline(f"INPI : dépôts de {ent.label} non consultables ({b['depots_motif']}), ses actes ne sont pas lus",
+                         "info" if absent else "warning")
+            return [], None
         sid = self.record(res)
         self.store_accounts(ent, res.data, sid)
         self.filed_acts(ent, res.data["documents"])
@@ -396,7 +418,7 @@ class ActReading:
 
     async def read_all(self, companies: list[Entity]) -> bool:
         """Lit les actes de ces sociétés. Les dépôts sont d'abord tous recensés, pour que le suivi annonce le vrai total."""
-        todo, complete = [], True
+        todo, missing = [], []
         for ent in companies:
             b = self.lecture_bucket(ent)
             if b.get("complet"):
@@ -404,16 +426,40 @@ class ActReading:
                     await self.link_read(ent)
                 continue
             found = await self.list_deposits(ent)
-            self.lecture_bucket(ent)["depots_indisponibles"] = found is None
             if found is None:
-                complete = False
+                missing.append(ent)
             else:
                 todo.append((ent, *found))
         self.save_progress()
+        complete = True
         for ent, documents, sid in todo:
             complete &= await self.read_acts(ent, documents, sid)
             await self.link_read(ent)
+        if missing:  # une coupure passagère de l'INPI ne doit pas faire perdre tous les actes d'une société
+            self.logline(f"INPI : liste des dépôts de {len(missing)} société(s) non obtenue, nouvel essai dans {RETRY_WAITS[0]} s", "warning")
+            await self.wait_turn(RETRY_WAITS[0])
+        for ent in missing:
+            found = await self.list_deposits(ent)
+            if found is None:
+                complete = False
+                continue
+            complete &= await self.read_acts(ent, *found)
+            await self.link_read(ent)
         return complete
+
+    def unread_reason(self) -> str:
+        """Ce qui manque et pourquoi, en clair : affiché en tête du dossier."""
+        lists = [b["societe"] for b in self.lectures.values() if b.get("depots_indisponibles") and not b.get("complet")]
+        acts = {b["societe"]: n for b in self.lectures.values()
+                if (n := sum(1 for d in b.get("non_lus") or [] if d.get("raison") == NO_ANSWER))}
+
+        def names(items):
+            return ", ".join(items[:3]) + (f" et {len(items) - 3} autre(s)" if len(items) > 3 else "")
+
+        parts = [f"liste des dépôts non obtenue pour {names(lists)}"] if lists else []
+        if acts:
+            parts.append(f"{sum(acts.values())} acte(s) non servi(s) pour {names(list(acts))}")
+        return "INPI sans réponse : " + (" ; ".join(parts) or "actes non obtenus")
 
     async def link_read(self, ent: Entity):
         await self.link_acts(ent)
@@ -434,7 +480,7 @@ class ActReading:
                     targets[other] = min(LINKS[r.kind], targets.get(other, 9))
             by_id = {e.id: e for e in self.entities.values()}
             linked = [by_id[i] for i in sorted(targets, key=targets.get) if i in by_id and i not in tried
-                      and by_id[i].kind == "company" and by_id[i].siren]
+                      and by_id[i].kind == "company" and valid_siren(by_id[i].siren)]
             if not linked:
                 break
             tried |= {e.id for e in linked}
@@ -509,6 +555,8 @@ class ActReading:
 def _may_come_back(exc: Exception) -> bool:
     """Vrai si l'échec vient du réseau ou de l'INPI, pas du document lui-même."""
     if isinstance(exc, HttpError):
+        if isinstance(exc, ResponseTooLarge):
+            return False
         return exc.status_code is None or exc.status_code in (401, 403, 429) or exc.status_code >= 500
     return isinstance(exc, (httpx.HTTPError, asyncio.TimeoutError))
 
